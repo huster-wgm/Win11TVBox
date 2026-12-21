@@ -324,6 +324,20 @@ partial class TV {
    Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}
  }
+ async Task CheckStall(){
+  var saved=list;bool enabled=autoSwitch;
+  try{
+   autoSwitch=true;
+   var from=Providers("吞噬星空",false).First(s=>s.Name=="热播");
+   var rows=await Equivalent(from,from.Url,"",()=>false);
+   if(rows==null)throw new Exception("热播未找到测试节目");
+   var first=rows.First(e=>EpisodeKey(e.Title)==EpisodeKey("01"));
+   list=new List<Entry>{first};
+   var deck=new Deck(this,first,true);
+   try{await deck.Start(true);await deck.VerifyStall();}
+   finally{deck.Close();}
+  }finally{autoSwitch=enabled;list=saved;}
+ }
  async Task CheckPair(bool plugins=false){
   string title=plugins?"仙逆":"爱情来了2026";
   var pair=plugins?new[]{"比特","巴士动漫"}:new[]{"奶酪","韩迷"};

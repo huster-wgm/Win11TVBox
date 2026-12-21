@@ -122,6 +122,7 @@ partial class TV {
    if(preview!=null){if(!preview.closed)previewCommands.Add(cmd);return;}
    if(bookPlayer!=null){if(!bookPlayer.closed)audioCommands.Add(cmd);return;}
    if(engine==null)return;
+   if((string)cmd[0]=="seek"||cmd.Length>1&&Equals(cmd[1],"pause"))watch.Reset();
    try{engine.Send(cmd);}
    catch(InvalidOperationException ex){
     if((string)cmd[0]=="loadfile")throw;
@@ -135,11 +136,47 @@ partial class TV {
    if(engine!=null){engine.Dispose();engine=null;}
   }
   static string Stamp(double value){return TimeSpan.FromSeconds(Math.Max(0,value)).ToString(@"hh\:mm\:ss");}
+  // Only count continuous samples from a responsive UI. Sleep and debugger stops are not buffering.
+  sealed class ProgressWatch {
+   long previous=-1,since;
+   double last;
+   public void Reset(){previous=-1;}
+   public bool Tick(long now,double position,bool enabled,bool live){
+    if(!enabled){Reset();return false;}
+    if(previous<0||now-previous>2500||now<previous||Math.Abs(last-position)>.05){
+     since=now;last=position;
+    }
+    previous=now;
+    if(now-since<(live?15000:22000))return false;
+    Reset();return true;
+   }
+  }
+  readonly ProgressWatch watch=new ProgressWatch();
+  bool CanRecover(){
+   var ep=queue[current];
+   return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&!ep.DirectInput&&ep.LocalFile==null&&
+    (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!IsMdd(ep.Site));
+  }
+  bool CheckProgress(ProgressWatch state,long now,double position){
+   return state.Tick(now,position,!paused&&!drag&&opened.Task.Status==TaskStatus.RanToCompletion&&
+    (live||length>position+3)&&CanRecover(),live);
+  }
   async Task ReadEvents(MediaEngine player,int run){
+   watch.Reset();
+   var time=Stopwatch.StartNew();
+   Task pendingRecovery=null;
    try{while(run==generation&&!closed){
     object val;
     var name=player.Poll(out val);
-    if(name==null){await Task.Delay(32);continue;}
+    if(name==null){
+     if(!testingDeck&&(pendingRecovery==null||pendingRecovery.IsCompleted)&&CheckProgress(watch,time.ElapsedMilliseconds,pos)){
+      // Keep draining the current decoder until a replacement actually starts.
+      double stalledAt=pos;
+      clock.Text="播放停滞，正在换源…";
+      pendingRecovery=Recover(false,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
+     }
+     await Task.Delay(32);continue;
+    }
     if(name=="log"){
      int code=HttpFailure(val as string);
      if(code!=0)streamError=StreamFailure(code);
@@ -161,21 +198,50 @@ partial class TV {
    }}catch(Exception ex){if(run==generation&&!closed)opened.TrySetException(ex);}
   }
   int recoveries;
-  async Task Recover(){
-   if(changing||closed||testingDeck||queue[current].DirectInput||!tv.autoSwitch||recoveries>=2)return;
-   if(!live&&queue[current].Series=="")return;
+  async Task Recover(bool simulated=false,Func<bool> restored=null){
+   if(!CanRecover()||testingDeck&&!simulated)return;
    recoveries++;double resume=pos;
    try{
-    await Start(false,false,true);
+    await Start(false,false,true,restored);
     if(!closed&&!live&&resume>4&&resume<length-3)Send("seek",resume,"absolute");
+   }catch(OperationCanceledException){
+    if(closed)return;
+    if(restored==null||!restored()){clock.Text="播放中断";return;}
+    recoveries--;
+    clock.Text=live?"LIVE":Stamp(pos)+"  /  "+Stamp(length);
    }catch(Exception ex){if(!closed){clock.Text="播放中断";tv.status.Text=win.Title=ex.Message;}}
+  }
+  public async Task VerifyStall(){
+   if(!testingDeck||live||pos<20||paused||changing)throw new Exception("测试起点不正确");
+   var sample=new ProgressWatch();
+   var first=queue[current];double before=pos;
+   for(int n=0;n<=30;n++)
+    if(sample.Tick(n*1000,n,true,false))throw new Exception("播放中误切");
+   for(int n=0;n<=14;n++)
+    if(sample.Tick(40000+n*1000,30,true,true))throw new Exception("休眠或短暂缓冲误切");
+   if(!sample.Tick(55000,30,true,true))throw new Exception("直播停滞未触发");
+   for(int phase=0;phase<4;phase++){
+    paused=phase==0;drag=phase==1;tv.autoSwitch=phase!=2;
+    for(int n=0;n<=(phase==3?21:30);n++)
+     if(CheckProgress(sample,phase*31000+n*1000,before))throw new Exception("误触发换源 "+phase);
+   }
+   if(!CheckProgress(sample,115000,before))throw new Exception("点播停滞未触发");
+   await Recover(true,()=>true);
+   if(recoveries!=0||queue[current]!=first||engine==null)throw new Exception("原线路已恢复，仍在切换");
+   await Recover(true);
+   if(queue[current]==first||!MatchEpisode(first,queue[current]))throw new Exception("切换失败 "+clock.Text);
+   await WaitFor(()=>pos>=before-2&&pos<before+6,15000,"恢复进度");
+   double resumed=pos;
+   await WaitFor(()=>pos>resumed+.7,6000,"换源后继续播放");
+   AssertEmbedded();
+   Log("PASS 模拟停滞及暂停、拖动、关闭换源保护，实际换源 "+Origin(first)+" -> "+Actual+" "+first.Title+" "+Stamp(before)+" -> "+Stamp(pos));
   }
   async Task Next(){
    try{await Start(false);}catch(OperationCanceledException){}catch(Exception ex){
     if(!closed){clock.Text="加载失败";tv.status.Text=win.Title=ex.Message;}
    }
   }
-  public async Task Start(bool test,bool verifySwitch=false,bool recovering=false){
+  public async Task Start(bool test,bool verifySwitch=false,bool recovering=false,Func<bool> restored=null){
    if(closed||changing)return;
    changing=true;
    try{
@@ -188,7 +254,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
