@@ -116,10 +116,10 @@ partial class TV {
    string type=Read(site,"type"),rule,reason=null;
    SiteRule adapter;
    if(type=="3"&&name!=""){
-    var links=DeclaredFeeds(address,api,site).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
+    var links=DeclaredFeeds(address,api,site).Take(8).ToArray();
     if(links.Length>0){
      int before=plan.Feeds.Count;
-     var info=links.Select(link=>RegisterFeed(plan,used,urls,site,name,FeedFormat(link),link)).ToArray();
+     var info=links.Select(link=>RegisterFeed(plan,used,urls,link.Settings(),link.Name==null?name:name+" · "+link.Name,FeedFormat(link.Url),link.Url)).ToArray();
      if(plan.Feeds.Count>before)plan.FeedRows++;
      plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
      continue;
@@ -358,9 +358,9 @@ partial class TV {
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
   if(site.LineGroup!=null)return "ac=detail&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
+  if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   if(search&&site.Format=="1"&&FeedFormat(site.Api)=="1")
    return "ac=detail&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
-  if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
   return q+"&pg="+p;
@@ -372,15 +372,35 @@ partial class TV {
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
   if(ShortDrama(site))return ShortCards(site,data);
   var films=CatalogFilms(site,data);
+  if(site.Format=="1"||site.Format=="0")AttachFeedDetails(films,data);
   if(home)films.AddRange(FeedCategories(site,data,false));
   return films;
+ }
+ // Some MacCMS list and search replies already contain the full episode list.
+ // Retain only playback fields in memory. The disk shelf still stores metadata only.
+ static void AttachFeedDetails(List<Entry> films,D data){
+  var byId=Items(data,"list").ToLookup(x=>Read(x,"vod_id"));
+  int remaining=1000000;
+  foreach(var film in films){
+   var rows=byId[film.FilmId];
+   if(rows.Count()!=1)continue;
+   var row=rows.First();
+   string links=Read(row,"vod_play_url"),flags=Read(row,"vod_play_from");
+   if(links.Length==0||links.Length+flags.Length>remaining||Canon(Read(row,"vod_name"))!=Canon(film.Title)||
+      YearOf(Read(row,"vod_year"))!=film.Year)continue;
+   var compact=new D{{"vod_id",film.FilmId},{"vod_name",film.Title},{"vod_year",film.Year},
+    {"type_name",Read(row,"type_name")},{"vod_play_from",flags},{"vod_play_url",links}};
+   if(!ParseEpisodes(film,compact).Any(ep=>FeedMedia(ep.PlayId)))continue;
+   film.NativeRow=compact;
+   remaining-=links.Length+flags.Length;
+  }
  }
  static bool FeedMedia(string url){
   url=url.Split('|')[0].Trim();
   return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
  }
  static async Task<List<Entry>> FeedEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
-  var row=ShortDrama(film.Site)?film.NativeRow:null;
+  var row=film.Site.Format=="4"?null:film.NativeRow;
   if(row==null||Read(row,"vod_id")!=film.FilmId){
    var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId),stop);
    row=Items(data,"list").FirstOrDefault(x=>Read(x,"vod_id")==film.FilmId);

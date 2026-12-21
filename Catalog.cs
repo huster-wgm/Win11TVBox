@@ -56,7 +56,7 @@ partial class TV {
   return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{ShortForm=ShortDrama(site)||Read(x,"type_name").Contains("短剧"),LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
 
- static List<Entry> ParseEpisodes(Entry film,D detail){
+ static IEnumerable<Entry> ParseEpisodes(Entry film,D detail){
   if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可供 mpv 播放的分集。");
   var title=Read(detail,"vod_name").Trim();
   var year=YearOf(Read(detail,"vod_year"));
@@ -65,15 +65,13 @@ partial class TV {
   var split=new[]{"$$$"};
   var flags=Read(detail,"vod_play_from").Split(split,StringSplitOptions.None);
   var lines=Read(detail,"vod_play_url").Split(split,StringSplitOptions.None);
-  var entries=new List<Entry>();
   for(int i=0;i<lines.Length;i++){
    var flag=i<flags.Length?flags[i]:"";
    foreach(var pair in lines[i].Split('#')){
     if(String.IsNullOrWhiteSpace(pair))continue;
-    int cut=pair.IndexOf('$');entries.Add(new Entry{ShortForm=film.ShortForm||Read(detail,"type_name").Contains("短剧"),Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
+    int cut=pair.IndexOf('$');yield return new Entry{ShortForm=film.ShortForm||Read(detail,"type_name").Contains("短剧"),Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)};
    }
   }
-  return entries;
  }
 
  static string DirectStream(Entry ep){

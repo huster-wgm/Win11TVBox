@@ -8,20 +8,41 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  // A type 3 declaration is only a data source here. Never execute the site's api or ext.
- static IEnumerable<string> EndpointFields(object field,int depth=0){
+ sealed class FeedEndpoint {
+  public string Url,Name;
+  public PlaybackHeaders Headers;
+  public bool Searchable,Changeable;
+  public FeedEndpoint(D row,FeedEndpoint parent=null){
+   Headers=parent==null?new PlaybackHeaders():parent.Headers.Copy();
+   Headers.Fields(row);
+   Searchable=(parent==null||parent.Searchable)&&Read(row,"searchable","1")!="0";
+   Changeable=(parent==null||parent.Changeable)&&Read(row,"changeable","1")=="1";
+   Name=parent==null?null:parent.Name;
+   string title=Read(row,"name").Trim();
+   if(parent!=null&&title.Length>0&&title.Length<=40&&!title.Any(Char.IsControl))Name=title;
+  }
+  public FeedEndpoint At(string url){
+   var copy=(FeedEndpoint)MemberwiseClone();copy.Url=url;return copy;
+  }
+  public D Settings(){
+   return new D{{"ua",Headers.Agent},{"referer",Headers.Referer},{"searchable",Searchable?1:0},{"changeable",Changeable?1:0}};
+  }
+ }
+ static IEnumerable<FeedEndpoint> EndpointFields(object field,FeedEndpoint options,int depth=0){
   if(field==null||depth>3)yield break;
   var map=field as D;
   if(map!=null){
-   foreach(string key in new[]{"api","url","host","site","urls"}){
+   var nested=new FeedEndpoint(map,options);
+   foreach(string key in new[]{"api","url","host","site","urls","lines","sites","siteUrl"}){
     object value;
-    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,depth+1))yield return item;
+    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,nested,depth+1))yield return item;
    }
    yield break;
   }
   var sequence=field as System.Collections.IEnumerable;
   if(sequence!=null&&!(field is string)){
    foreach(var value in sequence.Cast<object>().Take(24))
-    foreach(var item in EndpointFields(value,depth+1))yield return item;
+    foreach(var item in EndpointFields(value,options,depth+1))yield return item;
    yield break;
   }
   string text=field as string;
@@ -36,11 +57,11 @@ partial class TV {
    object parsed=null;
    try{parsed=Json("{\"value\":"+text+"}")["value"];}
    catch(ArgumentException){}catch(InvalidOperationException){}
-   foreach(var value in EndpointFields(parsed,depth+1))yield return value;
+   foreach(var value in EndpointFields(parsed,options,depth+1))yield return value;
    yield break;
   }
   foreach(var part in Regex.Split(text,@"\s*[$,|;]\s*(?=https?://)|\s+(?=https?://)",RegexOptions.IgnoreCase).Take(24))
-   yield return part.Trim();
+   yield return options.At(part.Trim());
  }
  static string FeedFormat(string url){
   if(!Media(url))return null;
@@ -52,18 +73,21 @@ partial class TV {
   if(Regex.IsMatch(path,@"/(?:api\.php/provide/vod/at/xml|inc/api\.php)$"))return "0";
   return null;
  }
- static IEnumerable<string> DeclaredFeeds(string address,string api,D site){
+ static IEnumerable<FeedEndpoint> DeclaredFeeds(string address,string api,D site){
+  var options=new FeedEndpoint(site);
   if(!api.StartsWith("csp_",StringComparison.OrdinalIgnoreCase)){
    var direct=AbsoluteUrl(address,api);
-   if(FeedFormat(direct)!=null)yield return direct;
+   if(FeedFormat(direct)!=null)yield return options.At(direct);
    yield break;
   }
   object field;
   if(!site.TryGetValue("ext",out field))yield break;
-  foreach(var text in EndpointFields(field).Take(64)){
+  var seen=new HashSet<string>(StringComparer.Ordinal);
+  foreach(var endpoint in EndpointFields(field,options).Take(64)){
+   string text=endpoint.Url;
    if(!Regex.IsMatch(text,@"^(?:https?://|/[^/]|\.{1,2}/)",RegexOptions.IgnoreCase))continue;
    string link=AbsoluteUrl(address,text);
-   if(FeedFormat(link)!=null)yield return link;
+   if(FeedFormat(link)!=null&&seen.Add(link))yield return endpoint.At(link);
   }
  }
  static string RegisterFeed(ImportPlan plan,HashSet<string> used,HashSet<string> urls,D site,string name,string type,string link){
@@ -93,6 +117,33 @@ partial class TV {
    new D{{"type",3},{"api","csp_Other"},{"name","普通主页"},{"ext","https://example.org/"}},
    new D{{"type",3},{"api","csp_Other"},{"name","无效"},{"ext","http://127.0.0.1/api.php/provide/vod/"}}
   };
+  var nested=Json(@"{'name':'多线','type':3,'api':'csp_Demo','ua':'Default/1','changeable':0,
+   'ext':{'headers':{'Referer':'https://example.org/','Cookie':'private'},'lines':[
+    {'name':'甲','siteUrl':'https://example.org/inc/apijson.php','ua':'First/1','changeable':1},
+    {'name':'乙','url':'https://example.org/inc/api.php','searchable':0}]}}");
+  var variants=new List<D>{nested};
+  var typed=Scan(url,variants).Feeds;
+  var imported=ParseSupplements(SupplementJson(variants));
+  if(typed.Count!=2||typed.Any(x=>x.Changeable||x.Referer!="https://example.org/")||
+     typed[0].Agent!="First/1"||typed[1].Agent!="Default/1"||!typed[0].Searchable||typed[1].Searchable||
+     imported.Count!=2||Read(imported[0],"name")!="多线 · 甲"||Read(imported[1],"ua")!="Default/1"||
+     Read(imported[0],"changeable")!="0"||Read(imported[1],"searchable")!="0"||SupplementJson(imported).Contains("private"))
+   throw new Exception("嵌套线路设置未保留");
+  var fixture=Json(@"{'list':[{'vod_name':'样例','vod_id':'7','vod_play_url':'1$https://example.org/1.m3u8','cookie':'private'},
+    {'vod_name':'外链','vod_id':'8','vod_play_url':'1$https://example.org/page'}]}");
+  var cards=CatalogFilms(typed[0],fixture);
+  AttachFeedDetails(cards,fixture);
+  if(cards[0].NativeRow==null||cards[0].NativeRow.ContainsKey("cookie")||cards[1].NativeRow!=null||
+     (await ReadFilm(cards[0])).Single().PlayId!="https://example.org/1.m3u8")throw new Exception("详情复用错误");
+  var xml=XmlFeed("<rss><list><video><id>7</id><name>同编号</name><dl><dd flag='线路乙'>1$https://example.org/b.mp4</dd></dl></video></list></rss>");
+  var video=CatalogFilms(typed[1],xml);
+  AttachFeedDetails(video,xml);
+  if(video[0].NativeRow==null||(await ReadFilm(video[0])).Single().PlayId!="https://example.org/b.mp4")throw new Exception("XML 同编号串源");
+  var duplicate=Items(xml,"list").Single();
+  xml["list"]=new[]{duplicate,duplicate};
+  video=CatalogFilms(typed[1],xml);AttachFeedDetails(video,xml);
+  if(video.Any(x=>x.NativeRow!=null))throw new Exception("重复编号误用分集");
+  Log("PASS 嵌套线路参数、上级限制、本地导入、JSON 和 XML 内存分集复用及重复编号隔离");
   var plan=Scan(url,sample);
   if(plan.Feeds.Count!=5||plan.Unsupported!=3||plan.FeedRows!=4||plan.Feeds[2].Api!="https://example.org/inc/api.php?token=sample"||
     plan.Feeds[2].Searchable||plan.Feeds[3].Changeable||plan.Feeds[4].Format!="0")throw new Exception("扩展字段识别错误");

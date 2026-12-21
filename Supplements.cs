@@ -30,13 +30,15 @@ partial class TV {
    string name=Read(site,"name",Read(site,"key")).Trim(),api=Read(site,"api").Trim(),type=Read(site,"type");
    if(name.Length==0||name.Length>80||name.Any(Char.IsControl))continue;
    if(type!="0"&&type!="1"&&type!="4"&&type!="3")continue;
-   var links=type=="3"?DeclaredFeeds("https://relative.invalid/",api,site).Take(8):new[]{api};
-   var headers=new PlaybackHeaders();headers.Fields(site);
-   foreach(string url in links){
-    if(!ExtraEndpoint(url))continue;
-    rows.Add(new D{{"name",name},{"type",type=="3"?FeedFormat(url):type},{"api",url},
-     {"searchable",Read(site,"searchable","1")=="0"?0:1},{"changeable",Read(site,"changeable","1")=="1"?1:0},
-     {"ua",headers.Agent},{"referer",headers.Referer}});
+   var links=type=="3"?DeclaredFeeds("https://relative.invalid/",api,site).Take(8):new[]{new FeedEndpoint(site).At(api)};
+   foreach(var link in links){
+    if(!ExtraEndpoint(link.Url))continue;
+    var row=link.Settings();
+    var label=link.Name==null?name:name+" · "+link.Name;
+    row["name"]=label.Length<=80?label:name;
+    row["type"]=type=="3"?FeedFormat(link.Url):type;
+    row["api"]=link.Url;
+    rows.Add(row);
     if(rows.Count>200)throw new IOException("单次最多补充 200 个接口");
    }
   }
