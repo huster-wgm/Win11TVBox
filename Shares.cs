@@ -19,6 +19,7 @@ partial class TV {
   return raw;
  }
  static async Task<List<Entry>> ShareRows(Entry film){
+  if(MacShare(film.Site))return await MacShareDetail(film);
   if(film.Site.PanRoot!=null)return film.PanShares.ToList();
   if(film.Site.Key==SixKey)return await SixDetail(film);
   return new List<Entry>();

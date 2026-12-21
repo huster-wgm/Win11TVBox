@@ -134,9 +134,10 @@ async function probe(s){
    });
   });
  }
- if(s.api==='csp_YpanSoGuard'||s.api==='csp_BpanSoGuard'||
+ const kk=['csp_KkSs','csp_KkSsGuard'].includes(s.api)&&!s.ext?.siteUrl&&!s.ext?.host;
+ if(kk||s.api==='csp_YpanSoGuard'||s.api==='csp_BpanSoGuard'||
     (s.api==='csp_S_zpsGuard'&&s.ext?.siteUrl==='https://so.252035.xyz/')){
-  const key=s.api==='csp_YpanSoGuard'?'YpanSo':s.api==='csp_BpanSoGuard'?'BpanSo':'JPan';
+  const key=kk?'KkSs':s.api==='csp_YpanSoGuard'?'YpanSo':s.api==='csp_BpanSoGuard'?'BpanSo':'JPan';
   return new Promise(resolve=>{
    const start=Date.now();
    const child=spawn(client,['--probe-pan',key],{windowsHide:true,stdio:'ignore'});
@@ -144,7 +145,7 @@ async function probe(s){
    child.on('error',()=>resolve('原生盘搜检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
-    resolve('原生盘搜 · '+(code>=11&&code<=14?'检索及链接校验通过，首页含 '+(code-10)+' 类网盘':code===2?'无匹配分享':'请求失败或超时')+' · '+(Date.now()-start)+'ms');
+    resolve('原生盘搜 · '+(code>=11&&code<=15?(kk?'多多影音镜像 · 仙逆检索和详情校验通过，含 ':'检索及链接校验通过，首页含 ')+(code-10)+' 类网盘':code===2?'无匹配分享':'请求失败或超时')+' · '+(Date.now()-start)+'ms');
    });
   });
  }

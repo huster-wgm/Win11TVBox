@@ -90,8 +90,23 @@ partial class TV {
    }
   }
  }
+ // Retry one stalled, read-only request within SearchAll's existing 12 s deadline.
  static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
+  if(!stop.CanBeCanceled||src.Site.DiskType!=null)return await ReadPanPage(src,page,stop);
+  using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   attempt.CancelAfter(5200);
+   try{return await ReadPanPage(src,page,attempt.Token);}
+   catch(OperationCanceledException){
+    stop.ThrowIfCancellationRequested();
+    if(!attempt.IsCancellationRequested)throw;
+   }
+  }
+  stop.ThrowIfCancellationRequested();
+  return await ReadPanPage(src,page,stop);
+ }
+ static async Task<List<Entry>> ReadPanPage(Source src,int page,CancellationToken stop){
   var site=src.Site;
+  if(MacShare(site))return await MacSharePage(src,page,stop);
   if(site.DiskType!=null)return await SearchDisk(site,src.Url,page,stop).ConfigureAwait(false);
   if(site.PanTerm!=src.Url||site.PanUntil<=DateTime.UtcNow){
    var all=await FetchPan(site,src.Url,stop);
@@ -126,6 +141,15 @@ partial class TV {
   Log("PASS 盘搜四类域名、提取码、去重和缓存分页");
  }
  static async Task<int> ProbePan(string key){
+  if(key=="KkSs"){
+   var mirror=new Catalog{Key=MacShareKey+"probe",Name="抠搜",PanRoot=KkMirror,Cloud=true,Changeable=false};
+   var found=await PanPage(new Source{Site=mirror,Url="仙逆"},1,CancellationToken.None);
+   var film=found.FirstOrDefault(x=>x.Title=="仙逆");
+   if(film==null)return 2;
+   var resources=await ShareRows(film);
+   if(!resources.Any()||resources.Any(x=>x.PlayId!=null||x.Url!=null||x.ShareLink==null))return 2;
+   return 10+resources.Select(x=>x.Label).Distinct().Count();
+  }
   if(key!="JPan"&&key!="YpanSo"&&key!="BpanSo")return 1;
   var site=new Catalog{Name=key,PanRoot=key=="JPan"?JPanRoot:DiskRoot,Cloud=true,Changeable=false,
    DiskType=key=="JPan"?null:key=="YpanSo"?"QUARK":"BDY"};

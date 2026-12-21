@@ -81,6 +81,7 @@ partial class TV {
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="新6V"){await CheckSix();continue;}
+    if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="推送"){await CheckPhone();continue;}

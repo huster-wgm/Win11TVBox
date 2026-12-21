@@ -118,6 +118,14 @@ partial class TV {
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
+   else if(type=="3"&&ShareMirror(address,api,site)!=null){
+    string endpoint=ShareMirror(address,api,site),label=key==""?name:key;
+    if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
+     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Resources.Add(pan);
+     reason="原生盘搜 · "+label+" · "+new Uri(endpoint).Host+(pan.Searchable?" · 仅搜索":" · 已关闭搜索");
+    }else reason="重复盘搜或名称无效";
+   }
    else if(type=="3"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&PanEndpoint(site)!=null){
     string endpoint=PanEndpoint(site),label=key==""?name:key;
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
