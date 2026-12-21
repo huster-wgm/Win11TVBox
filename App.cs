@@ -466,6 +466,8 @@ partial class TV {
   try{
    var children=((StackPanel)dialog.Content).Children;
    var input=children.OfType<TextBox>().Single();
+   if(!children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>()).Any(b=>Equals(b.Content,"本地视频")&&b.IsVisible))
+    throw new IOException("打开媒体缺少本地视频入口");
    var phone=children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>(string)b.Content=="手机推送");
    phone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if((string)phone.Content!="收起推送")throw new Exception("手机推送面板未展开");
@@ -486,11 +488,11 @@ partial class TV {
    input.Text="file:///c:/windows";
    ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(!dialog.IsVisible||!children.OfType<TextBlock>().Last().Text.StartsWith("地址无效"))throw new Exception("没有拒绝本地路径");
-   Log("PASS 打开链接窗口及输入校验");
+   Log("PASS 打开媒体窗口、本地视频入口及网络地址校验");
   }finally{dialog.Close();}
  }
  async void OpenAddress(string initial){
-  var dialog=new Window{Title="打开链接",Owner=w,Resources=w.Resources,Width=550,SizeToContent=SizeToContent.Height,
+  var dialog=new Window{Title="打开媒体",Owner=w,Resources=w.Resources,Width=580,SizeToContent=SizeToContent.Height,
    WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,
    Background=w.Background,Foreground=w.Foreground,FontFamily=w.FontFamily,FontSize=14,ShowInTaskbar=false};
   DarkTitle(dialog);
@@ -527,6 +529,14 @@ partial class TV {
    }
   };
   Entry entry=null;
+  var local=new Button{Content="本地视频",ToolTip="从 Windows 选择一个或多个视频，在当前窗口播放",Margin=new Thickness(0,0,12,0)};
+  actions.Children.Insert(0,local);
+  local.Click+=(s,e)=>{
+   try{
+    var choice=PickVideoFiles(dialog);
+    if(choice!=null&&dialog.IsVisible){entry=choice;dialog.DialogResult=true;}
+   }catch(Exception){hint.Text="无法选择视频，请检查文件路径和扩展名。";}
+  };
   ok.Click+=(s,e)=>{
    entry=AddressEntry(input.Text,live.IsChecked==true);
    if(entry==null){hint.Text="地址无效，请检查媒体直链、网盘分享、B 站链接或片单中的每一项。";input.Focus();return;}

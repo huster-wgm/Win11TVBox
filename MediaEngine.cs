@@ -21,7 +21,9 @@ partial class TV {
   bool? lastPause,lastMute;
   int width,height;
   double duration;
-  public SystemPlayer(System.Windows.Controls.Grid host,double volume,bool mute){
+  readonly string selectedFile;
+  public SystemPlayer(System.Windows.Controls.Grid host,double volume,bool mute,string path){
+   selectedFile=path;
    this.host=host;
    video=new System.Windows.Controls.MediaElement{
     LoadedBehavior=System.Windows.Controls.MediaState.Manual,UnloadedBehavior=System.Windows.Controls.MediaState.Close,
@@ -37,7 +39,8 @@ partial class TV {
    var action=(string)cmd[0];
    if(action=="loadfile"){
     var file=new Uri((string)cmd[1],UriKind.Absolute);
-    if(!file.IsFile||file.IsUnc)throw new InvalidOperationException("系统播放模式仅支持本机文件");
+    if(!file.IsFile||!String.Equals(file.LocalPath,selectedFile,StringComparison.OrdinalIgnoreCase))
+     throw new InvalidOperationException("只能打开选中的视频文件");
     Action open=()=>{
      if(disposed)return;
      try{video.Source=file;video.Play();}catch(Exception){failed=true;}

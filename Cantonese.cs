@@ -203,6 +203,7 @@ partial class TV {
    core.Settings.AreDefaultContextMenusEnabled=false;
    core.Settings.AreBrowserAcceleratorKeysEnabled=false;
    core.Settings.AreDevToolsEnabled=false;
+   if(Webm(ep))BindLocalWebm(player,url,ep.LocalFile,run);
    // Apply only the supported media headers to this URL, including later range requests.
    var headers=new PlaybackHeaders();
    var media=stations==null?new[]{new Uri(url)}:stations.Select(e=>new Uri(e.Url)).ToArray();
@@ -232,7 +233,7 @@ partial class TV {
     }
     if(code>=400&&code<=599){
      errors[index]=StreamFailure(code);
-     if(stations==null||stations[index]==stationWinner)streamError=errors[index];
+     if(!Webm(ep)&&(stations==null||stations[index]==stationWinner))streamError=errors[index];
     }
    };
    headers.Set("User-Agent",agent);headers.Set("Referer",referer);
@@ -269,7 +270,7 @@ partial class TV {
    var monitor=ReadPreview(player,run,ep,true,stations==null&&!anonymous&&(NativeHls(ep)||live&&Hls(url)));
    await Task.WhenAny(ready,monitor,Task.Delay(15000));
    if(closed||generation!=run)return;
-   if(!ready.IsCompleted)throw new IOException("系统视频加载超时，可尝试完整版");
+   if(!ready.IsCompleted)throw new IOException(streamError??"系统视频加载超时，可尝试完整版");
    await ready;
   }
   readonly List<object[]> previewCommands=new List<object[]>();

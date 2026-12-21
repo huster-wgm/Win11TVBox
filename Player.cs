@@ -48,7 +48,7 @@ partial class TV {
    if(Lessons(ep.Site)||Music(ep.Site)||Replay(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.RabbitVideo)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.RabbitVideo).ToArray();
    if(Clips(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.Cid!=null).ToArray();
-   if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
+   if(ep.LocalFile!=null)queue=pool=ep.DirectParts??owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=owner.w;
@@ -526,8 +526,9 @@ partial class TV {
     }
    }
    if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
-   else if(ep.LocalFile==null){
+   else if(ep.LocalFile==null||Webm(ep)){
     systemVideo=true;
+    if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
     await StartSystemVideo(ep,url,run,agent,referer,stations);
     if(closed||generation!=run)return;
     if(!live&&!audioOnly)EnableComments(ep);
@@ -535,7 +536,7 @@ partial class TV {
     return;
    }else{
     Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
-    engine=new SystemPlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+    engine=new SystemPlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,ep.LocalFile);
     streamError="Windows 未能播放此格式或地址，可尝试完整版";
     Get<TextBlock>("sourceName").Text+=" · Windows";
    }
@@ -585,7 +586,7 @@ partial class TV {
     if(Replay(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("回放队列未遵循筛选");
     if(Lessons(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("课程筛选和队列不一致");
     if(Music(ep.Site)&&!episodes.Items.Cast<Entry>().SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("音乐筛选与播放队列不一致");
-    if(ep.LocalFile!=null&&episodes.Items.Count!=tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null))
+    if(ep.LocalFile!=null&&episodes.Items.Count!=(ep.DirectParts==null?tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null):ep.DirectParts.Length))
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
@@ -610,7 +611,7 @@ partial class TV {
     }
     Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
-    double target=Clips(ep.Site)?Math.Min(25,length/2):25;
+    double target=Clips(ep.Site)||Webm(ep)?Math.Min(25,length/2):25;
     Send("seek",target,"absolute");
     await WaitFor(()=>Math.Abs(pos-target)<3,18000,"seek");
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();

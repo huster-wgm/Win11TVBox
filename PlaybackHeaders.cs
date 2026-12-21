@@ -59,14 +59,16 @@ partial class TV {
  }
  string headerFixture;
  // Generate a silent test stream in the installed runtime. No downloads or third-party tools.
- async Task<byte[]> HeaderSample(){
+ async Task<byte[]> HeaderSample(bool local=false){
   var page=new SiteParser(this);
   try{
    await page.Start(SystemOrigin);
    await page.web.ExecuteScriptAsync(@"(()=>{
-    const c=document.createElement('canvas');c.width=160;c.height=90;
+    const local="+(local?"true":"false")+@";
+    const c=document.createElement('canvas');c.width=local?640:160;c.height=local?360:90;
     const ctx=c.getContext('2d'),stream=c.captureStream(15);
-    const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+    const pixels=local?ctx.createImageData(c.width,c.height):null;
+    const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:local?3200000:250000});
     rec.ondataavailable=e=>{
      const file=new FileReader();
      file.onload=()=>window.sample=file.result.split(',')[1];
@@ -74,11 +76,16 @@ partial class TV {
     };
     let n=0;rec.start();
     const tick=setInterval(()=>{
-     ctx.fillStyle='hsl('+(n*9)+' 80% 40%)';ctx.fillRect(0,0,160,90);
-     if(++n===35){clearInterval(tick);rec.stop();}
+     if(local){
+      for(let i=0;i<pixels.data.length;i+=4){
+       pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=Math.random()*255;pixels.data[i+3]=255;
+      }
+      ctx.putImageData(pixels,0,0);
+     }else{ctx.fillStyle='hsl('+(n*9)+' 80% 40%)';ctx.fillRect(0,0,160,90);}
+     if(++n===(local?125:35)){clearInterval(tick);rec.stop();}
     },65);
    })()");
-   for(int k=0;k<90;k++){
+   for(int k=0;k<(local?140:90);k++){
     await Task.Delay(100);
     var text=await page.web.ExecuteScriptAsync("window.sample||null");
     if(text!=null&&text.StartsWith("\""))return Convert.FromBase64String(text.Trim('"'));
