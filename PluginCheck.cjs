@@ -266,14 +266,15 @@ async function probe(s){
   }
  }catch(e){events.push(clean(e));}
  finally{host?.close();}
- if(id==='appgz'&&s.key==='瓜子'){
+ if(id==='appgz'&&s.key==='瓜子'||id==='jumitv'&&s.key==='剧迷'){
+  const gimy=id==='jumitv', name=gimy?'橘猫':'瓜子';
   events.push(await new Promise(resolve=>{
-   const child=spawn(client,['--probe-guazi'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,[gimy?'--probe-gimy':'--probe-guazi'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),100000);
-   child.on('error',()=>resolve('瓜子官网测试未启动'));
+   child.on('error',()=>resolve(name+'官网测试未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
-    resolve(code===0?'官网适配 · gz360.tv 检索、分集及主窗口第 2 集实播通过':'瓜子官网测试未通过，查看 check.log');
+    resolve(code===0?'官网适配 · '+(gimy?'gimytw.cc':'gz360.tv')+' 检索、分集及主窗口第 2 集实播通过':name+'官网测试未通过，查看 check.log');
    });
   }));
  }
@@ -312,6 +313,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(native,only.length?'plugin-selected.md':'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。多多原插件检查足球、篮球两类首项，暴风替代回放单列。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,only.length?'plugin-selected.md':'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。剧迷和瓜子另测官网《仙逆》第 2 集。多多原插件检查足球、篮球两类首项，暴风替代回放单列。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

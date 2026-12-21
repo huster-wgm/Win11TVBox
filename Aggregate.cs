@@ -39,6 +39,18 @@ partial class TV {
  static string Canon(string s){return Regex.Replace((s??"").Normalize().Trim(),@"\s+","").ToUpperInvariant();}
  static string Origin(Entry ep){return ep.Room!=null?ep.Room:ep.Site!=null?ep.Site.Name:ep.LibPath!=null?"立播":ep.Label=="LIVE"?new Uri(ep.Url).Host:ep.BV!=null||ep.EP!=null?"B 站":ep.Label;}
  static bool SameYear(string a,string b){return String.IsNullOrEmpty(a)||String.IsNullOrEmpty(b)||a==b;}
+ // Some catalogues append the release year to distinguish two adaptations.
+ static string WithoutReleaseYear(string name,string year){
+  string title=(name??"").Trim();
+  if(!Regex.IsMatch(year??"",@"^(19|20)\d{2}$")||!title.EndsWith(year,StringComparison.Ordinal))return title;
+  string stem=title.Substring(0,title.Length-4).TrimEnd();
+  return stem.Length>=2&&!Char.IsDigit(stem[stem.Length-1])?stem:title;
+ }
+ static bool SameWork(string left,string a,string right,string b){
+  if(!SameYear(a,b))return false;
+  if(Canon(left)==Canon(right))return true;
+  return a==b&&!String.IsNullOrEmpty(a)&&Canon(WithoutReleaseYear(left,a))==Canon(WithoutReleaseYear(right,b));
+ }
  static string EpisodeKey(string name){
   string s=Canon(name);
   var m=Regex.Match(s,@"^(?:第|EP)?0*(\d+)(集|话|期)?$");
@@ -46,7 +58,7 @@ partial class TV {
   return (m.Groups[2].Value=="期"?"期":"集")+m.Groups[1].Value;
  }
  static bool MatchEpisode(Entry a,Entry b){
-  if(Canon(a.Series)==""||Canon(a.Series)!=Canon(b.Series)||!SameYear(a.Year,b.Year))return false;
+  if(Canon(a.Series)==""||!SameWork(a.Series,a.Year,b.Series,b.Year))return false;
   var x=EpisodeKey(a.Title);var y=EpisodeKey(b.Title);
   if(x!=""&&x==y)return true;
   const string movie="^(正片|HD|HD中字|HD国语|HD高清|高清|全集|集1|1080P|蓝光)$";
@@ -202,14 +214,14 @@ partial class TV {
  }
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
-  var hits=results.Where(f=>Canon(f.Title)==Canon(title)&&SameYear(year,f.Year)).ToArray();
+  var hits=results.Where(f=>SameWork(f.Title,f.Year,title,year)).ToArray();
   if(Gz(src.Site)&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){
    if(cancel())throw new OperationCanceledException();
    var a=await ReadFilm(f,stop);
-   if(Canon(a[0].Series)==Canon(title)&&SameYear(year,a[0].Year))matches.Add(a);
+   if(SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
   }
   return matches.Count==1?matches[0]:null;
  }
@@ -243,8 +255,8 @@ partial class TV {
  Task<bool> Alternatives(Entry original,string title,Entry[] grouped,Func<bool> cancel,Func<List<Entry>,Task<bool>> accept){
   // A Guazi short drama with a placeholder year can share its title with a series.
   if(Gz(original.Site)&&String.IsNullOrEmpty(original.Year))return Task.FromResult(false);
-  var plans=Providers(title,false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
-   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&Canon(f.Title)==Canon(title)&&SameYear(original.Year,f.Year))
+  var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
+   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))
   }).OrderByDescending(x=>x.Known!=null).ToArray();
   return ProbeRoutes(plans.Select(x=>new Func<CancellationToken,Task<List<Entry>>>(stop=>
    Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop))),accept,cancel);

@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+partial class TV {
+ const string GimyRoot="https://gimytw.cc";
+ static bool Gimy(Catalog site){return site!=null&&site.Key=="gimytw";}
+ static readonly string[] gimyCategories={"drama","movie","anime","variety"};
+ static readonly string[] gimyNames={"电视剧","电影","动漫","综艺"};
+
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+ static extern int LCMapStringW(int locale,uint flags,string source,int length,[Out] char[] dest,int capacity);
+ static string GimyTitle(string name){
+  if(name.Length==0||name.Length>220)return "";
+  var output=new char[name.Length*2];
+  int written=LCMapStringW(0x804,0x02000000,name,name.Length,output,output.Length);
+  return written>0?new string(output,0,written):name;
+ }
+ static async Task<string> GimyText(string path,CancellationToken stop){
+  return Encoding.UTF8.GetString(await Get(GimyRoot+path,desktop,stop).ConfigureAwait(false));
+ }
+ static async Task<List<Entry>> GimyPage(Source src,int page,CancellationToken stop){
+  bool search=src.Category=="catalogSearch",home=src.Category=="catalog";
+  string group=home?gimyCategories[0]:src.Url;
+  if(!search&&!gimyCategories.Contains(group))throw new IOException("橘猫分类无效");
+  if(page<1||search&&page>1)return new List<Entry>();
+  string path=search?"/search?q="+Uri.EscapeDataString(src.Url):"/"+group+"/?country=&year=&order_by=-aired&page="+page;
+  var saved=RecallWeb(src.Site,path);
+  if(saved!=null)return saved;
+  string html=await GimyText(path,stop);
+  int last=!search&&html.Contains("page="+(page+1)+"\"")?page+1:page;
+  var rows=new List<Entry>();
+  var ids=new HashSet<string>();
+  foreach(Match tag in Regex.Matches(html,@"<a\s+class=""video-pic loading""[^>]{1,4096}>")){
+   var id=Regex.Match(WebAttr(tag.Value,"href"),@"\A/voddetail2/([0-9]{5,12})\.html\z").Groups[1].Value;
+   string name=GimyTitle(WebAttr(tag.Value,"title").Split('/')[0].Trim());
+   if(id==""||name==""||!ids.Add(id))continue;
+   string year=Regex.Match(id,@"^(?:19|20)\d\d").Value;
+   rows.Add(new Entry{Site=src.Site,FilmId=id,Title=name,Year=year,Label=src.Site.Name,LastPage=last,
+    Image=GimyRoot+"/poster_s/"+id+".jpg",Detail=year});
+  }
+  if(home)for(int i=1;i<gimyNames.Length;i++)rows.Add(new Entry{Site=src.Site,TypeId=gimyCategories[i],Title=gimyNames[i],Label="分类"});
+  return SaveWeb(src.Site,path,rows);
+ }
+ static async Task<List<Entry>> GimyEpisodes(Entry film,CancellationToken stop){
+  if(!Regex.IsMatch(film.FilmId??"",@"\A[0-9]{5,12}\z"))throw new IOException("橘猫影片编号无效");
+  string path="/voddetail2/"+film.FilmId+".html";
+  var saved=RecallWeb(film.Site,path);
+  if(saved!=null)return saved;
+  var html=await GimyText(path,stop);
+  var rows=new List<Entry>();
+  var seen=new HashSet<string>();
+  foreach(Match m in Regex.Matches(html,@"href=""(/eps/"+film.FilmId+@"-([a-z0-9-]{1,48})\.html)"">([^<>]{1,96})</a>")){
+   string link=m.Groups[1].Value;
+   if(!seen.Add(link))continue;
+   rows.Add(new Entry{Site=film.Site,Series=film.Title,Year=film.Year,PlayId=link,Label="橘猫多线",Detail=film.Title,
+    UA=desktop,Referer=GimyRoot+"/",Title=GimyTitle(WebUtility.HtmlDecode(m.Groups[3].Value).Trim())});
+  }
+  if(rows.All(x=>Regex.IsMatch(x.Title,@"^第?[0-9]{1,6}[集期]?$")))
+   rows=rows.OrderBy(x=>Int32.Parse(Regex.Match(x.Title,@"\d+").Value)).ToList();
+  return SaveWeb(film.Site,path,rows);
+ }
+ // Only follow the site's numeric player frames and publicly declared HTTPS playlists.
+ static async Task<string> GimyLine(string frame,CancellationToken stop,bool test){
+  string host="gimytw.cc";
+  for(int attempt=0;attempt<2&&!stop.IsCancellationRequested;attempt++){
+   using(var timer=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    timer.CancelAfter(4200);
+    try{
+     string html=await GimyText(frame,timer.Token);
+     string url=Regex.Match(html,@"\bvar\s+url\s*=\s*['""](https://[^'""\s]{1,2048})['""]").Groups[1].Value;
+     if(!Hls(url))return null;
+     host=new Uri(url).Host;
+     if(!Regex.IsMatch(host,@"\.(?:qqqrst|suonizy-youku|gsuus|bfvvs|jisuzyv|rstu\d+|feifei-play|cdnlz\d+|lzcdn\d+)\.com$"))return null;
+     var bytes=await Get(url,desktop,timer.Token,GimyRoot+"/");
+     return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\r','\n').StartsWith("#EXTM3U")?url:null;
+    }catch(IOException){return null;}
+    catch(System.Net.Http.HttpRequestException ex){
+     var status=Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;
+     if(test&&!stop.IsCancellationRequested)Log("橘猫线路请求失败 "+host+" "+status);
+     if(status.StartsWith("4"))return null;
+    }catch(OperationCanceledException){
+     if(test&&!stop.IsCancellationRequested)Log("橘猫线路请求超时 "+host);
+    }
+   }
+  }
+  return null;
+ }
+ static async Task PlayGimy(Entry ep,Func<bool> cancelled,bool test,Func<string,Task> open){
+  if(!Regex.IsMatch(ep.PlayId??"",@"\A/eps/[0-9]{5,12}-[a-z0-9-]{1,48}\.html\z"))throw new IOException("橘猫分集地址无效");
+  using(var limit=new CancellationTokenSource(11000)){
+   try{
+    var html=await GimyText(ep.PlayId,limit.Token);
+    var frames=new Queue<string>(Regex.Matches(html,@"(?:src|href)=""(/_watch/[0-9]{1,12})""").Cast<Match>().Select(x=>x.Groups[1].Value).Distinct().Take(12));
+    var running=new List<Task<string>>();
+    var tried=new HashSet<string>();
+    while(frames.Count>0||running.Count>0){
+     if(cancelled())throw new OperationCanceledException();
+     if(limit.IsCancellationRequested)frames.Clear();
+     if(running.Count==0&&frames.Count==0)break;
+     while(running.Count<3&&frames.Count>0)running.Add(GimyLine(frames.Dequeue(),limit.Token,test));
+     var ready=await Task.WhenAny(running);
+     running.Remove(ready);
+     string url=await ready;
+     if(cancelled())throw new OperationCanceledException();
+     if(url!=null&&tried.Add(url)){
+      if(test)Log("橘猫站内线路 "+new Uri(url).Host);
+      try{await open(url);return;}
+      catch(OperationCanceledException){throw;}
+      catch(Exception error){
+       if(test)Log("橘猫站内线路失败 "+error.Message);
+       if(tried.Count>=3)throw;
+      }
+     }
+    }
+    throw new IOException("橘猫本集无可用播放线路");
+   }finally{limit.Cancel();}
+  }
+ }
+ async Task CheckGimyRoute(){
+  var original=sources;var saved=list;var prior=sub;
+  var oldParent=parent;var oldVersions=versions;
+  try{
+   var gimy=sources.Single(x=>Gimy(x.Site));
+   ChangeTab(true);nav.SelectedItem=gimy;await WaitShelf();
+   if(sections.Count!=4||list.All(x=>x.FilmId==null))throw new IOException("橘猫分类显示异常");
+   await Task.Delay(2400);Capture(w,"gimy.png");
+   const string term="凡人修仙传";
+   sub=new Source{Category="all",Name=term,Url=term};parent=null;loading=true;page=1;
+   await SearchAll(sub,1,++version);
+   var hits=list.SelectMany(x=>x.Versions??new[]{x}).Where(x=>x.Title==term||x.Title==term+"2025").ToList();
+   Log("橘猫换源检索 "+String.Join("、",hits.Select(x=>Origin(x)+x.Year))+" "+status.Text);
+   var series=hits.Single(x=>x.Site==gimy.Site&&x.Year=="2025");
+   var gy=hits.First(x=>Origin(x)=="光影"&&x.Year==series.Year&&x.Title==term+"2025");
+   if(SameWork(gy.Title,gy.Year,term,"2020")||SameWork(gy.Title,gy.Year,term,"")||!SameWork(gy.Title,gy.Year,term,series.Year))
+    throw new IOException("橘猫同名年份判断异常");
+   var start=(await ReadFilm(gy)).First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
+   var target=(await ReadFilm(series)).Single(x=>MatchEpisode(start,x));
+   string rejected=null;
+   await PlayGimy(target,()=>false,true,url=>{
+    if(rejected==null){rejected=url;throw new IOException("模拟首条线路无法出画");}
+    if(url==rejected)throw new IOException("重复播放失败地址");
+    return Task.FromResult(true);
+   });
+   Log("PASS 橘猫首条线路失败后返回不同的有效播放列表");
+   list=new List<Entry>{start};sources=new List<Source>{gimy};versions=null;
+   var deck=new Deck(this,start,true);
+   try{
+    await deck.Start(true,true,true);
+    if(deck.Actual!="橘猫")throw new IOException("未切换到橘猫");
+    Log("PASS 光影中断 -> 橘猫，凡人修仙传 2025 第 2 集主窗口实播");
+   }finally{deck.Close();}
+  }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
+ }
+ async Task CheckGimy(){
+  var src=sources.Single(x=>Gimy(x.Site));
+  var home=await NativePage(src,1);
+  var next=await NativePage(src,2);
+  if(!HasNextPage(home,1)||home.First().FilmId==next.First().FilmId||home.Count(x=>x.TypeId!=null)!=3)throw new IOException("橘猫分类翻页失败");
+  Log("PASS 橘猫分类及翻页 "+next.Count(x=>x.FilmId!=null));
+  var clock=Stopwatch.StartNew();
+  var results=await NativePage(new Source{Category="catalogSearch",Site=src.Site,Url="仙逆"},1);
+  Log("橘猫搜索 "+results.Count+" 项 "+clock.ElapsedMilliseconds+"ms");
+  var film=results.First(x=>x.Title=="仙逆 第一季"&&x.Year=="2023");
+  clock.Restart();list=await ReadFilm(film);
+  Log("橘猫分集 "+list.Count+" 集 "+clock.ElapsedMilliseconds+"ms");
+  if(list.Count<100||EpisodeKey(list[1].Title)!=EpisodeKey("2"))throw new IOException("橘猫分集顺序异常");
+  await Watch(list[1],true);
+  Log("PASS 橘猫原窗实播 "+film.Title+" "+list[1].Title);
+ }
+}

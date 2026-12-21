@@ -189,6 +189,13 @@ partial class TV {
      reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜，已合并";
    }
+   else if(type=="3"&&(api=="csp_JumiTvGuard"||api=="csp_JumiTv")&&ConfigName(address)=="饭太硬"&&key=="剧迷"){
+    if(used.Add("橘猫")){
+     var gimy=new Catalog{Key="gimytw",Name="橘猫",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     plan.Resources.Add(gimy);
+     reason="橘猫 · 剧迷多线"+(gimy.Searchable?(gimy.Changeable?" · 搜索和换源":" · 仅搜索"):" · 仅浏览");
+    }else reason="重复片源，已合并";
+   }
    else if(type=="3"&&(api=="csp_AppgzGuard"||api=="csp_Appgz")&&ConfigName(address)=="饭太硬"&&key=="瓜子"){
     if(used.Add("瓜子")){
      var gz=new Catalog{Key="gz360",Name="瓜子",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};

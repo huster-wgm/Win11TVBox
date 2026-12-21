@@ -260,7 +260,14 @@ partial class TV {
     var active=await tv.TryRoutes(initial,pool,async e=>{
      if(recovering&&e==initial&&e.Room==null)throw new Exception("当前线路已中断");
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
-     try{if(e.Room==null)await LoadTrack(e);else await PlayRoom(e,recovering);}catch(Exception err){
+     try{
+      if(Gimy(e.Site))await PlayGimy(e,()=>closed,test,async url=>{
+       try{await LoadTrack(e,url);}
+       catch{generation++;Stop();throw;}
+      });
+      else if(e.Room==null)await LoadTrack(e);
+      else await PlayRoom(e,recovering);
+     }catch(Exception err){
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
@@ -333,7 +340,7 @@ partial class TV {
    }
    throw failure;
   }
-  async Task LoadTrack(Entry ep,string roomUrl=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
@@ -354,7 +361,7 @@ partial class TV {
     panel.Controls[0].Text="♫   "+ep.Series+"\n\n"+ep.Title;
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
-   Get<TextBlock>("sourceName").Text=Origin(ep)+(ep.RelayUrl==null?"":roomUrl==ep.RelayUrl?" · 轮播":" · 直播间");
+   Get<TextBlock>("sourceName").Text=Origin(ep)+(ep.RelayUrl==null?"":resolvedUrl==ep.RelayUrl?" · 轮播":" · 直播间");
    var title=Music(ep.Site)||String.IsNullOrWhiteSpace(ep.Series)?ep.Title:ep.Series+"   "+ep.Title;
    Get<TextBlock>("nowPlaying").Text=title;
    win.Title=title+"   ·   WinTVBox";
@@ -381,13 +388,13 @@ partial class TV {
     return;
    }
    var headers=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
-   string url=ep.LocalFile!=null?ep.LocalFile:roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
    string agent=headers.Agent;
    if(ep.RelayUrl!=null){
-    if(roomUrl==ep.RelayUrl)referer=null;
+    if(resolvedUrl==ep.RelayUrl)referer=null;
     else{
      referer=(ep.Room==Huya?"https://www.huya.com/":ep.Room==YY?YyOrigin+"/":DyOrigin+"/")+ep.Id;
      agent=ep.Room==Douyu?dyMobile:desktop;
@@ -398,7 +405,7 @@ partial class TV {
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   int timeout=ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
+   int timeout=Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
    var finished=await Task.WhenAny(playback,reading,Task.Delay(timeout));
    if(closed||run!=generation)return;
    // The event reader and its completion source can finish on the same dispatcher turn.
