@@ -73,7 +73,7 @@ partial class TV {
    play.Click+=(s,e)=>Send("cycle","pause");mute.Click+=(s,e)=>Send("cycle","mute");
    volume.ValueChanged+=(s,e)=>{Send("set","volume",volume.Value);if(muted&&!test)Send("set","mute",false);};
    speed.Click+=(s,e)=>{rate=(rate+1)%rates.Length;Send("set","speed",rates[rate]);speed.Content=rates[rate]+" ×";};
-   comments=Get<Button>("comments");comments.Click+=(s,e)=>ToggleComments();
+   comments=Get<Button>("comments");comments.Click+=(s,e)=>ToggleComments();SetupCommentSources();
    full.Click+=(s,e)=>Toggle();
    skip.Click+=async(s,e)=>await Switch(current+1);
    seek.PreviewMouseLeftButtonDown+=(s,e)=>drag=true;
@@ -181,6 +181,10 @@ partial class TV {
       pendingRecovery=Recover(false,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
      }
      await Task.Delay(32);continue;
+    }
+    if(name=="comments-ready"||name=="comments-error"){
+     if(!commentTrack)continue;
+     commentSources.IsEnabled=true;
     }
     if(name=="comments-error"){CommentsUnavailable("无法加载弹幕轨道");continue;}
     if(name=="comments-ready"){

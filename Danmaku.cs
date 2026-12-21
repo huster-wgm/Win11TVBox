@@ -86,6 +86,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   }
   void ClearComments(){
    CancelComments();
+   if(commentId==null)wantComments=false;
+   ResetImport();
    commentTrack=false;commentId=null;comments.Visibility=Visibility.Collapsed;
   }
   void CommentState(string caption,string hint){
@@ -93,22 +95,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
    comments.ToolTip=hint+" (D)";
   }
   void EnableComments(Entry ep){
-   if(!Regex.IsMatch(ep.Cid??"",@"\A[1-9][0-9]{0,18}\z"))return;
+   if(!Regex.IsMatch(ep.Cid??"",@"\A[1-9][0-9]{0,18}\z")){
+    if(!live&&!audioOnly)commentSources.Visibility=Visibility.Visible;
+    return;
+   }
    commentId=ep.Cid;comments.Visibility=Visibility.Visible;
    CommentState("弹幕 关","加载本集 B 站公开弹幕");
    if(wantComments)LoadComments();
   }
   void ToggleComments(){
-   if(commentId==null||closed)return;
+   if(closed)return;
+   if(commentId==null&&!commentTrack){ShowImports();return;}
    wantComments=!wantComments;
    if(wantComments&&!commentTrack){LoadComments();return;}
+   if(commentId==null&&pendingComments!=null){
+    commentSources.IsEnabled=true;commentSources.Content="弹幕源 ▾";
+   }
    CancelComments();
    if(commentTrack)Send("set","sub-visibility",wantComments);
    CommentState(wantComments?"弹幕 开":"弹幕 关",wantComments?"隐藏弹幕":"显示弹幕");
   }
   void CommentsUnavailable(string reason){
    commentTrack=wantComments=false;
-   CommentState("弹幕 重试",reason);
+   if(commentId==null)ImportError(reason);
+   else CommentState("弹幕 重试",reason);
    if(testingDeck)Log("弹幕 "+reason);
   }
   async void LoadComments(byte[] sample=null){
