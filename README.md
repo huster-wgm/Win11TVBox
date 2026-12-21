@@ -333,7 +333,11 @@ Windows 在本地应用数据目录 WinTVBox/Catalog-v1 保存公共配置和首
 
 ## 默认播放器（精简版）
 
-精简版保留 WPF 主窗口和播放控制。网络直链交给系统 WebView2 中的内嵌视频元素，本机 WebM 使用 WebView2 内嵌视频，其他本机文件使用 WPF MediaElement。两者都不会打开独立播放器。精简版和完整版共用本机设置。精简版只需要 WinTVBox.exe 和三个 WebView2 DLL。保留 `-SystemMedia` 以兼容旧命令，其效果和不传参数相同。
+精简版保留 WPF 主窗口和播放控制。光影、热播、奶酪、韩迷、荐片和订阅片库的点播 HLS 直链在无需自定义请求头时，优先使用 Windows.Media.Playback.MediaPlayer。系统负责解码和音频时钟，客户端从 Direct3D 11 表面异步读取画面，显示在 WPF 的 WriteableBitmap 上，一次只复制一帧。弹幕直接叠加在画面上。标题栏的「Windows」标识表示使用 Windows 原生播放。
+
+原生接口在 5.5 秒内未就绪或打开失败时，客户端在同一窗口改用 WebView2 视频组件，扣除已用的加载时间。同一媒体主机在接下来 5 分钟内直接使用内嵌视频组件，重启后清除记录。两种方式都失败时沿用自动换源规则。糯米、带指定请求头的地址及其他网络直链继续使用 WebView2。本机 WebM 使用 WebView2 内嵌视频，其他本机文件使用 WPF MediaElement。精简版和完整版共用本机设置。精简版只需要 WinTVBox.exe 和三个 WebView2 DLL。保留 `-SystemMedia` 以兼容旧命令，其效果和不传参数相同。
+
+在 Windows 11 上直接使用系统 WinMetadata 编译。运行精简版 `--test 原生解码` 会通过光影检索《心诉》，要求 Windows 原生接口实际交付视频帧，并检查播放控制、恢复后的帧更新、弹幕布局与回退策略。该测试需要联网，使用 WebView2 回退播放不会通过原生接口检查。
 
 ```powershell
 .\dependencies.ps1 -SystemMedia

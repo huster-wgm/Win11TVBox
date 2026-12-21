@@ -261,7 +261,8 @@ partial class TV {
     if(length>0)clock.Text=Stamp(pos)+"  /  "+Stamp(length);
     if(width>0&&height>0)resolution.Text=width+" × "+height;
     if(pos>0.7&&(audioOnly||width>0)&&(live||length>0)){opened.TrySetResult(true);}
-   }}catch(Exception ex){if(run==generation&&!closed)opened.TrySetException(ex);}
+   }}catch(Exception ex){if(run!=generation||closed||opened.TrySetException(ex))return;}
+   if(run==generation&&!closed)await Recover();
   }
   int recoveries;
   async Task Recover(bool simulated=false,Func<bool> restored=null){
@@ -545,9 +546,38 @@ partial class TV {
    else
 #endif
    if(ep.LocalFile==null||Webm(ep)){
+    int remaining=15000;
+    if(!live&&!audioOnly&&stations==null&&TryFrames(ep,url,agent,referer)){
+     var nativeTime=Stopwatch.StartNew();
+     Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+     try{
+      engine=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+      if(rate!=0)Send("set","speed",rates[rate]);
+      Send("loadfile",url,"replace");
+      var events=ReadEvents(engine,run);
+      var start=opened.Task;
+      await tv.WaitForMedia(ep,pool,standby,start,events,5500);
+      if(closed||generation!=run)return;
+      if(!start.IsCompleted)throw new TimeoutException();
+      await start;
+     }catch(Exception ex){
+      if(closed||generation!=run)return;
+      if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
+      DelayFrames(url);
+      remaining-=Math.Min(5500,(int)nativeTime.ElapsedMilliseconds);
+      run=++generation;Stop();
+      opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+      streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;
+     }
+     if(engine!=null){
+      Get<TextBlock>("sourceName").Text+=" · Windows";
+      if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms 帧 "+((FramePlayer)engine).Frames);
+      EnableComments(ep);return;
+     }
+    }
     systemVideo=true;
     if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
-    await StartSystemVideo(ep,url,run,agent,referer,stations);
+    await StartSystemVideo(ep,url,run,agent,referer,stations,remaining);
     if(closed||generation!=run)return;
     if(!live&&!audioOnly)EnableComments(ep);
     if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
@@ -608,12 +638,17 @@ partial class TV {
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log((preview!=null?(systemVideo?"系统视频 ":Pd(ep.Site)?"片帝官网 ":Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:(engine is SystemPlayer?"Windows ":"mpv ")+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
-    if(systemVideo||engine is SystemPlayer){
+    Log((preview!=null?(systemVideo?"系统视频 ":Pd(ep.Site)?"片帝官网 ":Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:(engine is FramePlayer?"Windows MediaPlayer ":engine is SystemPlayer?"Windows ":"mpv ")+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    if(systemVideo||engine is SystemPlayer||engine is FramePlayer){
      if(!DecoderActive||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("系统视频未绑定到主窗口");
      Send("set","mute",true);await WaitFor(()=>muted,3500,"mute");
      Send("set","speed",1.5);Send("set","volume",25);
      await Task.Delay(500);
+     var frames=engine as FramePlayer;
+     if(frames!=null){
+      if(!frames.ControlsReady||frames.Frames<2)throw new Exception("原生视频控制或画面未就绪");
+      Log("PASS Windows 原生画面、静音、音量和倍速 "+frames.Frames+" 帧");
+     }
      if(systemVideo&&await preview.web.ExecuteScriptAsync("document.querySelector('video').playbackRate===1.5&&document.querySelector('video').volume===.25")!="true")
       throw new Exception("系统视频倍速或音量未同步");
      Send("set","speed",1.0);Send("set","volume",volume.Value);
@@ -633,8 +668,11 @@ partial class TV {
     Send("seek",target,"absolute");
     await WaitFor(()=>Math.Abs(pos-target)<3,18000,"seek");
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();
+    var native=engine as FramePlayer;
+    var priorFrames=native==null?0:native.Frames;
     var before=pos;Send("set","pause",false);
     await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
+    if(native!=null&&native.Frames<=priorFrames+1)throw new Exception("恢复后画面未更新");
     Log("PASS pause, seek, fullscreen, resume "+pos);
    }
   }

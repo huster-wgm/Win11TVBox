@@ -1,0 +1,197 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Windows.Media;
+using Windows.Media.Core;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.Imaging;
+using Windows.Foundation;
+using NativePlayer=Windows.Media.Playback.MediaPlayer;
+
+partial class TV {
+ async Task CheckNativeFrames(){
+  var original=list;
+  try{
+   var site=sources.First(s=>s.Site!=null&&s.Site.Key=="光影").Site;
+   var films=await NativePage(new Source{Site=site,Category="catalogSearch",Url="心诉"},1);
+   list=await ReadFilm(films.First(f=>f.Title=="心诉"));
+   var ep=list.First(x=>NativeHls(x));
+   if(TryFrames(ep,ep.PlayId,"custom",null)||TryFrames(ep,ep.PlayId,null,"https://example.org/")||
+      TryFrames(ep,"http://127.0.0.1/video.m3u8",null,null))throw new Exception("原生媒体请求范围错误");
+   var deck=new Deck(this,ep,true);
+   try{
+    await deck.Start(true);
+    deck.AssertFrames();
+    await deck.VerifyLocalOverlay();
+   }finally{deck.Close();}
+   DelayFrames(ep.PlayId);
+   if(TryFrames(ep,ep.PlayId,null,null))throw new Exception("原生失败冷却未生效");
+   frameRetry.Remove(new Uri(ep.PlayId).IdnHost);
+   Log("PASS Windows 原生 HLS、弹幕与失败冷却");
+  }finally{list=original;}
+ }
+ partial class Deck {
+  public void AssertFrames(){
+   if(!(engine is FramePlayer)||preview!=null||!testingDeck)throw new Exception("未通过 Windows 原生接口出画");
+   AssertEmbedded();
+  }
+ }
+ static readonly Dictionary<string,DateTime> frameRetry=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
+ static bool TryFrames(Entry ep,string url,string agent,string referer){
+  if(ep.Site==null||ep.Site.Key=="糯米"||!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||
+     !(NativeHls(ep)||ep.Site.Api!=null))return false;
+  DateTime retry;
+  return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;
+ }
+ static void DelayFrames(string url){
+  if(frameRetry.Count>=128)frameRetry.Clear();
+  frameRetry[new Uri(url).IdnHost]=DateTime.UtcNow.AddMinutes(5);
+ }
+ // WinRT owns the audio clock. Keep at most one GPU readback outstanding.
+ sealed class FramePlayer:IPlayerEngine {
+  [ComImport,Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMemoryBufferByteAccess {void GetBuffer(out IntPtr bytes,out uint capacity);}
+  readonly Grid host;
+  readonly Image image=new Image{Stretch=Stretch.Uniform,IsHitTestVisible=false};
+  readonly NativePlayer player=new NativePlayer();
+  MediaSource source;
+  VideoFrame gpu,cpu;
+  WriteableBitmap bitmap;
+  volatile bool disposed,ended;
+  volatile string failure;
+  int pending,width,height;
+  bool copying,started,paused;
+  bool? lastMute,lastPause;
+  double duration,last=-1,speed=1;
+  public int Frames{get;private set;}
+  public FramePlayer(Grid host,double volume,bool mute){
+   this.host=host;
+   try{
+    player.IsVideoFrameServerEnabled=true;
+    player.IsMuted=mute;player.Volume=volume/100;
+    player.CommandManager.IsEnabled=false;
+    player.VideoFrameAvailable+=OnFrame;
+    player.MediaFailed+=OnFailure;
+    player.MediaEnded+=OnEnd;
+    host.Children.Add(image);
+   }catch{player.Dispose();throw;}
+  }
+  void OnFrame(NativePlayer sender,object e){
+   if(disposed||Interlocked.Exchange(ref pending,1)!=0)return;
+   host.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render,new Action(ConsumeFrame));
+  }
+  void ConsumeFrame(){
+   if(disposed||copying||Interlocked.Exchange(ref pending,0)==0)return;
+   try{
+    var session=player.PlaybackSession;
+    int w=(int)session.NaturalVideoWidth,h=(int)session.NaturalVideoHeight;
+    if(w<=0||h<=0)return;
+    if(w>4096||h>4096){failure="视频尺寸过大";return;}
+    CopyFrame(w,h);
+   }catch(Exception ex){failure=ex.GetType().Name+" "+ex.HResult.ToString("X");}
+  }
+  public bool ControlsReady{
+   get{return player.IsMuted&&Math.Abs(player.Volume-.25)<.01&&Math.Abs(player.PlaybackSession.PlaybackRate-1.5)<.01;}
+  }
+  void OnFailure(NativePlayer sender,Windows.Media.Playback.MediaPlayerFailedEventArgs e){failure=e.Error.ToString();}
+  void OnEnd(NativePlayer sender,object e){ended=true;}
+  void CopyFrame(int w,int h){
+   if(bitmap==null||bitmap.PixelWidth!=w||bitmap.PixelHeight!=h){
+    ReleaseFrames();
+    gpu=VideoFrame.CreateAsDirect3D11SurfaceBacked(DirectXPixelFormat.B8G8R8A8UIntNormalized,w,h);
+    cpu=new VideoFrame(BitmapPixelFormat.Bgra8,w,h);
+    bitmap=new WriteableBitmap(w,h,96,96,PixelFormats.Bgr32,null);
+   }
+   player.CopyFrameToVideoSurface(gpu.Direct3DSurface);
+   var copy=gpu.CopyToAsync(cpu);
+   copying=true;
+   copy.Completed=(op,status)=>host.Dispatcher.BeginInvoke(new Action(()=>Present(op)));
+  }
+  void Present(IAsyncAction copy){
+   try{
+    copying=false;
+    if(disposed){ReleaseFrames();return;}
+    copy.GetResults();
+    using(var buffer=cpu.SoftwareBitmap.LockBuffer(BitmapBufferAccessMode.Read))
+    using(var reference=buffer.CreateReference()){
+     IntPtr data;uint capacity;
+     ((IMemoryBufferByteAccess)reference).GetBuffer(out data,out capacity);
+     var plane=buffer.GetPlaneDescription(0);
+     bitmap.WritePixels(new Int32Rect(0,0,bitmap.PixelWidth,bitmap.PixelHeight),IntPtr.Add(data,plane.StartIndex),checked((int)capacity-plane.StartIndex),plane.Stride);
+    }
+    if(image.Source!=bitmap)image.Source=bitmap;
+    Frames++;
+    ConsumeFrame();
+   }catch(Exception e){failure=e.GetType().Name+" "+e.HResult.ToString("X");}
+   finally{copy.Close();}
+  }
+  public void Send(params object[] cmd){
+   if(disposed)return;
+   try{Control(cmd);}
+   catch(COMException ex){throw new InvalidOperationException("Windows 暂时无法执行此播放操作",ex);}
+  }
+  void Control(object[] cmd){
+   var action=(string)cmd[0];
+   var session=player.PlaybackSession;
+   if(action=="loadfile"){
+    source=MediaSource.CreateFromUri(new Uri((string)cmd[1]));
+    player.Source=source;player.Play();started=true;return;
+   }
+   if(action=="seek"){
+    double target=Convert.ToDouble(cmd[1]);
+    if(Equals(cmd[2],"relative"))target+=session.Position.TotalSeconds;
+    if(session.CanSeek)session.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,target)));
+    return;
+   }
+   var key=(string)cmd[1];
+   bool toggle=action=="cycle";
+   if(key=="pause"){
+    paused=toggle?!paused:Convert.ToBoolean(cmd[2]);
+    if(paused)player.Pause();else player.Play();
+   }else if(key=="mute")player.IsMuted=toggle?!player.IsMuted:Convert.ToBoolean(cmd[2]);
+   else if(key=="volume")player.Volume=Math.Max(0,Math.Min(1,Convert.ToDouble(cmd[2])/100));
+   else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(Frames>0)session.PlaybackRate=speed;}
+  }
+  public string ReadProperty(string name){return "";}
+  public string Poll(out object value,double timeout=0){
+   value=null;
+   if(disposed||!started)return null;
+   if(failure!=null)throw new InvalidOperationException("Windows MediaPlayer "+failure);
+   if(ended)return "eof";
+   var session=player.PlaybackSession;
+   int w=(int)session.NaturalVideoWidth,h=(int)session.NaturalVideoHeight;
+   if(Frames==0)return null;
+   if(lastPause==null&&speed!=1)session.PlaybackRate=speed;
+   if(lastPause!=paused){lastPause=paused;value=paused;return "pause";}
+   if(lastMute!=player.IsMuted){lastMute=player.IsMuted;value=lastMute.Value;return "mute";}
+   if(width!=w){value=width=w;return "width";}
+   if(height!=h){value=height=h;return "height";}
+   double length=session.NaturalDuration.TotalSeconds;
+   if(duration!=length){value=duration=length;return "duration";}
+   var pos=session.Position.TotalSeconds;
+   if(Math.Abs(pos-last)<.01)return null;
+   value=last=pos;return "time-pos";
+  }
+  void ReleaseFrames(){
+   if(gpu!=null){gpu.Dispose();gpu=null;}
+   if(cpu!=null){cpu.Dispose();cpu=null;}
+  }
+  public void Dispose(){
+   if(disposed)return;
+   disposed=true;host.Children.Remove(image);image.Source=null;
+   player.VideoFrameAvailable-=OnFrame;
+   player.MediaFailed-=OnFailure;
+   player.MediaEnded-=OnEnd;
+   player.Dispose();
+   if(source!=null)source.Dispose();
+   if(!copying)ReleaseFrames();
+  }
+ }
+}

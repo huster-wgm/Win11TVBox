@@ -124,12 +124,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
    }
   }
   string CommentProperty(string key){
-   if(systemVideo||engine is SystemPlayer)return key=="sub-text"?screenText:screenVisible;
+   if(systemVideo||engine is SystemPlayer||engine is FramePlayer)return key=="sub-text"?screenText:screenVisible;
    return engine.ReadProperty(key);
   }
   void SetTrack(string ass,List<Comment> overlay,string name){
    if(systemVideo)previewCommands.Add(new object[]{"overlay",overlay});
-   else if(engine is SystemPlayer)SetLocalOverlay(overlay);
+   else if(engine is SystemPlayer||engine is FramePlayer)SetLocalOverlay(overlay);
    else engine.Send("sub-add","memory://"+ass,"select",name,"zh");
    commentTrack=true;
    if(overlay!=null){
@@ -189,7 +189,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     pendingComments=cancel;
     try{
      var bytes=sample??await TV.Get(api+"x/v1/dm/list.so?oid="+commentId,desktop,cancel.Token);
-     var overlay=systemVideo||engine is SystemPlayer?new List<Comment>():null;
+     var overlay=systemVideo||engine is SystemPlayer||engine is FramePlayer?new List<Comment>():null;
      var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token,overlay),cancel.Token);
      if(closed||generation!=run||pendingComments!=cancel||!wantComments)return;
      if(ass==null){CommentsUnavailable("本集暂无普通弹幕");return;}

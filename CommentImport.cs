@@ -99,7 +99,7 @@ partial class TV {
     pendingComments=cancel;
     try{
      var bytes=await read(cancel.Token);
-     var overlay=systemVideo||engine is SystemPlayer?new System.Collections.Generic.List<Comment>():null;
+     var overlay=systemVideo||engine is SystemPlayer||engine is FramePlayer?new System.Collections.Generic.List<Comment>():null;
      var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token,overlay),cancel.Token);
      cancel.Token.ThrowIfCancellationRequested();
      if(closed||generation!=run||pendingComments!=cancel)return;
@@ -134,7 +134,7 @@ partial class TV {
    await WaitFor(()=>localBlocks.Count==1&&localBlocks.Values.Single().Text=="下方",4000,"弹幕定位");
    removeComments.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
    if(localLayer!=null||localBlocks.Count!=0||commentTrack)throw new IOException("本地弹幕未移除");
-   Log("PASS 本地 AVI 弹幕滚动、顶底布局、暂停、显隐、定位与移除");
+   Log("PASS "+(engine is FramePlayer?"原生 HLS":"本地 AVI")+" 弹幕滚动、顶底布局、暂停、显隐、定位与移除");
   }
   public async Task VerifyImported(){
    string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N")+".xml");
