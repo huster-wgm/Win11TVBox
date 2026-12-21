@@ -215,17 +215,17 @@ partial class TV {
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;}
  }
- async Task CheckWebStall(){
+ async Task CheckWebStall(bool missing,bool moved){
   var original=sources;var prior=list;var originalSwitch=autoSwitch;
   try{
    autoSwitch=true;
    var src=Providers("仙逆",false).Single(x=>Gz(x.Site));
    var eps=await Equivalent(src,"仙逆","2023",()=>false);
    var ep=eps.Single(x=>EpisodeKey(x.Title)=="集2");
-   list=new List<Entry>{ep};
+   list=moved?eps:new List<Entry>{ep};
    sources=original.Where(x=>x.Site!=null&&x.Site.Key=="光影").ToList();
    var deck=new Deck(this,ep,true);
-   try{await deck.Start(true);await deck.VerifyWebStall();}finally{deck.Close();}
+   try{await deck.Start(true);await deck.VerifyWebStall(missing,moved);}finally{deck.Close();}
   }finally{sources=original;list=prior;autoSwitch=originalSwitch;}
  }
  async Task CheckGz(){
