@@ -9,6 +9,7 @@ partial class TV {
 
  static string CatalogHint(Catalog site){
   if(site.Key==SixKey)return "新6V  ·  选择节目查看资源链接，点击链接行即可复制。";
+  if(IsWebVod(site))return site.Name+"  ·  Windows 原生检索和选集";
   if(site.Plugin!=null)return site.Name+"  ·  Windows 插件";
   if(site.Api!=null)return site.Name+"  ·  订阅片库";
   if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
@@ -55,11 +56,12 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="批量"){await CheckImport();continue;}
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}
-    if(name=="插件换源"){await CheckPair(true);continue;}
+    if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}

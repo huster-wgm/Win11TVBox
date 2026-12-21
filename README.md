@@ -21,13 +21,13 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 构建依赖脚本下载 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。运行时和许可文本在 out/native/plugins，随应用保留该目录。无需安装 Node、Java、模拟器或 WSL。界面和播放控制仍为 WPF，随附的 libmpv-2.dll 直接在 WinTVBox.exe 内播放，不需要启动独立播放器。
 
-比特、巴士动漫和有声小说各按需启动一个本地插件进程。主程序通过标准输入输出调用工作进程，由它在本机回环地址转发适配器请求，空闲两分钟后释放。插件状态保存在 %LOCALAPPDATA%\WinTVBox\Plugins。仅限已验证的适配器和固定数据快照，订阅刷新不会自动替换运行代码。更换版本需要复核校验值并重新批测。
+仅有声小说按需启动本地插件进程。主程序通过标准输入输出调用工作进程，由它在本机回环地址转发适配器请求，空闲两分钟后释放。插件状态保存在 %LOCALAPPDATA%\WinTVBox\Plugins。仅限已验证的适配器和固定数据快照，订阅刷新不会自动替换运行代码。更换版本需要复核校验值并重新批测。
 
 首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，固定排除最初的 14 项原生条目，对其余条目执行相应的原生或插件检查。输出在 out/native/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
 
 ```powershell
 .\out\native\plugins\node.exe .\out\native\PluginCheck.cjs
-Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动漫=仙逆 插件换源 有声小说 新6V 网盘' -WindowStyle Hidden -Wait
+Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 新6V 网盘' -WindowStyle Hidden -Wait
 ```
 
 ## 点播来源
@@ -39,8 +39,8 @@ Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴�
 | 奶酪 | 电影天堂公开接口 api.dyttcj.com | 仅直连 HLS |
 | 韩迷 | 优质资源 api.yzzy-api.com 的韩国剧和韩国作品 | 接入云播资源，首页展示韩国剧 |
 | 糯米 | 旺旺影视 vip.wwgz.cn:5200，C# 读取网页中的片单与 HLS 分集 | 站内搜索无结果时补查本源首页。实测线路 1 可用，线路 2 部分地址无法播放 |
-| 比特 | Windows 插件 Bttwoo | 支持搜索和同集换源 |
-| 巴士动漫 | Windows 插件 Dm84 | 支持搜索和同集换源 |
+| 比特 | C# 片库和分集，系统 WebView2 加载播放页 | 支持搜索和同集换源 |
+| 巴士动漫 | C# 片库和分集，系统 WebView2 加载播放页 | 支持搜索和同集换源 |
 | 新6V | 原生分类浏览和资源检索 | 只复制磁力、电驴或已识别的网盘地址，不自动下载或启动外部工具 |
 | 有声小说 | Windows 插件 YueTing | 按原配置只浏览分类和收听，不参加影视换源 |
 | 立播 | 在主窗口中用 WebView2 读取页面和播放地址，优先 BD 线路 | 网盘资源不能直接播放，部分线路可能超时 |
@@ -96,6 +96,14 @@ Windows 在本地应用数据目录 WinTVBox/Catalog-v1 保存公共配置和首
 .\dependencies.ps1
 .\build.ps1
 .\out\native\WinTVBox.exe
+```
+
+不使用有声小说和插件批测时，可以构建无插件版。此版本无需 Node 和插件快照，保留所有原生片库、直播、内嵌播放和自动换源。将 out/standalone 中的程序和 DLL 一起保留。比特、巴士动漫、立播和斗鱼在播放或读取片库时会使用系统 WebView2，播放窗口始终是主窗口。
+
+```powershell
+.\dependencies.ps1 -NoPlugins
+.\build.ps1 -NoPlugins
+.\out\standalone\WinTVBox.exe
 ```
 
 桌面图标、主窗口和播放器使用 WinTVBox.ico。修改 Logo.xaml 后运行 .\make-icon.ps1 重新生成 16 至 256 像素的多尺寸图标，再运行构建脚本。

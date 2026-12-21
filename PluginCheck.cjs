@@ -5,7 +5,7 @@ const {open}=require('./plugins/PluginHost.cjs');
 const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
 const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
 const groups={
- '点播':'jpys jpj newcz jumitv dm84 bttwoo appgz fy',
+ '点播':'jpys jpj newcz jumitv appgz fy',
  '直播或音频':'doubao livegz yueting',
  '网盘或资源':'seedhub szps kkss uuss'
 };
@@ -54,6 +54,18 @@ async function checkSports(host,categories){
  return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
 }
 async function probe(s){
+ if(s.api==='csp_BttwooGuard'||s.api==='csp_Dm84Guard'){
+  const id=s.api==='csp_BttwooGuard'?'bttwoo':'dm84';
+  return new Promise(resolve=>{
+   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-webvod',id],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),118000);
+   child.on('error',()=>resolve('原生片库检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'原生片库 · 仙逆检索、分集、第一集主窗口实播和播放控制通过':'原生片库检查失败或超时，查看 check.log');
+   });
+  });
+ }
  const repo='https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/';
  const direct=url=>String(url).replace('https://ghproxy.net/https://','https://');
  if(Number(s.type)===3){

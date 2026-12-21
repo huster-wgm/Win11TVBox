@@ -107,7 +107,16 @@ partial class TV {
      reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜，已合并";
    }
-   else if(type=="3"&&profiles.TryGetValue(api,out rule)&&ConfigName(address)=="饭太硬"){
+   else if(type=="3"&&(api=="csp_BttwooGuard"||api=="csp_Dm84Guard")&&ConfigName(address)=="饭太硬"){
+    bool bt=api=="csp_BttwooGuard";
+    string label=bt?"比特":"巴士动漫";
+    if(used.Add(label)){
+     var web=new Catalog{Key=bt?"bttwoo":"dm84",Name=label,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     plan.Resources.Add(web);
+     reason="原生片库 · "+label+(web.Searchable?(web.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
+    }else reason="重复片源，已合并";
+   }
+   else if(type=="3"&&profiles.TryGetValue(api,out rule)&&ConfigName(address)=="饭太硬"&&HasPluginRuntime()){
     string id=api.Substring(4,api.Length-9).ToLowerInvariant();
     if(used.Add(rule)){
      var plugin=new Catalog{Key="plugin-"+id,Name=rule,Plugin=id,Searchable=id!="yueting"&&Read(site,"searchable","1")!="0",Changeable=id!="yueting"&&Read(site,"changeable","1")=="1"};

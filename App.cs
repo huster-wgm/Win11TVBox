@@ -17,6 +17,7 @@ using System.Reflection;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 public class Entry {
+ internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  public string ChannelGroup{get;set;} public string Number{get;set;}
  public string Mark{get{
@@ -40,6 +41,7 @@ public class Entry {
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
+ internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
  public string Key, Name, Api, Format, Plugin;
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
@@ -296,7 +298,8 @@ partial class TV {
  [STAThread]static void Main(string[] args){
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
-  if(probeRoom)Environment.ExitCode=1;
+  bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
+  if(probeRoom||probeVod)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
     Environment.ExitCode=1;
@@ -310,13 +313,17 @@ partial class TV {
    if(args.Length==1&&args[0]=="--probe-six"){Environment.ExitCode=ProbeSix().GetAwaiter().GetResult();return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
    tv.w.Loaded+=async(s,e)=>{
-    if(probeRoom){
-     try{await tv.Config();await tv.CheckRooms(args[1]);Environment.ExitCode=0;}
+    if(probeRoom||probeVod){
+     try{
+      await tv.Config();
+      if(probeRoom)await tv.CheckRooms(args[1]);else await tv.ProbeWebVod(args[1]);
+      Environment.ExitCode=0;
+     }
      catch(Exception ex){Log(ex.Message);}
      app.Shutdown();return;
     }
     if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
-   if (probeRoom||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
+   if (probeRoom||probeVod||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
    app.MainWindow=tv.w;app.Run(tv.w);
   }catch(Exception ex){Log(ex.ToString());}
  }

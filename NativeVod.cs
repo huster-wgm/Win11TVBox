@@ -21,6 +21,7 @@ partial class TV {
   try{return await Feed(line,query);}catch(Exception ex){if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
  static async Task<List<Entry>> NativePage(Source src,int page){
+  if(IsWebVod(src.Site))return await WebPage(src,page);
   if(src.Site.Key==SixKey)return await SixPage(src,page);
   if(src.Site.Plugin!=null)return await PluginPage(src,page);
   if(src.Site.Api!=null)return await FeedPage(src,page);
@@ -75,6 +76,7 @@ partial class TV {
   return Media(url)&&new Uri(url).AbsolutePath.EndsWith(".m3u8",StringComparison.OrdinalIgnoreCase);
  }
  static async Task<List<Entry>> NativeEpisodes(Entry film){
+  if(IsWebVod(film.Site))return await WebEpisodes(film);
   if(film.Site.Plugin!=null)return ParseEpisodes(film,Items(await PluginCall(film.Site,"detail",film.FilmId),"list").FirstOrDefault());
   if(film.Site.Api!=null)return await FeedEpisodes(film);
   if(film.Site.Key=="糯米")return await NuomiEpisodes(film);

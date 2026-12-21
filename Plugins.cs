@@ -10,9 +10,11 @@ using System.Web.Script.Serialization;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
- // Only profiles validated with native playback enter Providers().
+ static bool HasPluginRuntime(){
+  return new[]{"node.exe","PluginHost.cjs","source.jpg","drpy-worker.cjs"}.All(f=>File.Exists(Path.Combine(root,"plugins",f)));
+ }
  static readonly Dictionary<string,string> profiles=new Dictionary<string,string>{
-  {"csp_YueTingGuard","有声小说"},{"csp_BttwooGuard","比特"},{"csp_Dm84Guard","巴士动漫"}
+  {"csp_YueTingGuard","有声小说"}
  };
  static readonly Dictionary<string,PluginSession> sessions=new Dictionary<string,PluginSession>();
  sealed class PluginSession {
