@@ -122,7 +122,7 @@ partial class TV {
   if(EpisodeGrid){
    if(versions!=null&&versions.Length>1){
     // Only grouped titles have multiple providers.
-    var select=new Button{Content=Origin(list.First())+"  ▾",ToolTip="选择同名来源",Background=selected,Margin=new Thickness(0,0,8,0)};
+    var select=new Button{Content=Origin(list.First())+"  ·  "+versions.Length+" 源  ▾",ToolTip="选择同名来源",Background=selected,Margin=new Thickness(0,0,8,0)};
     select.Click+=(s,e)=>{
      var menu=new ContextMenu{PlacementTarget=select,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
      foreach(var film in versions){

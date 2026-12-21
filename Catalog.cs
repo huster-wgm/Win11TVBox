@@ -90,6 +90,7 @@ partial class TV {
     if(name=="弹幕"){await CheckComments();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
     if(name=="停滞换源"){await CheckStall();continue;}
+    if(name=="分批检索"){await CheckLateResults();continue;}
     if(name=="并行换源"){await CheckProbes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}

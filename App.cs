@@ -61,6 +61,9 @@ public class Catalog {
 }
 class Source {
  internal D[] BiliFilters;
+ internal Entry SearchPick;
+ internal string SearchSummary;
+ internal bool Searching;
  internal List<Entry> IndexVideos;
  internal Entry IndexSelected;
  internal double IndexOffset;
@@ -187,16 +190,18 @@ partial class TV {
  async Task Refresh(bool force=false){
   w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;
   ResetIndex();recent.Clear();bypassHome=force;
-  ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
+  ++version;if(subscriptionSearch!=null)subscriptionSearch.Cancel();
+  loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
   try{await Config(force);ChangeTab(true);}
   catch(Exception ex){loading=false;status.Text="配置加载失败，请重试。"+ex.Message;Filter();}
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
+  int id=++version;
   if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   var src=sub??section;if(src==null)return;
   if(sub==null)sectionPage=p;
-  int id=++version;channelGroup=null;livePage=0;loading=true;page=p;list=new List<Entry>();query.Clear();Filter();
+  channelGroup=null;livePage=0;loading=true;page=p;list=new List<Entry>();query.Clear();Filter();
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
@@ -237,7 +242,7 @@ partial class TV {
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search",BiliFilters=e.BiliFilters};ShowList(1);return;}
   if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
-   status.Text=InMusic?"正在读取专辑…":"正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=InMusic?"选择歌曲试听   ·   输入歌名筛选当前专辑":Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
+   status.Text=InMusic?"正在读取专辑…":"正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=PickSearchResult(e).Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=InMusic?"选择歌曲试听   ·   输入歌名筛选当前专辑":Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
   }
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}

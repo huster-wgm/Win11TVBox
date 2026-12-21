@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -15,11 +16,11 @@ partial class TV {
  static bool IsMdd(Catalog site){return site!=null&&site.Key=="mdd-preview";}
  static readonly Dictionary<string,string> mddTabs=new Dictionary<string,string>{
   {"/","精选"},{"/tab/820fb1eaf0f411e78c9a246e967656d2","电视剧"},{"/tab/ff8080816775403b01677d06c9e00d36","综艺"}};
- static async Task<List<Entry>> MddListing(Catalog site,string path){
+ static async Task<List<Entry>> MddListing(Catalog site,string path,CancellationToken stop=default(CancellationToken)){
   if(!mddTabs.ContainsKey(path))throw new IOException("未知的粤迷分类");
   Tuple<DateTime,List<Entry>> cached;
   if(site.WebCache.TryGetValue(path,out cached)&&cached.Item1>DateTime.UtcNow)return cached.Item2;
-  var html=Encoding.UTF8.GetString(await Get(MddRoot+path,desktop));
+  var html=Encoding.UTF8.GetString(await Get(MddRoot+path,desktop,stop));
   var films=new List<Entry>();
   var seen=new HashSet<string>();
   foreach(Match m in Regex.Matches(html,@"<a title=""([^""]{1,180})""[^>]*href=""/video/([a-f0-9]{32})\.html[^""]*""[^>]*>(.*?)</a>",RegexOptions.Singleline)){
@@ -38,11 +39,11 @@ partial class TV {
   site.WebCache[path]=Tuple.Create(DateTime.UtcNow.AddMinutes(10),films);
   return films;
  }
- static async Task<List<Entry>> MddPage(Source src,int p){
+ static async Task<List<Entry>> MddPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
   if(p!=1&&src.Category=="catalogSearch")return new List<Entry>();
   if(src.Category=="catalogSearch"){
    var pages=await Task.WhenAll(mddTabs.Keys.Select(async path=>{
-    try{return await MddListing(src.Site,path);}catch(Exception){return null;}
+    try{return await MddListing(src.Site,path,stop);}catch(Exception){stop.ThrowIfCancellationRequested();return null;}
    }));
    if(pages.All(x=>x==null))throw new IOException("粤迷片目暂不可用");
    var term=Canon(src.Url);
@@ -50,7 +51,7 @@ partial class TV {
     .GroupBy(x=>x.FilmId).Select(g=>g.First().CopyWebRow()).ToList();
   }
   bool home=src.Category=="catalog";
-  var all=await MddListing(src.Site,home?"/":src.Url);
+  var all=await MddListing(src.Site,home?"/":src.Url,stop);
   src.MoreMdd=p*PosterCount<all.Count;
   var result=all.Skip((p-1)*PosterCount).Take(PosterCount).ToList();
   if(home)foreach(var tab in mddTabs.Where(x=>x.Key!="/"))

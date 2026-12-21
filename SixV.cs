@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Threading;
 
 partial class TV {
  const string SixRoot="https://www.xb6v.com";
@@ -34,7 +35,7 @@ partial class TV {
   }
   return rows;
  }
- static async Task<List<Entry>> SixPage(Source src,int page){
+ static async Task<List<Entry>> SixPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   if(page<1||page>9999)throw new ArgumentOutOfRangeException("page");
   string html;
   if(src.Category=="catalogSearch"){
@@ -46,7 +47,7 @@ partial class TV {
     request.Headers.Referrer=new Uri(SixRoot);
     request.Content=new FormUrlEncodedContent(new Dictionary<string,string>{
     {"show","title"},{"tempid","1"},{"tbname","article"},{"mid","1"},{"dopost","search"},{"keyboard",src.Url},{"submit",""}});
-    using(var response=await http.SendAsync(request)){
+    using(var response=await http.SendAsync(request,stop)){
      response.EnsureSuccessStatusCode();
      html=Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync());
     }
@@ -54,7 +55,7 @@ partial class TV {
   }else{
    var path=src.Category=="catalog"?"/":src.Url;
    if(!Regex.IsMatch(path,@"^/(?:[a-z]+/)?$"))throw new Exception("新6V 分类地址无效");
-   html=Encoding.UTF8.GetString(await Get(SixRoot+path+(page==1?"":"index_"+page+".html"),desktop));
+   html=Encoding.UTF8.GetString(await Get(SixRoot+path+(page==1?"":"index_"+page+".html"),desktop,stop));
   }
   return SixList(src.Site,html,src.Category=="catalog");
  }

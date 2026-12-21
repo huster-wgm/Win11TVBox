@@ -66,24 +66,55 @@ partial class TV {
  }
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
  System.Threading.CancellationTokenSource subscriptionSearch;
- async Task SearchAll(Source src,int p,int id){
+ Entry SearchRow(){
+  var current=rows.SelectedItem as Entry;
+  return current!=null&&current.Versions!=null?current.Versions[0]:current;
+ }
+ void RestoreSearchPick(Entry picked){
+  var card=FindCard(list,picked);
+  if(card!=null&&rows.Items.Contains(card)&&rows.SelectedItem!=card)rows.SelectedItem=card;
+ }
+ bool OnResults{get{return sub!=null&&sub.Category=="all"&&(sub.Section==null||sub.Section=="cloud");}}
+ // GroupFilms creates new cards on every reply. Anchor selection to the actual provider row.
+ static Entry FindCard(List<Entry> cards,Entry pick){
+  if(pick==null)return null;
+  return cards.FirstOrDefault(x=>x==pick||x.Versions!=null&&x.Versions.Contains(pick));
+ }
+ Entry PickSearchResult(Entry film){
+  if(!OnResults)return film;
+  sub.SearchPick=film.Versions==null?film:film.Versions[0];
+  return FindCard(list,sub.SearchPick)??film;
+ }
+ Task<List<Entry>> SearchProvider(Source provider,int page,CancellationToken stop){
+  stop.ThrowIfCancellationRequested();
+  if(provider.Category=="search")return BiliSearch(provider,page,stop);
+  if(provider.Category=="libquery")return LibPage(LibAddress(provider,page),null,stop);
+  if(provider.Site!=null&&provider.Site.PanRoot!=null)return PanPage(provider,page,stop);
+  return NativePage(provider,page,stop);
+ }
+ async Task SearchAll(Source src,int p,int id,Func<Source,int,CancellationToken,Task<List<Entry>>> fetch=null){
+  src.SearchPick=null;src.Searching=false;src.SearchSummary=null;
+  if(fetch==null)fetch=SearchProvider;
   bool cloud=src.Section=="cloud";
   string key=(cloud?"cloud|":"")+p+"|"+src.Url;
   SearchPage cached;
   if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
   if(cached!=null&&cached.Partial==null){
-   list=cached.Films;loading=false;status.Text=cached.Summary+"    ·    本地缓存";
+   list=cached.Films;loading=false;status.Text=src.SearchSummary=cached.Summary+"    ·    本地缓存";
    Find<Button>("next").IsEnabled=list.Count>0;Filter();return;
   }
   var providers=cloud?cloudSites.Select(site=>new Source{Site=site,Category="catalogSearch",Url=src.Url,Name=site.Name}).ToList():Providers(src.Url,true).ToList();
   var results=new Dictionary<string,List<Entry>>();
   var completed=new HashSet<string>();
+  var found=new List<Entry>();
+  src.Searching=true;
   bool ended=false;
-  Func<bool> stale=()=>ended||id!=version||parent!=null;
-  status.Text="正在检索 "+providers.Count+" 个来源…";
+  Func<bool> stale=()=>ended||id!=version;
+  status.Text=src.SearchSummary="正在检索 "+providers.Count+" 个来源…";
   Action<Source,List<Entry>> publish=(provider,films)=>{
    if(stale()||!completed.Add(provider.Name))return;
-   status.Text=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   src.SearchSummary=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   if(parent==null)status.Text=src.SearchSummary;
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
@@ -93,8 +124,17 @@ partial class TV {
    if(rows.Count==0)return;
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
-   list=cloud?allRows:GroupFilms(allRows,src.Url);
-   Filter(true);
+   found=cloud?allRows:GroupFilms(allRows,src.Url);
+   if(parent!=null){
+    // Refresh only the hidden results and source selector. Do not replace an active queue.
+    parent=found;
+    var picked=FindCard(found,src.SearchPick);
+    if(picked!=null&&versions!=picked.Versions){versions=picked.Versions;Shortcuts();}
+   }else{
+    var previous=SearchRow();
+    list=found;Filter(true);
+    RestoreSearchPick(previous);
+   }
   };
   using(var batch=new System.Threading.CancellationTokenSource()){
    subscriptionSearch=batch;
@@ -104,9 +144,7 @@ partial class TV {
      if(cached!=null&&cached.Partial.TryGetValue(provider.Name,out prior)){
       publish(provider,prior);return;
      }
-     var task=provider.Category=="search"?BiliSearch(provider,p,batch.Token):provider.Site!=null&&provider.Site.PanRoot!=null?PanPage(provider,p,batch.Token):
-      Wasu(provider.Site)?WasuPage(provider,p,batch.Token):Jianpian(provider.Site)?JpPage(provider,p,batch.Token):provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
-     publish(provider,await task);
+     publish(provider,await fetch(provider,p,batch.Token));
     }catch(Exception){publish(provider,null);}
    };
    var all=Task.WhenAll(providers.Select(other));
@@ -115,20 +153,20 @@ partial class TV {
    batch.Cancel();
   }
   if(stale())return;
-  ended=true;loading=false;
-  Find<Button>("next").IsEnabled=list.Count>0;
+  ended=true;src.Searching=false;
+  Find<Button>("next").IsEnabled=found.Count>0;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
-  status.Text=(list.Count==0?"未找到匹配的节目":"共 "+list.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
-  if(cloud&&list.Count>0)status.Text+="   ·   查看资源后可复制链接，资源不参与换源";
-  if(list.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
+  src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
+  if(cloud&&found.Count>0)src.SearchSummary+="   ·   查看资源后可复制链接，资源不参与换源";
+  if(found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
-    Films=list,Summary=status.Text,Partial=failed.Count==0?null:results};
+    Films=found,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
   }
-  Filter(true);
+  if(parent==null){loading=false;status.Text=src.SearchSummary;Filter(true);}
  }
  async Task<List<Entry>> ReadFilm(Entry film,CancellationToken stop=default(CancellationToken)){
-  var data=film.Site!=null?await NativeEpisodes(film,stop):await LibPage(film.LibPath,film);
+  var data=film.Site!=null?await NativeEpisodes(film,stop):await LibPage(film.LibPath,film,stop);
   if(data.Count==0)throw new Exception("没有可用分集");
   foreach(var g in data.GroupBy(e=>e.Label)){
    int n=g.Count();
@@ -137,7 +175,7 @@ partial class TV {
   return data;
  }
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
-  var results=known!=null?new List<Entry>{known}:src.Site!=null?await NativePage(src,1,stop):await Load(src,1);
+  var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
   var hits=results.Where(f=>Canon(f.Title)==Canon(title)&&SameYear(year,f.Year)).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
@@ -281,6 +319,60 @@ partial class TV {
     Log("PASS 河南卫视 Kimentanm 模拟中断 -> Supprise 主窗口实播 "+deck.Actual);
    }finally{deck.Close();}
   }finally{sources=original;list=saved;liveQueue=savedQueue;}
+ }
+ async Task CheckLateResults(){
+  var original=sources;var previous=sub;var saved=list;var previousParent=parent;var originalVersions=versions;
+  var a=new Catalog{Name="先到",Key="test-a"};
+  var b=new Catalog{Name="后到",Key="test-b"};
+  const string term="分批返回测试",key="1|"+term;
+  Func<Catalog,Entry> item=site=>new Entry{Site=site,Title=term,Year="2025",Detail="测试",FilmId="gy:1",
+   NativeRow=new Dictionary<string,object>{{"vod_name",term},{"vod_year","2025"},
+    {"vod_play_url","01$https://example.org/1.m3u8#02$https://example.org/2.m3u8"}}};
+  try{
+   sources=new List<Source>{new Source{Site=a,Category="catalog"},new Source{Site=b,Category="catalog"}};
+   for(int pass=0;pass<3;pass++){
+    recent.Remove(key);parent=null;versions=null;query.Clear();
+    var first=item(a);var later=item(b);
+    var gate=new TaskCompletionSource<List<Entry>>();
+    CancellationToken token=CancellationToken.None;
+    sub=new Source{Url=term,Name=term,Category="all"};list=new List<Entry>();loading=true;
+    var pending=SearchAll(sub,1,++version,(s,p,t)=>{
+     if(s.Site==b){token=t;return gate.Task;}
+     return Task.FromResult(s.Site==a?new List<Entry>{first}:new List<Entry>());
+    });
+    if(list.Single()!=first||pending.IsCompleted)throw new Exception("首个来源被慢源阻塞");
+    if(pass==2){
+     ++version;subscriptionSearch.Cancel();
+     var replacement=list=new List<Entry>{new Entry{Title="新查询"}};
+     gate.SetResult(new List<Entry>{later});await pending;
+     if(!token.IsCancellationRequested||list!=replacement||recent.ContainsKey(key))throw new Exception("旧请求覆盖新查询");
+     Log("PASS 新查询取消旧批次，迟到结果不写入页面或缓存");
+     continue;
+    }
+    Play(first);
+    for(int i=0;i<50&&parent==null;i++)await Task.Delay(20);
+    if(parent==null||list.Count!=2||!EpisodeGrid)throw new Exception("未打开先到源分集");
+    var episodes=list;var message=status.Text;
+    if(pass==1)Back();
+    gate.SetResult(new List<Entry>{later});await pending;
+    if(pass==0){
+     if(list!=episodes||status.Text!=message||versions==null||!versions.Contains(later)||
+       !Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>Equals(x.ToolTip,"选择同名来源")))
+      throw new Exception("后到源未加入选集页或分集被覆盖");
+     Back();
+    }
+    var card=list.Single();
+    if(rows.SelectedItem!=card||card.Versions==null||card.Versions.Length!=2||loading||recent[key].Films!=list)
+     throw new Exception("返回时结果或焦点丢失");
+    int calls=0;
+    await SearchAll(sub,1,++version,(s,p,t)=>{calls++;throw new Exception();});
+    if(calls!=0||list.Single()!=card)throw new Exception("缓存未复用");
+    Log(pass==0?"PASS 选集时补齐同名来源并保留分集，返回复用结果":"PASS 提前返回继续接收结果，重新分组保留选中项");
+   }
+  }finally{
+   recent.Remove(key);sources=original;sub=previous;parent=previousParent;list=saved;versions=originalVersions;
+   loading=false;Filter();Adjust();
+  }
  }
  async Task CheckProbes(){
   int started=0,accepted=0;

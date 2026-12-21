@@ -70,11 +70,17 @@ partial class TV {
  void Back(){
   if(InDrive){DriveUp();return;}
   if(parent==null){if(RestoreShelf())return;sub=null;ShowList(sectionPage);return;}
-  ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
+  ++playing;
+  if(!OnResults||!sub.Searching)++version;
+  list=parent;parent=null;loading=OnResults&&sub.Searching;query.Text=oldFilter;Filter();Adjust();
+  if(OnResults){
+   RestoreSearchPick(sub.SearchPick);
+   if(rows.SelectedItem!=null)rows.ScrollIntoView(rows.SelectedItem);
+  }
   if(InIndex&&sub.IndexSelected!=null&&list.Contains(sub.IndexSelected)){
    rows.SelectedItem=sub.IndexSelected;rows.UpdateLayout();
    var scroll=ResultsScroll(rows);if(scroll!=null)scroll.ScrollToVerticalOffset(sub.IndexOffset);
   }
-  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=InIndex?CzHint:InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=OnResults&&sub.SearchSummary!=null?sub.SearchSummary:InIndex?CzHint:InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
  }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
@@ -66,12 +67,13 @@ partial class TV {
  });
  return {path:location.pathname,titles,episodes,disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
  })()";
- async Task<List<Entry>> LibPage(string path,Entry film=null){
+ async Task<List<Entry>> LibPage(string path,Entry film=null,CancellationToken stop=default(CancellationToken)){
+  stop.ThrowIfCancellationRequested();
   var window=new SiteParser(this);
   try{
-   await window.Start();window.web.CoreWebView2.Navigate(lib+path);
+   await window.Start();stop.ThrowIfCancellationRequested();window.web.CoreWebView2.Navigate(lib+path);
    for(int i=0;i<65&&!window.closed;i++){
-    await Task.Delay(300);
+    await Task.Delay(300,stop);
     var json=await window.web.ExecuteScriptAsync(collect);if(json=="null")continue;
     var obj=Json(json);if(Read(obj,"path")!=path.Split('?')[0]||Read(obj,"ready")!="True")continue;
     var entries=new List<Entry>();var seen=new HashSet<string>();

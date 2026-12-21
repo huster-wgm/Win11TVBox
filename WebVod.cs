@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 
@@ -13,16 +14,17 @@ partial class TV {
  static string WebAttr(string html,string key){
   return WebUtility.HtmlDecode(Regex.Match(html,"(?:^|\\s)"+key+"=\"([^\"]{0,2048})\"").Groups[1].Value);
  }
- static async Task<string> WebText(bool bt,string path){
+ static async Task<string> WebText(bool bt,string path,CancellationToken stop=default(CancellationToken)){
   string url=(bt?BtRoot:DmRoot)+path;
   for(int attempt=0;;attempt++){
-   using(var timeout=new System.Threading.CancellationTokenSource(attempt==0?5500:6000))
+   using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop))
    using(var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
+    stop.ThrowIfCancellationRequested();timeout.CancelAfter(attempt==0?5500:6000);
     request.Headers.Add("User-Agent",desktop);
     if(attempt!=0)request.Headers.ConnectionClose=true;
     System.Net.Http.HttpResponseMessage response;
     try{response=await http.SendAsync(request,timeout.Token).ConfigureAwait(false);}
-    catch(TaskCanceledException){if(attempt==0)continue;throw new IOException((bt?"比特":"巴士动漫")+" 片库连接超时");}
+    catch(TaskCanceledException){stop.ThrowIfCancellationRequested();if(attempt==0)continue;throw new IOException((bt?"比特":"巴士动漫")+" 片库连接超时");}
     catch(System.Net.Http.HttpRequestException){if(attempt==0)continue;throw;}
     using(response){
      response.EnsureSuccessStatusCode();
@@ -46,7 +48,7 @@ partial class TV {
   }
   return entries;
  }
- static async Task<List<Entry>> WebPage(Source src,int page){
+ static async Task<List<Entry>> WebPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   var site=src.Site;
   bool bt=site.Key=="bttwoo",home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var rows=new List<Entry>();
@@ -63,7 +65,7 @@ partial class TV {
   }
   var cached=RecallWeb(site,path);
   if(cached!=null)return cached;
-  var html=await WebText(bt,path).ConfigureAwait(false);
+  var html=await WebText(bt,path,stop).ConfigureAwait(false);
   var starts=Regex.Matches(html,bt?(search?"<div class=\"group relative\"":"data-vod-id=\"[a-zA-Z0-9_-]+\""):"<div class=\"item\"");
   var ids=new HashSet<string>();
   for(int i=0;i<starts.Count;i++){
@@ -85,12 +87,12 @@ partial class TV {
  static bool WebPath(bool bt,string path,bool episode){
   return Regex.IsMatch(path??"",bt?@"\A/play/[a-zA-Z0-9_-]{1,128}\z":episode?@"\A/p/\d+-\d+-\d+\.html\z":@"\A/v/\d+\.html\z");
  }
- static async Task<List<Entry>> WebEpisodes(Entry film){
+ static async Task<List<Entry>> WebEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   bool bt=film.Site.Key=="bttwoo";
   if(!WebPath(bt,film.FilmId,false))throw new IOException("无效节目地址");
   var cached=RecallWeb(film.Site,film.FilmId);
   if(cached!=null)return cached;
-  string html=await WebText(bt,film.FilmId).ConfigureAwait(false);
+  string html=await WebText(bt,film.FilmId,stop).ConfigureAwait(false);
   var episodes=new List<Entry>();
   var seen=new HashSet<string>();
   string pattern=bt?"<a href=\"(/play/[a-zA-Z0-9_-]+)\"[^<]{1,650}?data-line=\"([0-9]+)\"[^<]{0,1500}>(?:(?!</a>)[\\s\\S]){0,1300}?<span x-show=\"!isEpisodeActive[^\"]*\">([^<]{1,140})</span>":

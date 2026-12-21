@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
@@ -39,12 +40,12 @@ partial class TV {
  }
  const string NuomiHost="https://vip.wwgz.cn:5200/";
  static readonly Dictionary<string,string> NuomiTypes=new Dictionary<string,string>{{"1","电影"},{"2","电视剧"},{"3","综艺"},{"4","动漫"},{"26","短剧"}};
- static async Task<string> NuomiHtml(string path,string keyword=null){
+ static async Task<string> NuomiHtml(string path,string keyword=null,CancellationToken stop=default(CancellationToken)){
   using(var req=new HttpRequestMessage(keyword==null?HttpMethod.Get:HttpMethod.Post,NuomiHost+path)){
    req.Headers.Referrer=new Uri(NuomiHost);
    req.Headers.Add("User-Agent",mobile);
    if(keyword!=null)req.Content=new FormUrlEncodedContent(new Dictionary<string,string>{{"wd",keyword}});
-   using(var response=await http.SendAsync(req).ConfigureAwait(false)){
+   using(var response=await http.SendAsync(req,stop).ConfigureAwait(false)){
     response.EnsureSuccessStatusCode();
     return Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
    }
@@ -53,29 +54,29 @@ partial class TV {
  static string NmField(string html,string pattern){
   return WebUtility.HtmlDecode(Regex.Match(html,pattern,RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1)).Groups[1].Value).Trim();
  }
- static async Task<List<Entry>> NuomiPage(Source src,int page){
+ static async Task<List<Entry>> NuomiPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   bool search=src.Category=="catalogSearch",homePage=src.Category=="catalog";
   var names=NuomiTypes;
   if(search&&page!=1)return new List<Entry>();
   if(!homePage&&!search&&!names.ContainsKey(src.Url))throw new Exception("糯米分类无效");
   string path=homePage?"":search?"index.php?m=vod-search":"index.php?m=vod-list-id-"+src.Url+"-pg-"+page+"-order--by-time-class--year--letter--area--lang-.html";
-  if(!search)return await NuomiList(src,path,homePage);
+  if(!search)return await NuomiList(src,path,homePage,null,stop);
   List<Entry> hits;
-  try{hits=await NuomiList(src,path,false,src.Url);}
+  try{hits=await NuomiList(src,path,false,src.Url,stop);}
   catch(HttpRequestException){hits=new List<Entry>();}
   if(hits.Count!=0)return hits;
   // A missing search template can still return 200. Only use Nuomi's own index.
   var index=CachedHome(src.Site);
   if(index==null||CachedText(HomeKey(src.Site),10)==null){
    try{
-    index=await NuomiList(src,"",true);
+    index=await NuomiList(src,"",true,null,stop);
     RememberHome(src.Site,index);
-   }catch(Exception){if(index==null)throw;}
+   }catch(Exception){stop.ThrowIfCancellationRequested();if(index==null)throw;}
   }
-  return index.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(Canon(src.Url))).ToList();
+  return index.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(Canon(src.Url))).Select(e=>e.CopyWebRow()).ToList();
  }
- static async Task<List<Entry>> NuomiList(Source src,string path,bool homePage,string keyword=null){
-  var html=await NuomiHtml(path,keyword).ConfigureAwait(false);
+ static async Task<List<Entry>> NuomiList(Source src,string path,bool homePage,string keyword=null,CancellationToken stop=default(CancellationToken)){
+  var html=await NuomiHtml(path,keyword,stop).ConfigureAwait(false);
   var data=new List<Entry>();
   var seen=new HashSet<string>();
   foreach(Match m in Regex.Matches(html,@"(?is)<li\b[^>]*>(.*?)</li>",RegexOptions.None,TimeSpan.FromSeconds(2))){
@@ -95,16 +96,16 @@ partial class TV {
   }
   return data;
  }
- static async Task<List<Entry>> NuomiEpisodes(Entry film){
+ static async Task<List<Entry>> NuomiEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   if(!Regex.IsMatch(film.FilmId??"",@"^[0-9]+$"))throw new Exception("糯米影片编号错误");
-  var info=await NuomiHtml("vod-detail-id-"+film.FilmId+".html").ConfigureAwait(false);
+  var info=await NuomiHtml("vod-detail-id-"+film.FilmId+".html",null,stop).ConfigureAwait(false);
   string title=NmField(info,@"<title>《([^》]+)》");
   if(Canon(title)!=Canon(film.Title))throw new Exception("糯米详情片名不匹配");
   string year=NmField(info,@"上映于(\d{4})年");
   string first=NmField(info,@"href=[""']/(vod-play-id-"+film.FilmId+@"-src-\d+-num-\d+\.html)");
   if(first=="")throw new Exception("糯米未提供播放线路");
   // The play page lists all episodes. Read text only, without executing site scripts.
-  var html=await NuomiHtml(first).ConfigureAwait(false);
+  var html=await NuomiHtml(first,null,stop).ConfigureAwait(false);
   var urls=NmField(html,@"\bmac_url\s*=\s*['""]([^'""]+)").Replace(@"\/","/");
   var flags=String.Join("$$$",Enumerable.Range(1,urls.Split(new[]{"$$$"},StringSplitOptions.None).Length).Select(i=>"线路"+i));
   var detail=new D{{"vod_name",title},{"vod_year",year},{"vod_play_from",flags},{"vod_play_url",urls}};

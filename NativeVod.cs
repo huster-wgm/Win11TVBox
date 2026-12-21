@@ -25,12 +25,12 @@ partial class TV {
   if(Music(src.Site))return await MusicPage(src);
   if(Wasu(src.Site))return await WasuPage(src,page,stop);
   if(Jianpian(src.Site))return await JpPage(src,page,stop);
-  if(IsMdd(src.Site))return await MddPage(src,page);
+  if(IsMdd(src.Site))return await MddPage(src,page,stop);
   if(Listening(src.Site))return await ListenPage(src,page);
-  if(IsWebVod(src.Site))return await WebPage(src,page);
-  if(src.Site.Key==SixKey)return await SixPage(src,page);
+  if(IsWebVod(src.Site))return await WebPage(src,page,stop);
+  if(src.Site.Key==SixKey)return await SixPage(src,page,stop);
   if(src.Site.Api!=null)return await FeedPage(src,page,stop);
-  if(src.Site.Key=="糯米")return await NuomiPage(src,page);
+  if(src.Site.Key=="糯米")return await NuomiPage(src,page,stop);
   var site=src.Site;
   bool search=src.Category=="catalogSearch",home=src.Category=="catalog";
   string line=site.Key=="韩迷"?"hj":site.Key=="奶酪"?"nl":site.Key=="光影"?"gy":"ff";
@@ -86,9 +86,9 @@ partial class TV {
   if(Jianpian(film.Site))return await JpEpisodes(film,stop);
   if(IsMdd(film.Site))return await MddEpisodes(film);
   if(Listening(film.Site))return await ListenEpisodes(film);
-  if(IsWebVod(film.Site))return await WebEpisodes(film);
+  if(IsWebVod(film.Site))return await WebEpisodes(film,stop);
   if(film.Site.Api!=null)return await FeedEpisodes(film,stop);
-  if(film.Site.Key=="糯米")return await NuomiEpisodes(film);
+  if(film.Site.Key=="糯米")return await NuomiEpisodes(film,stop);
   var id=Regex.Match(film.FilmId??"",@"^(gy|nl|hj|ff|lz):([0-9]+)$");
   if(!id.Success)throw new Exception("影片编号错误");
   string line=id.Groups[1].Value,number=id.Groups[2].Value;
@@ -99,14 +99,14 @@ partial class TV {
   foreach(var ep in entries)ep.Label=line=="hj"?"云播资源":line=="gy"||line=="nl"?"专线":line;
   if(line=="ff"||line=="lz"){
    // Bound the wait for the optional second line when a playable line is present.
-   var second=ExtraLine(film,line=="lz"?"ff":"lz",YearOf(Read(row,"vod_year")));
+   var second=ExtraLine(film,line=="lz"?"ff":"lz",YearOf(Read(row,"vod_year")),stop);
    if(await Task.WhenAny(second,Task.Delay(entries.Count>0?500:6000))==second)entries.AddRange(await second);
   }
   return entries.OrderBy(x=>x.Label=="lz"?1:0).ToList();
  }
- static async Task<List<Entry>> ExtraLine(Entry film,string line,string year){
+ static async Task<List<Entry>> ExtraLine(Entry film,string line,string year,CancellationToken stop){
   try{
-   var data=await (film.OtherFeed??OptionalFeed(line,"ac=detail&wd="+Uri.EscapeDataString(film.Title)));
+   var data=await (film.OtherFeed!=null&&!film.OtherFeed.IsCanceled?film.OtherFeed:OptionalFeed(line,"ac=detail&wd="+Uri.EscapeDataString(film.Title),stop));
    if(data==null)return new List<Entry>();
    var matches=Items(data,"list").Where(x=>Canon(Read(x,"vod_name"))==Canon(film.Title)&&SameYear(year,YearOf(Read(x,"vod_year")))).ToList();
    if(matches.Count==1){
