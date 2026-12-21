@@ -527,6 +527,13 @@ partial class TV {
    AssertEmbedded();
    Log("PASS 短视频片尾自动连播 "+width+"x"+height);
   }
+  public async Task VerifyDirectNext(){
+   if(!testingDeck||queue.Length!=2||!episodes.Items.Cast<Entry>().SequenceEqual(queue)||queue[0].DirectParts!=queue)
+    throw new Exception("推送片单队列错误");
+   int before=generation;
+   await Switch(1);
+   await VerifySecondEpisode(before,"片单");
+  }
   public async Task VerifyBiliNext(){
    if(!testingDeck||queue.Length<2||queue[0].Cid==queue[1].Cid)throw new Exception("缺少第二集");
    int before=generation;
@@ -535,11 +542,14 @@ partial class TV {
    await Switch(1);
    if(commentId!=queue[1].Cid||previousRequest!=null&&previousRequest==pendingComments)throw new Exception("切集后仍使用上一集弹幕");
    Log("PASS 切集后绑定新弹幕 ID");
+   await VerifySecondEpisode(before,"B 站");
+  }
+  async Task VerifySecondEpisode(int before,string kind){
    if(current!=1||generation!=before+1||engine==null||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
    double start=pos;
    await WaitFor(()=>pos>start+.8,8000,"第二集播放");
    AssertEmbedded();
-   Log("PASS B 站切到 "+queue[1].Title+" "+width+"x"+height+" "+Stamp(pos));
+   Log("PASS "+kind+"切到 "+queue[1].Title+" "+width+"x"+height+" "+Stamp(pos));
   }
   public void TestReturn(){Get<Button>("returnToLibrary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
   void AssertEmbedded(){

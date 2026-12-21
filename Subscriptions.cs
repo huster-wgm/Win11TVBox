@@ -264,7 +264,7 @@ partial class TV {
      reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 复制链接或预览网盘";
     }else reason="重复片源，已合并";
    }
-   else if(type=="3"&&(api=="csp_PushGuard"||api=="csp_Push"))reason="手机推送 · Ctrl+O · 媒体直链、网盘分享和 B 站分集";
+   else if(type=="3"&&(api=="csp_PushGuard"||api=="csp_Push"))reason="手机推送 · Ctrl+O · 媒体直链、TVBox 片单、网盘分享和 B 站分集";
    else if(BiliSource(site)!=null)reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);

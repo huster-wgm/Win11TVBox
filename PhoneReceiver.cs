@@ -84,7 +84,7 @@ label{display:block;margin-top:1.4rem}input,textarea,button{width:100%;box-sizin
 button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
 <h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
 <form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
-<label>媒体直链、公开网盘分享或 B 站视频<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
+<label>直链、网盘分享、B 站视频或片单（集名$HTTPS视频地址，用 # 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
   static void Reply(Stream stream,string status,string body){
    var data=Encoding.UTF8.GetBytes(body);
    var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");
@@ -168,7 +168,8 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
     stop();
     if(url==null){hint.Text="接收已结束，请重新开启。";return;}
     input.Text=url;input.Focus();input.SelectAll();
-    hint.Text="已收到链接。请核对上方地址，确认后再播放或预览。";
+    var pushed=AddressEntry(input.Text,false);
+    hint.Text=pushed!=null&&pushed.DirectParts!=null?DirectSummary(pushed):"已收到链接。请核对上方地址，确认后再播放或预览。";
    }catch(Exception){stop();hint.Text="无法在该地址接收，请检查网络或更换地址。";}
   };
  }
@@ -201,7 +202,35 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
   }
   throw new IOException("未验证 B 站链接第二集");
  }
+ async Task CheckPlaylistPush(){
+  var saved=list;
+  var from=Providers("仙逆",false).First(s=>s.Name=="热播");
+  var film=await Equivalent(from,from.Url,"2023",()=>false);
+  var parts=film.Where(e=>e.Label=="ff"&&(EpisodeKey(e.Title)==EpisodeKey("1")||EpisodeKey(e.Title)==EpisodeKey("2")))
+   .OrderBy(e=>EpisodeKey(e.Title)).ToArray();
+  if(parts.Length!=2)throw new IOException("热播样本缺少前两集");
+  var value=String.Join("#",parts.Select(e=>e.Title+"$"+DirectStream(e)));
+  var entry=AddressEntry(await PushFixture(value),false);
+  if(entry==null||entry.DirectParts.Length!=2||entry.DirectParts[1].Url!=DirectStream(parts[1]))throw new IOException("片单传输异常");
+  var deck=new Deck(this,entry,true);
+  try{await deck.Start(true);await deck.VerifyDirectNext();}
+  finally{deck.Close();}
+  if(list!=saved||activeDeck!=null)throw new IOException("片单返回异常");
+  Log("PASS 热播真实直链回环推送、第一集主窗口实播、切换第二集和返回");
+ }
  static async Task CheckPhone(){
+  const string one="上集$https://example.org/01.m3u8?a=1&b=2";
+  const string two="下集$https://example.org/02.mp4?x=a%23b";
+  var playlist=AddressEntry(await PushFixture(one+"#"+two),false);
+  var channels=AddressEntry(one+"\r\n"+two,true);
+  if(playlist.DirectParts.Length!=2||playlist.DirectParts[1].Title!="下集"||playlist.DirectParts[0].Url!="https://example.org/01.m3u8?a=1&b=2"||
+     channels.DirectParts.Any(x=>!x.LiveInput||x.DirectParts!=channels.DirectParts)||channels.DirectParts[1].Url!=playlist.DirectParts[1].Url)
+   throw new IOException("片单解析错误");
+  foreach(var badRow in new[]{"","file:///bad","https://localhost/b.mp4","https://user@example.org/b.mp4","https://example.org/b.js","http://example.org/b.mp4","https://example.org/b.mp4|referer=bad"})
+   if(AddressEntry(one+"#下集$"+badRow,false)!=null)throw new IOException("片单错误条目被忽略");
+  if(AddressEntry(String.Join("#",Enumerable.Repeat(one,101)),false)!=null||AddressEntry(one+"$$$"+two,false)!=null)
+   throw new IOException("超限或多线路片单未拒绝");
+  Log("PASS 片单回环推送、分隔符、参数保留、直播队列、整单校验和上限");
   using(var httpTest=new HttpClient(new HttpClientHandler{UseProxy=false}){Timeout=TimeSpan.FromSeconds(4)})
   using(var receiver=new PhoneReceiver(IPAddress.Loopback)){
    if(!(await httpTest.GetStringAsync(receiver.Address)).Contains("WinTVBox"))throw new Exception("未收到推送表单");
@@ -213,7 +242,9 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    };
    using(var bad=await post("wrong",url))if(bad.IsSuccessStatusCode||receiver.Result.IsCompleted)throw new Exception("未拒绝错误接收码");
    using(var bad=await post(receiver.Pin,"file:///example"))if(bad.IsSuccessStatusCode||receiver.Result.IsCompleted)throw new Exception("未拒绝非媒体协议");
-   Log("推送已拒绝无效链接和错误接收码");
+   using(var bad=await post(receiver.Pin,one+"#下集$file:///invalid.mp4"))
+    if(bad.IsSuccessStatusCode||receiver.Result.IsCompleted)throw new Exception("坏片单仍被接收");
+   Log("推送已拒绝无效链接、错误接收码和混入无效地址的片单");
    using(var ok=await post(receiver.Pin,url))if(!ok.IsSuccessStatusCode||await receiver.Result!=url)throw new Exception("推送数据不一致");
    Log("推送已收到测试链接");
    var endpoint=new IPEndPoint(IPAddress.Loopback,new Uri(receiver.Address).Port);

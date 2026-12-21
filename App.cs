@@ -344,9 +344,35 @@ partial class TV {
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
  }
+ // TVBox vod_play_url for one line. Always validate the entire queue before opening item one.
+ static Entry DirectPlaylist(string text,bool live){
+  var items=new List<Entry>();
+  foreach(var line in Regex.Split(text,@"#|\r?\n")){
+   string row=line.Trim();
+   if(row==""||items.Count>=100)return null;
+   int sep=row.IndexOf('$');
+   if(sep<1||sep>80)return null;
+   string name=row.Substring(0,sep).Trim(),url=row.Substring(sep+1).Trim();
+   if(name.Length==0||name.Contains("://")||name.Any(Char.IsControl)||Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]")||
+      url.Length>4096||url.Contains("|")||url.Contains("$$$")||!FeedMedia(url))return null;
+   var uri=new Uri(url);
+   if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.HostNameType!=UriHostNameType.Dns||!uri.Host.Contains(".")||
+      Regex.IsMatch(uri.Host.TrimEnd('.'),@"\.(?:local|localhost|internal|lan)$",RegexOptions.IgnoreCase))return null;
+   items.Add(new Entry{Title=name,Detail=uri.IdnHost,Url=uri.AbsoluteUri,Label="推送片单",DirectInput=true,LiveInput=live});
+  }
+  var queue=items.ToArray();
+  foreach(var ep in queue)ep.DirectParts=queue;
+  return queue[0];
+ }
+ static string DirectSummary(Entry entry){
+  var hosts=entry.DirectParts.Select(x=>x.Detail).Distinct().ToList();
+  return "片单 "+entry.DirectParts.Length+" 项，按 L 选集。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
+   (hosts.Count>3?" 等 "+hosts.Count+" 个站点":"");
+ }
  static Entry AddressEntry(string input,bool live){
   string text=(input??"").Trim();
   if(text.Length==0||text.Length>16384)return null;
+  if(Regex.IsMatch(text,@"\A(?!https?://)[^$#\r\n]{1,80}\$\s*https?://",RegexOptions.IgnoreCase))return DirectPlaylist(text,live);
   // Only recognized provider URLs may be extracted from mixed clipboard text.
   string url=text;
   bool mixed=!Media(url);
@@ -415,6 +441,8 @@ partial class TV {
    if(!Equals(ok.Content,"官网预览")||check.IsEnabled)throw new IOException("未识别网盘地址");
    input.Text="https://www.bilibili.com/video/BV1234567890/?p=3";
    if(!Equals(ok.Content,"播放")||check.IsEnabled||!children.OfType<TextBlock>().Last().Text.Contains("P3"))throw new IOException("未识别 B 站分集");
+   input.Text="第一集$https://example.org/1.mp4#第二集$https://example.org/2.mp4";
+   if(!check.IsEnabled||!children.OfType<TextBlock>().Last().Text.Contains("片单 2 项"))throw new IOException("未显示片单数量");
    input.Text="https://example.org/test.m3u8";
    if(!check.IsEnabled||!Equals(ok.Content,"播放"))throw new IOException("未恢复直链模式");
    input.Text="file:///c:/windows";
@@ -451,7 +479,8 @@ partial class TV {
    ok.Content=preview?"官网预览":"播放";
    hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
     bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
-    "链接不会发往搜索源。网盘分享和 B 站视频请使用完整 HTTPS 地址。";
+    value!=null&&value.DirectParts!=null?DirectSummary(value):
+    "支持 TVBox 片单，格式为 集名$HTTPS视频地址，多集用 # 或换行分隔。链接不会发往搜索源。";
   };
   input.TextChanged+=(s,e)=>describe();describe();
   input.PreviewKeyDown+=(s,e)=>{
@@ -462,7 +491,7 @@ partial class TV {
   Entry entry=null;
   ok.Click+=(s,e)=>{
    entry=AddressEntry(input.Text,live.IsChecked==true);
-   if(entry==null){hint.Text="地址无效，请粘贴一条媒体直链、网盘分享或 B 站视频完整链接。";input.Focus();return;}
+   if(entry==null){hint.Text="地址无效，请检查媒体直链、网盘分享、B 站链接或片单中的每一项。";input.Focus();return;}
    dialog.DialogResult=true;
   };
   dialog.Loaded+=(s,e)=>{input.Focus();input.SelectAll();};
