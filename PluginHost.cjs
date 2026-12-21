@@ -44,7 +44,7 @@ async function open(name,extension){
 module.exports={open};
 if(require.main===module){
  const name=process.argv[2];
- if(!['dm84','bttwoo','yueting'].includes(name))process.exit(2);
+ if(!['dm84','bttwoo','yueting','ypanso','bpanso'].includes(name))process.exit(2);
  const lines=require('node:readline').createInterface({input:process.stdin});
  lines.on('close',()=>process.exit());
  (async()=>{

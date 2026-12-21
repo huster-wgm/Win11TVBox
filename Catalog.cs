@@ -16,7 +16,8 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  foreach(var site in builtins.Concat(plan.Plugins).Concat(plan.Feeds))
+  cloudSites=plan.Plugins.Where(x=>x.Cloud&&x.Searchable).ToArray();
+  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -60,6 +61,7 @@ partial class TV {
     if(name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="直链"){
      if(AddressEntry("file:///c:/windows",false)!=null||AddressEntry("http://localhost/a",false)!=null||

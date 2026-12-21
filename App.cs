@@ -34,12 +34,13 @@ public class Entry {
  public Entry[] Versions;
  public string Year="",Series="";
  public bool DirectInput,LiveInput;
+ public string ShareLink;
  public bool Single;
- public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
+ public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return ShareLink!=null?"复制链接":Site!=null&&Site.Cloud?"查看分享":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
  public string Key, Name, Api, Format, Plugin;
- public bool Searchable=true, Changeable=true;
+ public bool Searchable=true, Changeable=true, Cloud;
 }
 class Source {
  public Catalog Site; public string Name,Url,UA,Category,Section;
@@ -179,14 +180,15 @@ partial class TV {
  }
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
+  if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
   if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
-   status.Text="正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;if(e.LibPath==null&&e.FilmId==null)Official(e,ex.Message);}}return;
+   status.Text="正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
   }
   try{await Watch(e,false);}
-  catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;if(e.Cid!=null||e.EP!=null)Official(e,ex.Message);}}
+  catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
  }
  static Entry AddressEntry(string input,bool live){
   string url=input.Trim();
@@ -257,7 +259,7 @@ partial class TV {
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all"};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?"cloud":null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;

@@ -136,8 +136,16 @@ partial class TV {
    };
    strip.Children.Add(route);return;
   }
+  if(parent==null&&sub!=null&&sub.Category=="all"&&cloudSites.Length>0){
+   foreach(bool cloud in new[]{false,true}){
+    var choice=new Button{Content=cloud?"网盘分享":"影视",Background=CloudResults==cloud?selected:clear,Margin=new Thickness(0,0,6,0)};
+    choice.Click+=(s,e)=>{if(CloudResults!=cloud){sub.Section=cloud?"cloud":null;ShowList(1);}};
+    strip.Children.Add(choice);
+   }
+   return;
+  }
   if(parent!=null||sub!=null||sections.Count<2){
-   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"分享链接":"选择分集"):sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
   // Keep the selected category visible even when it came from the overflow menu.
@@ -182,11 +190,11 @@ partial class TV {
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool canSearch=(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = IsLive?"筛选频道或分组":canSearch?"全源搜索片名":parent!=null?"筛选分集":"筛选当前列表";
+  string hint = IsLive?"筛选频道或分组":canSearch?(CloudResults?"网盘搜索片名":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
-  bool hasArt=parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
+  bool hasArt=!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
   wall=IsLive?!compactLive:hasArt&&!compact;
   bool channels=IsLive&&wall;

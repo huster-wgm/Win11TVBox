@@ -65,10 +65,15 @@ async function probe(s){
     const hits=(await host.call('search',word,false,1)).list||[];
     events.push(word+' '+hits.length+' 条 '+(Date.now()-start)+'ms');
     if(!hits.length)continue;
-    if(group!=='点播')break;
     phase='详情';
     const film=hits.find(h=>h.vod_name===word)||hits[0];
     const d=(await host.call('detail',String(film.vod_id))).list[0];
+    if(group==='网盘或资源'){
+     const count=(d.vod_play_url||'').split('$$$').flatMap(line=>line.split('#'))
+      .filter(ep=>/^mmshare:\/\/https:\/\/pan\.(?:baidu\.com|quark\.cn)\/s\/[a-zA-Z0-9_-]+\/?(?:\?pwd=[a-zA-Z0-9]{4,8})?$/.test(ep.slice(ep.indexOf('$')+1))).length;
+     events.push('首项可识别分享 '+count+' 条');
+     break;
+    }
     const flag=d.vod_play_from.split('$$$')[0];
     const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
     if(!ep)throw Error();
@@ -96,6 +101,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。直播及音频抽查首分类首项，网盘仅查检索。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

@@ -83,8 +83,10 @@ partial class TV {
     string id=api.Substring(4,api.Length-9).ToLowerInvariant();
     if(used.Add(rule)){
      var plugin=new Catalog{Key="plugin-"+id,Name=rule,Plugin=id,Searchable=id!="yueting"&&Read(site,"searchable","1")!="0",Changeable=id!="yueting"&&Read(site,"changeable","1")=="1"};
+     plugin.Cloud=id=="ypanso"||id=="bpanso";
+     if(plugin.Cloud)plugin.Changeable=false;
      plan.Plugins.Add(plugin);
-     reason="Windows 插件 · "+rule+(plugin.Searchable?(plugin.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
+     reason=plugin.Cloud?"网盘分享 · "+rule+(plugin.Searchable?" · 仅搜索":" · 已关闭搜索"):"Windows 插件 · "+rule+(plugin.Searchable?(plugin.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
     }else reason="重复插件，已合并";
    }
    if(reason!=null)plan.Mapped++;

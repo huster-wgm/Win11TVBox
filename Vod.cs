@@ -71,11 +71,6 @@ partial class TV {
  void Back(){
   if(parent==null){sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text="选择节目查看分集";
- }
- void Official(Entry e,string reason){
-  string path=e.EP!=null?"bangumi/play/ep"+e.EP:e.Season!=null?"bangumi/play/ss"+e.Season:"video/"+e.BV+"?p="+e.Part;
-  if(MessageBox.Show(w,reason+"\n是否在浏览器中打开哔哩哔哩官方页面？","WinTVBox",MessageBoxButton.YesNo)==MessageBoxResult.Yes)
-   Process.Start(new ProcessStartInfo("https://www.bilibili.com/"+path){UseShellExecute=true});
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=CloudResults?"选择节目查看网盘分享":"选择节目查看分集";
  }
 }

@@ -65,13 +65,14 @@ partial class TV {
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
  System.Threading.CancellationTokenSource subscriptionSearch;
  async Task SearchAll(Source src,int p,int id){
-  string key=p+"|"+src.Url;
+  bool cloud=src.Section=="cloud";
+  string key=(cloud?"cloud|":"")+p+"|"+src.Url;
   SearchPage cached;
   if(recent.TryGetValue(key,out cached)&&cached.Expires>DateTime.UtcNow){
    list=cached.Films;loading=false;status.Text=cached.Summary+"    ·    本地缓存";
    Find<Button>("next").IsEnabled=list.Count>0;Filter();return;
   }
-  var providers=Providers(src.Url,true).ToList();
+  var providers=cloud?cloudSites.Select(site=>new Source{Site=site,Category="catalogSearch",Url=src.Url,Name=site.Name}).ToList():Providers(src.Url,true).ToList();
   var results=new Dictionary<string,List<Entry>>();
   var completed=new HashSet<string>();
   bool ended=false;
@@ -79,7 +80,7 @@ partial class TV {
   status.Text="正在检索 "+providers.Count+" 个来源…";
   Action<Source,List<Entry>> publish=(provider,films)=>{
    if(stale()||!completed.Add(provider.Name))return;
-   status.Text="全源搜索  "+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   status.Text=(cloud?"网盘搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
@@ -87,7 +88,8 @@ partial class TV {
    results[provider.Name]=rows;
    if(rows.Count==0)return;
    // Keep provider preference independent of network completion order.
-   list=GroupFilms(providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList(),src.Url);
+   var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
+   list=cloud?allRows:GroupFilms(allRows,src.Url);
    Filter(true);
   };
   using(var batch=new System.Threading.CancellationTokenSource()){
@@ -108,6 +110,7 @@ partial class TV {
   Find<Button>("next").IsEnabled=list.Count>0;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   status.Text=(list.Count==0?"未找到匹配的节目":"共 "+list.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
+  if(cloud&&list.Count>0)status.Text+="   ·   查看分享后可复制链接，网盘资源不参与换源";
   if(list.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(3),Films=list,Summary=status.Text};
