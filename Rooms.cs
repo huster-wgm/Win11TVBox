@@ -79,6 +79,7 @@ partial class TV {
   }
   if(failed.Any())throw new Exception("直播列表未通过 "+String.Join("、",failed));
  }
+ const string HuyaOrigin="https://www.huya.com";
  const string Huya="虎牙",Douyu="斗鱼",DyOrigin="https://m.douyu.com";
  const string dyMobile="Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
  static readonly string[] huGroups={"推荐","娱乐","网游","单机","手游"};

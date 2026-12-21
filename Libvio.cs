@@ -43,7 +43,7 @@ partial class TV {
   }
   public async Task Start(string origin=lib){
    bool system=origin==SystemOrigin;
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",system?"SystemVideo":origin==PdRoot?"PianDi":origin==WcRoot?"Wencai":origin==GzRoot?"Gz360":origin==MusicRoot?"Music":origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":origin==YyOrigin?"YY":"Douyu"));
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",system?"SystemVideo":origin==PdRoot?"PianDi":origin==WcRoot?"Wencai":origin==GzRoot?"Gz360":origin==MusicRoot?"Music":origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":origin==HuyaOrigin?"Huya":origin==YyOrigin?"YY":"Douyu"));
    if(closed)throw new OperationCanceledException();
    if(system||origin==GzRoot||origin==WcRoot||origin==PdRoot){
     var options=env.CreateCoreWebView2ControllerOptions();
@@ -52,7 +52,7 @@ partial class TV {
    if(closed)throw new OperationCanceledException();
    var core=web.CoreWebView2;
    core.IsMuted=true;
-   if(system||origin==GzRoot||origin==WcRoot||origin==PdRoot)core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
+   core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
    core.Settings.AreDefaultScriptDialogsEnabled=false;
    core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=false;
    core.NewWindowRequested+=(s,e)=>e.Handled=true;

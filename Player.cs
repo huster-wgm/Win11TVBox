@@ -385,8 +385,22 @@ partial class TV {
    Log("PASS 同场赛事模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
   }
   async Task PlayPlatform(Entry room,bool recovering){
+   bool embedded=!HasMpv&&(room.Room==Huya||room.Room==YY);
+   if(embedded){
+    try{
+     await LoadTrack(room,officialRoom:true);
+     lastRoomStream=(room.Room==Huya?HuyaOrigin:YyOrigin)+"/"+room.Id;
+     return;
+    }catch(OperationCanceledException){throw;}
+    catch(Exception ex){
+     if(closed||!tv.autoSwitch||room.Room==YY)throw;
+     if(testingDeck)Log(room.Room+" 官网直播失败 "+ex.Message);
+     generation++;Stop();
+    }
+   }
    var links=room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
    if(closed)throw new OperationCanceledException();
+   if(embedded)links.RemoveAll(u=>new Uri(u).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase));
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
    var ordered=room.Room==BallLabel?BallOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
@@ -426,7 +440,7 @@ partial class TV {
    }
    throw failure;
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
@@ -456,6 +470,7 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+   if(officialRoom){await StartRoomVideo(ep,run);return;}
    if(Pd(ep.Site)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)||Music(ep.Site)){
     bookPlayer=new SiteParser(tv);
@@ -516,9 +531,21 @@ partial class TV {
   }
   async Task VerifyControls(Entry ep){
    if(live){
-    if(ep.Room==BallLabel){
+    if(ep.Room==BallLabel||systemVideo&&ep.Room!=null){
      double start=pos;
-     await WaitFor(()=>width>0&&height>0&&pos>=start+5,14000,"赛事连续播放");
+     if(systemVideo){
+      if(!DecoderActive)throw new Exception("直播组件未嵌入");
+      Send("set","volume",25);Send("set","mute",false);
+     }
+     await WaitFor(()=>width>0&&height>0&&pos>=start+5,14000,"直播连续播放");
+     if(systemVideo){
+      var ok=await preview.web.ExecuteScriptAsync(@"[...document.querySelectorAll('video')].some(v=>{
+       const r=v.getBoundingClientRect();
+       return !v.paused&&v.videoWidth>0&&!v.muted&&v.volume===.25&&Math.abs(r.x)<2&&Math.abs(r.y)<2&&
+        Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2;})");
+      if(ok!="true"||!preview.web.CoreWebView2.IsMuted)throw new Exception("直播画面或音量控制异常 "+await preview.web.ExecuteScriptAsync("[...document.querySelectorAll('video')].map(v=>[v.paused,v.muted,v.volume,innerWidth,innerHeight,v.getBoundingClientRect().toJSON()])"));
+      Log("PASS "+ep.Room+" 连续播放、画面铺满和音量控制");
+     }
     }
     AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {

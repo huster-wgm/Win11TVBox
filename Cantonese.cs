@@ -113,6 +113,30 @@ partial class TV {
     };
     window.trackState=()=>({visible,text:visible?canvas.shown:''});
    })();";
+  async Task StartRoomVideo(Entry ep,int run){
+   if(!live||!Regex.IsMatch(ep.Id??"", @"\A[1-9][0-9]{0,14}\z"))throw new IOException("直播间编号无效");
+   string origin=ep.Room==Huya?HuyaOrigin:YyOrigin;
+   systemVideo=true;
+   Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+   var player=preview=new SiteParser(tv,Get<Grid>("mediaHost"));
+   await player.Start(origin);
+   if(closed||generation!=run)return;
+   var core=player.web.CoreWebView2;
+   Get<TextBlock>("sourceName").Text=ep.Room+" · 官网直播";
+   opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+   var ready=opened.Task;
+   core.Navigate(origin+"/"+ep.Id);
+   var monitor=ReadPreview(player,run,ep,room:true);
+   await Task.WhenAny(ready,monitor,Task.Delay(15000));
+   if(closed||generation!=run)return;
+   if(!ready.IsCompleted)throw new IOException("直播间加载超时");
+   await ready;
+   if(testingDeck){
+    Log("官网直播 "+ep.Room+" 主窗 "+width+"x"+height);
+    using(var image=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,ep.Room+"-room.jpg")))
+     await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Jpeg,image);
+   }
+  }
   async Task StartSystemVideo(Entry ep,string url,int run,string agent,string referer){
    if(!Media(url)&&!(testingDeck&&tv.headerFixture!=null&&url==tv.headerFixture))throw new IOException("系统视频地址无效");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
@@ -173,7 +197,7 @@ partial class TV {
    if(closed||generation!=run)return;
    Get<TextBlock>("sourceName").Text="系统视频 · "+Get<TextBlock>("sourceName").Text;
    var ready=opened.Task;
-   var monitor=ReadPreview(player,run,ep,true,!anonymous&&NativeHls(ep));
+   var monitor=ReadPreview(player,run,ep,true,!anonymous&&(NativeHls(ep)||live&&Hls(url)));
    await Task.WhenAny(ready,monitor,Task.Delay(15000));
    if(closed||generation!=run)return;
    if(!ready.IsCompleted)throw new IOException("系统视频加载超时，可尝试完整版");
@@ -226,7 +250,7 @@ partial class TV {
   bool simulatePreviewStall;
   TaskCompletionSource<string> blockedPreview;
   int missingSamples,blockedSamples;
-  async Task ReadPreview(SiteParser player,int run,Entry ep,bool direct=false,bool retryAnonymous=false){
+  async Task ReadPreview(SiteParser player,int run,Entry ep,bool direct=false,bool retryAnonymous=false,bool room=false){
    watch.Reset();
    var timer=System.Diagnostics.Stopwatch.StartNew();
    Task pendingRecovery=null;
@@ -252,19 +276,24 @@ partial class TV {
        if(Number(selected.textContent)!==Number(path.split('=')[1]))return {moved:true};
       }
       const direct="+(direct?"true":"false")+@";
-      const v=document.querySelector(direct?'#direct video':pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
+      const room="+(room?serializer.Serialize("/"+ep.Id):"null")+@";
+      if(room&&location.pathname.replace(/\/$/,'')!==room)return location.href==='about:blank'?null:{moved:true};
+      const v=room?[...document.querySelectorAll('video')].sort((a,b)=>b.videoWidth-a.videoWidth)[0]:document.querySelector(direct?'#direct video':pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
       if(!v)return;
-      const panel=direct?v.parentElement:pd?v.closest('.art-video-player'):gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
+      if(room&&v.paused&&v.currentSrc&&!v.dataset.requested){
+       v.dataset.requested='1';v.muted=true;v.play().catch(()=>{});
+      }
+      const panel=room?v:direct?v.parentElement:pd?v.closest('.art-video-player'):gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
       if(!panel)return;
       if(!panel.dataset.fitted){
        Object.assign(panel.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:100});
-       if(gz||wc||pd){
+       if(gz||wc||pd||room){
         panel.style.setProperty('height','100vh','important');
         panel.style.setProperty('width','100vw','important');
         panel.style.setProperty('position','fixed','important');
         panel.style.setProperty('padding','0','important');
        }
-       if(wc||pd){
+       if(wc||pd||room){
         // A transformed page wrapper otherwise anchors the fixed player below the site header.
         for(let a=panel.parentElement;a;a=a.parentElement){
          const s=a.style;
@@ -275,6 +304,14 @@ partial class TV {
          s.setProperty('container-type','normal','important');
         }
         panel.style.setProperty('margin','0','important');
+       }
+       if(room){
+        panel.style.setProperty('object-fit','contain','important');
+        panel.style.setProperty('background','black','important');
+        for(let a=panel;a&&a!==document.body;a=a.parentElement){
+         a.style.setProperty('z-index','2147483647','important');
+         if(getComputedStyle(a).position==='static')a.style.setProperty('position','relative','important');
+        }
        }
        document.documentElement.style.overflow='hidden';
        panel.dataset.fitted='1';
@@ -287,6 +324,8 @@ partial class TV {
       if(path&&v.readyState>=2&&!v.dataset.started){
        v.dataset.started='1';if(v.paused)v.play().catch(()=>{});
       }
+      // The live page can restore its own saved volume after playback starts.
+      const mix=room?(window.winTvMix??={}):null;
       for(const [op,k,val] of "+cmds+@"){
        if(direct&&(op==='overlay'||op==='sub-remove'||k==='sub-visibility'))window.track(op,k,val);
        if(op==='seek'&&v.seekable.length)v.currentTime=Math.max(0,Math.min(v.duration,(val==='relative'?v.currentTime:0)+k));
@@ -294,10 +333,20 @@ partial class TV {
         if(op==='cycle'?!v.paused:val)v.pause();else v.play().catch(()=>{});
        }
        if(k==='speed')v.playbackRate=val;
-       if(k==='volume')v.volume=Math.min(1,val/100);
-       if(k==='mute')v.muted=op==='cycle'?!v.muted:val;
+       if(k==='volume'){
+        const level=Math.min(1,val/100);
+        if(room)mix.volume=level;else v.volume=level;
+       }
+       if(k==='mute'){
+        const mute=op==='cycle'?!(room?(mix.muted??v.muted):v.muted):val;
+        if(room)mix.muted=mute;else v.muted=mute;
+       }
       }
-      return {track:direct&&"+(testingDeck?"true":"false")+@"?window.trackState():null,pos:v.currentTime,length:v.duration||0,paused:v.paused,muted:v.muted,width:v.videoWidth,height:v.videoHeight,end:v.ended,error:!!v.error,fit:panel.clientWidth>=innerWidth-2}
+      if(room){
+       if(mix.volume!==undefined&&v.volume!==mix.volume)v.volume=mix.volume;
+       if(mix.muted!==undefined&&v.muted!==mix.muted)v.muted=mix.muted;
+      }
+      return {track:direct&&"+(testingDeck?"true":"false")+@"?window.trackState():null,pos:v.currentTime,length:v.duration||0,paused:v.paused,muted:v.muted,width:v.videoWidth,height:v.videoHeight,end:v.ended,error:!!v.error,fit:panel.clientWidth>=innerWidth-2&&(!room||panel.clientHeight>=innerHeight-2)}
      })()");
      while(!read.IsCompleted){
       if(await Task.WhenAny(read,Task.Delay(400))==read)break;
@@ -316,6 +365,7 @@ partial class TV {
        screenVisible=Read(track,"visible")=="True"?"yes":"no";screenText=Read(track,"text");
       }
       if(state.ContainsKey("moved")){
+       if(room){player.web.CoreWebView2.IsMuted=true;throw new IOException("已离开所选直播间");}
        if(!started){await Task.Delay(180);continue;}
        player.web.CoreWebView2.IsMuted=true;
        if(length<=0||length-pos>3)throw new IOException("官网已离开当前分集");
@@ -335,7 +385,7 @@ partial class TV {
        await Task.Delay(150);continue;
       }
       if((bool)state["error"])throw new IOException(direct?(streamError??"系统视频无法播放此格式或地址，可尝试完整版"):"官网未能播放该集");
-      if(direct&&!started&&Convert.ToDouble(state["pos"])<=0){await Task.Delay(150);continue;}
+      if((direct||room)&&!started&&Convert.ToDouble(state["pos"])<=0){await Task.Delay(150);continue;}
       bool differentVideo=wasu&&Math.Abs(Convert.ToDouble(state["length"])-ep.OfficialSeconds)>5;
       if(differentVideo||started&&!live&&Convert.ToDouble(state["length"])<=0&&!(bool)state["end"]){
        // Keep the last usable position for same-episode recovery while the media element reloads.
@@ -346,21 +396,24 @@ partial class TV {
       if(!started||waitingForVideo){
        started=true;waitingForVideo=false;
        Send("set","volume",volume.Value);Send("set","mute",muted);Send("set","speed",rates[rate]);
-       player.web.CoreWebView2.IsMuted=testingDeck;
-      }
+       if(!room)player.web.CoreWebView2.IsMuted=testingDeck;
+      }else if(room&&!testingDeck&&player.web.CoreWebView2.IsMuted)player.web.CoreWebView2.IsMuted=false;
       if(!testingDeck||!simulatePreviewStall)pos=Convert.ToDouble(state["pos"]);
       length=Convert.ToDouble(state["length"]);
       width=Convert.ToInt32(state["width"]);height=Convert.ToInt32(state["height"]);
       paused=(bool)state["paused"];muted=(bool)state["muted"];
       play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
+      if(live&&(bool)state["end"])throw new IOException("直播已结束");
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
        if((direct||gz||wasu||wc||pd)&&!changing&&current+1<queue.Length){current++;await Next();}
        else{clock.Text=direct||gz||wasu||wc||pd?"播放结束":"试看结束";if(direct||gz||wasu||wc||pd)player.Close();}
        return;
       }
-      if(direct&&live&&pos>.5&&width>0&&!paused)opened.TrySetResult(true);
-      if(length>0){
+      if(live){
+       resolution.Text=width+" × "+height;
+       if(pos>.5&&width>0&&!paused&&(bool)state["fit"])opened.TrySetResult(true);
+      }else if(length>0){
        seek.Maximum=length;if(!drag)seek.Value=pos;
        clock.Text=Stamp(pos)+" / "+Stamp(length);
        resolution.Text=width+" × "+height;
@@ -376,7 +429,7 @@ partial class TV {
     if(opened.TrySetException(ex))return;
     player.Close();clock.Text="播放中断";
    }
-   if((direct||gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover(testingDeck&&simulatePreviewStall);
+   if((room||direct||gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover(testingDeck&&simulatePreviewStall);
   }
   public async Task VerifyWebStall(bool missing,bool moved){
    if(!testingDeck||preview==null||!CanRecover()||pos<20||paused)throw new IOException("官网停滞测试起点错误");
