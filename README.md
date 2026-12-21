@@ -1,6 +1,6 @@
 # Win11TVBox
 
-Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C# 并行检索公开片库，mpv 负责解码。立播使用 WebView2 加载站内列表。
+Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C# 并行检索公开片库，libmpv 在客户端进程内负责解码。立播使用 WebView2 加载站内列表。
 
 ## 配置地址
 
@@ -19,15 +19,15 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 ## Windows 插件兼容
 
-构建依赖脚本下载 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。运行时和许可文本在 out/plugins，随应用保留该目录。无需安装 Node、Java、模拟器或 WSL。界面和播放控制仍为 WPF，内嵌画面由随附的 mpv.exe 提供。
+构建依赖脚本下载 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。运行时和许可文本在 out/native/plugins，随应用保留该目录。无需安装 Node、Java、模拟器或 WSL。界面和播放控制仍为 WPF，随附的 libmpv-2.dll 直接在 WinTVBox.exe 内播放，不需要启动独立播放器。
 
 每个已启用插件按需启动一个本地进程。主程序通过标准输入输出调用工作进程，由它在本机回环地址转发适配器请求，空闲两分钟后释放。插件状态保存在 %LOCALAPPDATA%\WinTVBox\Plugins。仅限已验证的适配器和固定数据快照，订阅刷新不会自动替换运行代码。更换版本需要复核校验值并重新批测。
 
-首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，按当前版本排除已有的原生映射。输出在 out/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
+首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，按当前版本排除已有的原生映射。输出在 out/native/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
 
 ```powershell
-.\out\plugins\node.exe .\out\PluginCheck.cjs
-Start-Process .\out\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动漫=仙逆 插件换源 有声小说' -WindowStyle Hidden -Wait
+.\out\native\plugins\node.exe .\out\native\PluginCheck.cjs
+Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动漫=仙逆 插件换源 有声小说' -WindowStyle Hidden -Wait
 ```
 
 ## 点播来源
@@ -53,7 +53,9 @@ Start-Process .\out\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动�
 
 直播页支持频道卡片和列表视图。按分组和关键词筛选后，每页显示 48 条线路，播放器的频道列表保留筛选结果。没有台标时显示频道简称。同名频道可能有不同线路。
 
-直播和点播共用 WPF 播放窗口，底部显示进度、音量、倍速和分辨率。按 L 展开播放列表，可切换同一线路的分集或直播频道。播放地址返回后由 mpv 独立播放，不能保证每部影片的每条线路都可用。
+直播和点播共用 WPF 播放窗口，底部显示进度、音量、倍速和分辨率。按 L 展开播放列表，可切换同一线路的分集或直播频道。不同线路的可用性取决于服务端。
+
+按 Ctrl+O 或点击侧栏「打开链接」粘贴 HTTP(S) 媒体直链。直播请选择「直播流」。链接只在本机打开，不会参加统一搜索和自动换源。尚未实现手机远程推送。
 
 | 快捷键 | 操作 |
 | --- | --- |
@@ -80,18 +82,18 @@ Windows 在本地应用数据目录 WinTVBox/Catalog-v1 保存公共配置和首
 ```powershell
 .\dependencies.ps1
 .\build.ps1
-.\out\WinTVBox.exe
+.\out\native\WinTVBox.exe
 ```
 
 桌面图标、主窗口和播放器使用 WinTVBox.ico。修改 Logo.xaml 后运行 .\make-icon.ps1 重新生成 16 至 256 像素的多尺寸图标，再运行构建脚本。
 
-依赖脚本使用固定版本的 [mpv Windows 构建](https://github.com/shinchiro/mpv-winbuild-cmake/releases) 和 [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2)，下载后校验 SHA-256。
+依赖脚本使用固定版本的 [libmpv Windows 开发包](https://github.com/shinchiro/mpv-winbuild-cmake/releases) 和 [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2)，下载后校验 SHA-256。
 
 ## 实播验证
 
 运行 `--test 糯米=心诉 糯米=胜意昭华 糯米换源` 检查糯米两条线路、分类、统一搜索和光影同集切换。运行 `--test 导航` 检查侧栏、分类、翻页、返回和直播切换。可在应用目录下的 check.log 查看结果。单源测试禁止跨源切换，记录搜索、分集和 mpv 就绪耗时，验证暂停、跳转、全屏和恢复。双向换源测试主动让首选地址失效，然后用另一个来源实播同集。聚合测试使用《吞噬星空》，检查关闭自动换源时只尝试一次，并验证开启后能切换来源。
 
 ```powershell
-Start-Process .\out\WinTVBox.exe -ArgumentList '--test 奶酪=信号 韩迷=爱情来了2026 双向换源 聚合' -WindowStyle Hidden -Wait
-Get-Content .\out\check.log -Encoding utf8 -Tail 60
+Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 奶酪=信号 韩迷=爱情来了2026 双向换源 聚合' -WindowStyle Hidden -Wait
+Get-Content .\out\native\check.log -Encoding utf8 -Tail 60
 ```

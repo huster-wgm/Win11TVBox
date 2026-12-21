@@ -13,17 +13,16 @@ function decode(p,audio=false){
  const u=new URL(p.url);
  if(!['http:','https:'].includes(u.protocol)||u.username||u.password||String(p.parse??0)!=='0')throw Error('no_direct_stream');
  return new Promise((resolve,reject)=>{
-  const args=['--no-config','--load-scripts=no','--no-ytdl','--no-load-unsafe-playlists',...(audio?['--ao=null','--no-video','--length=2']:['--vo=null','--no-audio','--frames=24']),'--network-timeout=8','--term-playing-msg=READY'];
   const agent=p.header?.['User-Agent'];
-  if(agent&&/^[\x20-\x7e]{1,512}$/.test(agent))args.push('--user-agent='+agent);
-  const child=spawn(path.join(__dirname,'mpv.com'),[...args,'--',u.href],{windowsHide:true,stdio:['ignore','pipe','ignore']});
+  const ua=typeof agent==='string'&&/^[\x20-\x7e]{1,512}$/.test(agent)?agent:'';
+  const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-media',audio?'audio':'video'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
   const timer=setTimeout(()=>child.kill(),18000);
-  let out='';
-  child.stdout.on('data',b=>{if(out.length<50000)out+=b});
+  child.stdin.on('error',()=>reject(Error('mpv_error')));
+  child.stdin.end(Buffer.from(JSON.stringify({url:u.href,ua})).toString('base64')+'\n');
   child.on('error',()=>reject(Error('mpv_error')));
   child.on('close',code=>{
    clearTimeout(timer);
-   if(code===0&&out.includes('READY')&&out.includes(audio?'AO:':'VO:'))resolve();
+   if(code===0)resolve();
    else reject(Error('mpv_failed'));
   });
  });

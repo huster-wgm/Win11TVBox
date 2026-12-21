@@ -60,6 +60,15 @@ partial class TV {
     if(name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="直链"){
+     if(AddressEntry("file:///c:/windows",false)!=null||AddressEntry("http://localhost/a",false)!=null||
+        AddressEntry("https://example.org/a?token=abc",false).Title!="example.org")throw new Exception("直链校验失败");
+     var dialogTest=CheckAddressDialog();
+     Find<System.Windows.Controls.Button>("openUrl").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+     await dialogTest;
+     list=await Load(sources.First(x=>x.Category==null),1);
+     await Watch(AddressEntry(list.First().Url,true),true);Log("PASS 打开直播链接");continue;
+    }
     if(name=="直播"){
      list=await Load(sources.First(x=>x.Category==null),1);
      await Watch(list.First(),true);continue;

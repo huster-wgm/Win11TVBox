@@ -1,14 +1,10 @@
 using System;
-using System.IO;
-using System.IO.Pipes;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Forms.Integration;
 using System.Windows.Markup;
-using System.Web.Script.Serialization;
 using System.Reflection;
 using System.Diagnostics;
 using System.Linq;
@@ -27,7 +23,7 @@ partial class TV {
   bool audioOnly;
   string streamError; bool live,changing; Slider seek,volume; StackPanel bar;
   TextBlock clock,resolution;
-  Process mpv; StreamWriter writer; NamedPipeClientStream pipe;
+  MediaEngine engine;
   System.Windows.Forms.Panel panel;
   DispatcherTimer motion=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(150)};
   DispatcherTimer hide=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
@@ -36,9 +32,10 @@ partial class TV {
   T Get<T>(string id)where T:class{return (T)win.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
    testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
-   live=ep.Label=="LIVE";
+   live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
+   if(ep.DirectInput)queue=pool=new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
    win.Resources=owner.w.Resources;DarkTitle(win);
@@ -65,8 +62,8 @@ partial class TV {
    panel=new System.Windows.Forms.Panel{BackColor=System.Drawing.Color.Black,TabStop=false};
    Get<WindowsFormsHost>("surface").Child=panel;
    play.Click+=(s,e)=>Send("cycle","pause");mute.Click+=(s,e)=>Send("cycle","mute");
-   volume.ValueChanged+=(s,e)=>{Send("set_property","volume",volume.Value);if(muted&&!test)Send("set_property","mute",false);};
-   speed.Click+=(s,e)=>{rate=(rate+1)%rates.Length;Send("set_property","speed",rates[rate]);speed.Content=rates[rate]+" ×";};
+   volume.ValueChanged+=(s,e)=>{Send("set","volume",volume.Value);if(muted&&!test)Send("set","mute",false);};
+   speed.Click+=(s,e)=>{rate=(rate+1)%rates.Length;Send("set","speed",rates[rate]);speed.Content=rates[rate]+" ×";};
    full.Click+=(s,e)=>Toggle();
    skip.Click+=async(s,e)=>await Switch(current+1);
    seek.PreviewMouseLeftButtonDown+=(s,e)=>drag=true;
@@ -104,29 +101,28 @@ partial class TV {
    else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=WindowStyle.SingleBorderWindow;win.ResizeMode=ResizeMode.CanResize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
   void Send(params object[] cmd){
-   if(writer==null)return;
-   try{writer.WriteLine(new JavaScriptSerializer().Serialize(new{command=cmd}));}catch(IOException){}catch(ObjectDisposedException){}
+   if(engine==null)return;
+   try{engine.Send(cmd);}
+   catch(InvalidOperationException ex){
+    if((string)cmd[0]=="loadfile")throw;
+    clock.Text=ex.Message;
+   }
   }
   void Stop(){
-   Send("quit");writer=null;if(pipe!=null){pipe.Dispose();pipe=null;}
    if(opened!=null)opened.TrySetCanceled();
-   var proc=mpv;mpv=null;
-   if(proc!=null)Task.Run(()=>{try{if(!proc.WaitForExit(2000))proc.Kill();}catch(InvalidOperationException){}finally{proc.Dispose();}});
+   if(engine!=null){engine.Dispose();engine=null;}
   }
   static string Stamp(double value){return TimeSpan.FromSeconds(Math.Max(0,value)).ToString(@"hh\:mm\:ss");}
-  async Task ReadEvents(StreamReader reader,int run){
+  async Task ReadEvents(MediaEngine player,int run){
    try{while(run==generation&&!closed){
-    var line=await reader.ReadLineAsync();if(line==null||run!=generation)break;
-    var msg=Json(line);string kind=Read(msg,"event");
-    if(kind=="log-message"&&System.Text.RegularExpressions.Regex.IsMatch(Read(msg,"text"),@"(?i)\b(?:HTTP (?:error )?403|403 forbidden)\b"))streamError="播放服务器拒绝了请求 (HTTP 403)。";
-    if(kind=="end-file"){
-     string reason=Read(msg,"reason");
-     if(reason=="error"){clock.Text="线路不可用";if(!opened.TrySetException(new Exception(streamError??"mpv 打开视频失败，请切换线路。")))await Recover();}
-     if(reason=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";}
-    }
-    if(kind!="property-change"||!msg.ContainsKey("data")||msg["data"]==null)continue;
-    object val=msg["data"];
-    switch(Read(msg,"name")){
+    object val;
+    var name=player.Poll(out val);
+    if(name==null){await Task.Delay(32);continue;}
+    if(name=="log"&&System.Text.RegularExpressions.Regex.IsMatch((string)val,@"(?i)\b(?:HTTP (?:error )?403|403 forbidden)\b"))streamError="播放服务器拒绝了请求 (HTTP 403)。";
+    if(name=="error"){clock.Text="线路不可用";if(!opened.TrySetException(new Exception(streamError??"打开媒体失败，请切换线路。")))await Recover();return;}
+    if(name=="eof"&&!opened.Task.IsCompleted){opened.TrySetException(new Exception("媒体在开始播放前已结束"));return;}
+    if(name=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";return;}
+    switch(name){
      case "duration":length=Convert.ToDouble(val);seek.Maximum=length;break;
      case "time-pos":pos=Convert.ToDouble(val);if(!drag)seek.Value=pos;break;
      case "pause":paused=Convert.ToBoolean(val);play.Content=paused?"\uE768":"\uE769";break;
@@ -141,7 +137,7 @@ partial class TV {
   }
   int recoveries;
   async Task Recover(){
-   if(changing||closed||testingDeck||!tv.autoSwitch||recoveries>=2)return;
+   if(changing||closed||testingDeck||queue[current].DirectInput||!tv.autoSwitch||recoveries>=2)return;
    if(!live&&queue[current].Series=="")return;
    recoveries++;double resume=pos;
    try{
@@ -167,7 +163,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&(initial.Site==null||initial.Site.Plugin!="yueting")&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&!initial.DirectInput&&(initial.Site==null||initial.Site.Plugin!="yueting")&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -186,7 +182,7 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep){
    bool test=testingDeck;int run=++generation;Stop();
-   audioOnly=ep.Site!=null&&ep.Site.Plugin=="yueting";
+   audioOnly=ep.Site!=null&&ep.Site.Plugin=="yueting"||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    if(audioOnly){
     if(panel.Controls.Count==0)panel.Controls.Add(new System.Windows.Forms.Label{
      Dock=System.Windows.Forms.DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
@@ -202,21 +198,15 @@ partial class TV {
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
    string url=ep.PlayId!=null?(ep.Site.Plugin!=null?await PluginStream(ep):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
    if(closed||generation!=run)return;
-   string name="WinTVBox-"+Guid.NewGuid().ToString("N");
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string args="--no-config --load-scripts=no --no-ytdl --no-osc --no-input-default-bindings --no-input-vo-keyboard --no-input-cursor --no-load-unsafe-playlists --autoload-files=no --idle=yes --network-timeout=15 "+(ep.LibPath!=null?"--referrer=https://www.libvio.pw/ ":ep.EP!=null||ep.Cid!=null?"--referrer=https://www.bilibili.com/ ":"")+(ep.UA==null?"":"--user-agent=\""+ep.UA+"\" ")+"--wid="+panel.Handle.ToInt64()+" --input-ipc-server=\\\\.\\pipe\\"+name+" --volume="+(int)volume.Value+(test||muted?" --mute=yes ":" ");
-   mpv=Process.Start(new ProcessStartInfo(Path.Combine(root,"mpv.exe"),args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root});
-   var client=pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.Asynchronous);
-   await Task.Run(()=>client.Connect(10000));if(closed||run!=generation)return;
-   writer=new StreamWriter(client,new UTF8Encoding(false)){AutoFlush=true};
-   var reading=ReadEvents(new StreamReader(client),run);
-   Send("request_log_messages","warn");
-   if(rate!=0)Send("set_property","speed",rates[rate]);
-   int id=0;foreach(var key in new[]{"duration","width","height","pause","mute","time-pos"})Send("observe_property",++id,key);
+   string referer=ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
+   engine=new MediaEngine(panel.Handle,ep.UA,referer,(int)volume.Value,test||muted,audioOnly);
+   var reading=ReadEvents(engine,run);
+   if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
    if(await Task.WhenAny(playback,reading,Task.Delay(tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
-   await playback;if(test)Log("mpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
+   await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
   }
   async Task VerifyControls(Entry ep){
    if(live){Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
@@ -226,12 +216,12 @@ partial class TV {
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();win.Width=Math.Min(1152,SystemParameters.WorkArea.Width);win.Height=Math.Min(792,SystemParameters.WorkArea.Height);
     Log("mpv "+ep.Label+" "+width+"x"+height+" "+Stamp(length)+" position="+pos);
-    Send("set_property","pause",true);
+    Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
     Send("seek",25,"absolute");
     await WaitFor(()=>Math.Abs(pos-25)<3,18000,"seek");
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();
-    var before=pos;Send("set_property","pause",false);
+    var before=pos;Send("set","pause",false);
     await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
     Log("PASS pause, seek, fullscreen, resume "+pos);
    }

@@ -33,6 +33,7 @@ public class Entry {
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions;
  public string Year="",Series="";
+ public bool DirectInput,LiveInput;
  public bool Single;
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
@@ -188,6 +189,55 @@ partial class TV {
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;if(e.Cid!=null||e.EP!=null)Official(e,ex.Message);}}
  }
+ static Entry AddressEntry(string input,bool live){
+  string url=input.Trim();
+  if(url.Length>16384||!Media(url))return null;
+  var uri=new Uri(url);
+  if(String.IsNullOrWhiteSpace(uri.Host))return null;
+  return new Entry{Url=uri.AbsoluteUri,Title=uri.Host,Detail=live?"网络直播":"网络媒体",
+   Label="打开链接",DirectInput=true,LiveInput=live};
+ }
+ async Task CheckAddressDialog(){
+  await Task.Delay(300);
+  var dialog=w.OwnedWindows.Cast<Window>().First();
+  try{
+   var children=((StackPanel)dialog.Content).Children;
+   var input=children.OfType<TextBox>().Single();
+   input.Text="file:///c:/windows";
+   var ok=children.OfType<StackPanel>().Single().Children.OfType<Button>().First();
+   ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(!dialog.IsVisible||!children.OfType<TextBlock>().Last().Text.StartsWith("地址无效"))throw new Exception("没有拒绝本地路径");
+   Log("PASS 打开链接窗口及输入校验");
+  }finally{dialog.Close();}
+ }
+ void OpenAddress(string initial){
+  var dialog=new Window{Title="打开链接",Owner=w,Resources=w.Resources,Width=550,SizeToContent=SizeToContent.Height,
+   WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,
+   Background=w.Background,Foreground=w.Foreground,FontFamily=w.FontFamily,FontSize=14,ShowInTaskbar=false};
+  DarkTitle(dialog);
+  var content=new StackPanel{Margin=new Thickness(24)};
+  dialog.Content=content;
+  content.Children.Add(new TextBlock{Text="粘贴 HTTP 或 HTTPS 媒体直链",FontSize=18});
+  var input=new TextBox{Text=initial,MaxLength=16384,Padding=new Thickness(10),Margin=new Thickness(0,16,0,12),
+   Foreground=w.Foreground,Background=selected,CaretBrush=w.Foreground,BorderThickness=new Thickness(0)};
+  content.Children.Add(input);
+  var live=new CheckBox{Content="直播流（无进度条）",Foreground=w.Foreground};
+  content.Children.Add(live);
+  var hint=new TextBlock{Text="仅在本机打开，不保存链接，也不发往搜索源。",Margin=new Thickness(0,12,0,16)};
+  content.Children.Add(hint);
+  var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+  var ok=new Button{Content="播放",Width=100,Background=selected,IsDefault=true};
+  var cancel=new Button{Content="取消",Width=100,IsCancel=true,Margin=new Thickness(8,0,0,0)};
+  actions.Children.Add(ok);actions.Children.Add(cancel);content.Children.Add(actions);
+  Entry entry=null;
+  ok.Click+=(s,e)=>{
+   entry=AddressEntry(input.Text,live.IsChecked==true);
+   if(entry==null){hint.Text="地址无效，请检查协议、主机名和空格。";input.Focus();return;}
+   dialog.DialogResult=true;
+  };
+  dialog.Loaded+=(s,e)=>{input.Focus();input.SelectAll();};
+  if(dialog.ShowDialog()==true)Play(entry);
+ }
  void ChangeTab(bool vod){
   if(sources.Count==0)return;
   if(!vod&&!sources.Any(x=>x.Category==null)){status.Text="当前配置没有可用直播列表，请在设置中更换配置地址。";return;}
@@ -199,13 +249,15 @@ partial class TV {
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   SetupLibrary();
+  Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
+  w.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();
 
 
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all"};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all"};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -223,6 +275,7 @@ partial class TV {
  }
  static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
  [STAThread]static void Main(string[] args){
+  if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
    tv.w.Loaded+=async(s,e)=>{if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
