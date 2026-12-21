@@ -44,6 +44,7 @@ partial class TV {
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(Lessons(ep.Site)||Music(ep.Site)||Replay(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
+   if(ep.RabbitVideo)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.RabbitVideo).ToArray();
    if(Clips(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.Cid!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
@@ -284,7 +285,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){

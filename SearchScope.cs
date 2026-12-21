@@ -17,7 +17,9 @@ partial class TV {
   return provider.Site!=null?(provider.Site.Changeable?2:1):provider.Category=="libquery"?2:1;
  }
  int ScopeLevel(string key,int limit){
-  int level;return scopeLevels.TryGetValue(key,out level)?Math.Min(level,limit):limit;
+  int level;
+  if(scopeLevels.TryGetValue(key,out level))return Math.Min(level,limit);
+  return key==RabbitKey&&suggestedScope.TryGetValue(key,out level)?Math.Min(level,limit):limit;
  }
  static string ScopeFile(string address){return "scope-"+FileKey(address);}
  static Dictionary<string,int> ParseScope(string text){
@@ -74,7 +76,7 @@ partial class TV {
   DockPanel.SetDock(note,Dock.Top);body.Children.Add(note);
   var footer=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,0)};
   DockPanel.SetDock(footer,Dock.Bottom);body.Children.Add(footer);
-  var defaults=new Button{Content="恢复默认",ToolTip="启用内置片库及所有允许搜索的来源"};
+  var defaults=new Button{Content="恢复默认",ToolTip="恢复内置片库默认值，兔小贝遵循订阅设置"};
   var suggested=new Button{Content="按订阅设置",ToolTip="按订阅中的 searchable 和 changeable 设置内置片库"};
   var cancel=new Button{Content="取消",IsCancel=true,Margin=new Thickness(20,0,6,0)};
   var apply=new Button{Content="保存",IsDefault=true,Background=selected,Width=86};
@@ -109,12 +111,12 @@ partial class TV {
    seed.IsChecked=false;
    foreach(var pair in options){
     int level;
-    pair.Value.SelectedIndex=s==suggested&&suggestedScope.TryGetValue(pair.Key,out level)?Math.Min(level,pair.Value.Children.Count-1):pair.Value.Children.Count-1;
+    pair.Value.SelectedIndex= (s==suggested||pair.Key==RabbitKey)&&suggestedScope.TryGetValue(pair.Key,out level)?Math.Min(level,pair.Value.Children.Count-1):pair.Value.Children.Count-1;
    }
   };
   apply.Click+=(s,e)=>{
    if(!options.Any(x=>x.Key!="index"&&x.Value.SelectedIndex>0)){note.Text="请至少保留一个影视搜索来源。";return;}
-   var values=options.Where(x=>x.Value.SelectedIndex<x.Value.Children.Count-1).ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex);
+   var values=options.Where(x=>x.Key==RabbitKey||x.Value.SelectedIndex<x.Value.Children.Count-1).ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex);
    if(hasSeed&&seed.IsChecked==true)values[SeedOptIn]=1;
    var json=new JavaScriptSerializer().Serialize(values);
    if(!(test?save(json):SaveText(ScopeFile(configUrl),json))){note.Text="无法保存搜索范围。";return;}
@@ -127,7 +129,7 @@ partial class TV {
    sub.IndexVideos=null;parent=null;versions=null;ShowList(1);
   }else status.Text="搜索范围已保存   ·   "+Providers("",true).Count()+" 个影视来源";
  }
- async Task ScopeActions(){
+ async Task ScopeActions(bool rabbit=false){
   await Task.Delay(300);
   var dialog=w.OwnedWindows.Cast<Window>().Single();
   try{
@@ -147,7 +149,13 @@ partial class TV {
     if(seed.IsChecked!=false)throw new IOException("默认不应发送片名到聚剧频道");
     seed.IsChecked=true;
    }
+   if(rabbit&&(choices[RabbitKey].Children.Count!=2||choices[RabbitKey].SelectedIndex!=suggestedScope[RabbitKey]))
+    throw new IOException("兔小贝默认值或选项错误");
    foreach(var c in choices.Values)c.SelectedIndex=0;
+   if(rabbit){
+    ((Button)choices[RabbitKey].Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    click("保存");return;
+   }
    click("保存");if(!dialog.IsVisible)throw new IOException("错误接受空范围");
    ((Button)choices["site-热播"].Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    ((Button)choices["site-光影"].Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

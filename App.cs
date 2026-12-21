@@ -27,6 +27,8 @@ public class Entry {
  public string ShelfAction{get{return IndexMatch==null&&IndexOptions==null?"\uE721":"\uE8FD";}}
  internal string RelayUrl,SharePath,Referer;
  internal int LastPage; // Zero means this provider did not report a page count.
+ public bool RabbitVideo{get;internal set;}
+ public string VideoProvider{get{return RabbitVideo?"兔小贝":"B 站";}}
  public string ChannelCaption{get{return ChannelInfo!=null?ChannelInfo:ChannelSource!=null?ChannelSource+" · "+ChannelGroup:RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  internal DateTime MatchStart;
@@ -158,6 +160,7 @@ partial class TV {
   var plan=Scan(configUrl,sites);
   AddSupplements(plan,SavedSupplements(configUrl));
   indexAvailable=plan.Indexes>0;hasSeed=plan.Seed;hasWoggWeb=plan.WoggWeb;ReadScope(plan);
+  if(rabbit!=null)suggestedScope[RabbitKey]=Read(rabbit,"searchable","1")=="0"?0:1;
   AddVod(sites);AddLib(sites);AddCatalogs(plan);Find<Button>("scope").IsEnabled=true;if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
@@ -253,9 +256,7 @@ partial class TV {
   if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));
   if(src.Category=="pg"||src.Category=="bv"||src.Category=="search")return await Catalog(src,p);
   if(src.Category==null)return await ReadChannels(src,null,System.Threading.CancellationToken.None,true);
-  string s=Encoding.UTF8.GetString(await Get(home+"/list/mip-data?typeId="+src.Category+"&page="+p+"&callback="));
-  D data=(D)Json(s.Substring(s.IndexOf('{'),s.LastIndexOf('}')-s.IndexOf('{')+1))["data"];
-  return ((System.Collections.IEnumerable)data["items"]).Cast<D>().Select(x=>new Entry{Title=Read(x,"name"),Id=Read(x,"video_id"),Label="点播",Detail=Read(x,"duration_string")+"    ·    "+Read(x,"play_num")+" 次播放",Image=Read(x,"image").StartsWith("https://resource-cdn.tuxiaobei.com/")?Read(x,"image"):null,UA=mobile}).ToList();
+  return await RabbitPage(src,p);
  }
  static async Task<string> Resolve(Entry e){
   if(e.Cid!=null||e.EP!=null)return await BiliUrl(e);
@@ -312,7 +313,7 @@ partial class TV {
   bypassHome=false;
   status.Text=Music(src.Site)?"正在读取一听音乐网…":IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage&&p==1){ReadSections(src);if(!Pd(src.Site)&&!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:HasNextPage(data,p);
-   status.Text=src.Category=="catalogLines"?src.Site.Name+"   ·   风云替代线路，按片名和年份匹配换源":Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=src.Category=="catalogLines"?src.Site.Name+"   ·   风云替代线路，按片名和年份匹配换源":Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):InRabbit?"兔小贝   ·   单击播放，按当前列表连播。可在搜索范围中设置是否参与全源搜索。":src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;Filter();}}
  }
  async void Play(Entry e){

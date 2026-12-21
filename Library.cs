@@ -100,7 +100,7 @@ partial class TV {
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
-  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch||InClips?225:180))));
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch||InClips||InRabbit?225:180))));
   rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
@@ -223,7 +223,7 @@ partial class TV {
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=(InDrive||InDriveSearch)&&canSearch?"输入时筛选当前列表，回车搜索已选目录及子目录。仅在本机检索。":hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
-  bool hasArt=InClips||InBiliSearch||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
+  bool hasArt=InClips||InBiliSearch||InRabbit||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.RabbitVideo||x.FilmId!=null||x.LibPath!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
   wall=InShelf||(IsLive?!compactLive:hasArt&&!compact);
   bool channels=IsLive&&wall;
@@ -231,7 +231,7 @@ partial class TV {
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips?"BiliCard":"Poster":"Line"];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips||InRabbit?"BiliCard":candidates.Any(x=>x.RabbitVideo)?"MixedVideo":"Poster":"Line"];
   if(InRooms){
    liveQueue=matchCards?filtered.Where(x=>!x.Upcoming).ToList():filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;

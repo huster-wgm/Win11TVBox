@@ -12,7 +12,7 @@ partial class TV {
  Entry[] versions;
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
-  foreach(var g in all.GroupBy(f=>ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
+  foreach(var g in all.GroupBy(f=>f.RabbitVideo?"rabbit:"+f.Id:ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
    bool ambiguous=g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
    foreach(var edition in g.GroupBy(f=>ambiguous?f.Year??"":"")){
     var rows=edition.ToArray();
@@ -73,6 +73,7 @@ partial class TV {
   foreach(var s in sources.Where(x=>x.Site!=null&&!x.Site.Cloud&&x.Site.Searchable&&(bili||x.Site.Changeable)).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
    yield return new Source{Category="catalogSearch",Site=s.Site,Url=term,Name=s.Site.Name};
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
+  if(bili&&suggestedScope.ContainsKey(RabbitKey))yield return new Source{Category=RabbitKey,Name="兔小贝",Url=term};
   if(bili)yield return new Source{Category="search",Name="B 站",Url=term};
  }
  class SearchPage{
@@ -112,6 +113,7 @@ partial class TV {
  }
  Task<List<Entry>> SearchProvider(Source provider,int page,CancellationToken stop){
   stop.ThrowIfCancellationRequested();
+  if(provider.Category==RabbitKey)return RabbitSearch(provider.Url,page,stop);
   if(provider.Category=="search")return BiliSearch(provider,page,stop);
   if(provider.Category=="libquery")return LibPage(LibAddress(provider,page),null,stop);
   if(provider.Site!=null&&provider.Site.PanRoot!=null)return PanPage(provider,page,stop);
@@ -165,7 +167,7 @@ partial class TV {
    if(parent==null&&src.Section!=CzSection)status.Text=src.SearchSummary;
    if(films==null)return;
    var seen=new HashSet<string>();
-   var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
+   var rows=films.Where(f=>seen.Add(f.RabbitVideo?f.Id:f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
    if(cached==null||!cached.Partial.ContainsKey(provider.Name)){
     List<Entry> prior;
     results.TryGetValue(provider.Name,out prior);

@@ -268,7 +268,7 @@ partial class TV {
    else if(BiliSource(site)!=null)reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
-   else if(IsRabbit(site))reason="兔小贝分类";
+   else if(IsRabbit(site))reason="兔小贝分类、原窗连播"+(Read(site,"searchable","1")=="0"?" · 默认仅浏览":" · 支持检索");
    else if(SeedSite(address,site)){
     plan.Seed=true;
     plan.Unsupported++;
