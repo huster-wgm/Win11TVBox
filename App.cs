@@ -19,6 +19,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 public class Entry {
  internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
+ internal Source PlaylistSource;
  public string ChannelGroup{get;set;} public string Number{get;set;}
  public string Mark{get{
   var name=Title.Trim();
@@ -130,7 +131,7 @@ partial class TV {
     string url=raw.Split('$','|')[0].Trim();
     if(group=="列表更新时间"||!Media(url)||!seen.Add(url))continue;
     Uri u=new Uri(url);
-    result.Add(new Entry{Title=title,Label="LIVE",Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=ua});
+    result.Add(new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=ua});
    }
   }
   var sorted=result.OrderBy(Rank).ToList();

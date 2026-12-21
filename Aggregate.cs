@@ -192,6 +192,39 @@ partial class TV {
   if(await Alternatives(film,film.Title,film.Versions,cancel,rows=>{found=rows;return Task.FromResult(true);}))return found;
   throw new Exception("没有找到匹配的分集，请手动选择其他影片。");
  }
+ static string StationId(string title){
+  string s=Canon(title);
+  var cctv=Regex.Match(s,@"^CCTV-?([1-9]|1[0-7])(\+)?$");
+  if(cctv.Success)return "CCTV"+cctv.Groups[1].Value+cctv.Groups[2].Value;
+  return Regex.IsMatch(s,@"^[\u4e00-\u9fff]{2,8}卫视$")?s:"";
+ }
+ static bool SameStation(Entry first,Entry candidate){
+  if(candidate.Label!="LIVE"||candidate.Room!=null||first.Room!=null)return false;
+  var station=StationId(first.Title);
+  if(station!="")return station==StationId(candidate.Title);
+  return first.PlaylistSource==candidate.PlaylistSource&&first.ChannelGroup==candidate.ChannelGroup&&
+   Canon(first.Title)!=""&&Canon(first.Title)==Canon(candidate.Title);
+ }
+ async Task<Entry> AlternateStation(Entry first,Func<Entry,Task<bool>> attempt,Func<bool> cancel){
+  if(first.PlaylistSource==null||StationId(first.Title)=="")return null;
+  var alternatives=sources.Where(s=>s.Category==null&&s.Room==null&&s.Url!=first.PlaylistSource.Url&&Media(s.Url))
+   .GroupBy(s=>s.Url).Select(g=>g.First()).ToArray();
+  if(alternatives.Length==0)return null;
+  status.Text="正在其他直播列表查找 "+first.Title;
+  var jobs=alternatives.Select(s=>new Func<CancellationToken,Task<List<Entry>>>(async stop=>{
+   var bytes=await Get(s.Url,s.UA,stop);
+   stop.ThrowIfCancellationRequested();
+   return Playlist(System.Text.Encoding.UTF8.GetString(bytes),s).Where(e=>SameStation(first,e)).ToList();
+  }));
+  Entry selected=null;
+  await ProbeRoutes(jobs,async channels=>{
+   foreach(var candidate in channels.Take(4)){
+    if(await attempt(candidate)){selected=candidate;return true;}
+   }
+   return false;
+  },cancel);
+  return selected;
+ }
  async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue){
   Exception last=null;
   var tried=new HashSet<string>();int count=0;
@@ -208,10 +241,13 @@ partial class TV {
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
   if(!allow||first.Room!=null||first.Series==""&&first.Label!="LIVE")throw last;
-  foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?e.Label=="LIVE"&&Canon(first.Title)==Canon(e.Title):MatchEpisode(first,e))).Take(4)){
+  foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?SameStation(first,e):MatchEpisode(first,e))).Take(4)){
    if(await attempt(alt)){changeQueue(local);return alt;}
   }
-  if(first.Label!="LIVE"){
+  if(first.Label=="LIVE"){
+   var alternate=await AlternateStation(first,attempt,cancel);
+   if(alternate!=null)return alternate;
+  }else{
    status.Text="正在并行查找同名分集…";
    Entry selected=null;
    await Alternatives(first,first.Series,parent!=null?versions:null,cancel,async data=>{
@@ -223,6 +259,28 @@ partial class TV {
    if(selected!=null)return selected;
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
+ }
+ async Task CheckStations(){
+  var from=sources.Single(s=>s.Name=="直播   Kimentanm");
+  var to=sources.Single(s=>s.Name=="直播   Supprise");
+  var a=new Entry{Title="新闻频道",ChannelGroup="甲",Label="LIVE",PlaylistSource=from};
+  var b=new Entry{Title="新闻频道",ChannelGroup="乙",Label="LIVE",PlaylistSource=from};
+  if(SameStation(a,b)||StationId("CCTV-5")==StationId("CCTV5+")||StationId("CCTV-13")!=StationId("CCTV13"))
+   throw new Exception("频道识别错误");
+  b.ChannelGroup=a.ChannelGroup;b.PlaylistSource=to;
+  if(SameStation(a,b))throw new Exception("同名地方台跨列表误配");
+  var original=sources;var saved=list;var savedQueue=liveQueue;
+  try{
+   sources=new List<Source>{from,to};
+   list=await Load(from,1);liveQueue=null;
+   var first=list.First(e=>e.Title=="河南卫视");
+   var deck=new Deck(this,first,true);
+   try{
+    await deck.Start(true,true,true);
+    if(deck.Actual==Origin(first)||String.IsNullOrEmpty(deck.Actual))throw new Exception("未跨直播列表");
+    Log("PASS 河南卫视 Kimentanm 模拟中断 -> Supprise 主窗口实播 "+deck.Actual);
+   }finally{deck.Close();}
+  }finally{sources=original;list=saved;liveQueue=savedQueue;}
  }
  async Task CheckProbes(){
   int started=0,accepted=0;

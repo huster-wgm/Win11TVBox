@@ -136,13 +136,16 @@ partial class TV {
     object val;
     var name=player.Poll(out val);
     if(name==null){await Task.Delay(32);continue;}
-    if(name=="log"&&System.Text.RegularExpressions.Regex.IsMatch((string)val,@"(?i)\b(?:HTTP (?:error )?403|403 forbidden)\b"))streamError="播放服务器拒绝了请求 (HTTP 403)。";
-    if(name=="error"){clock.Text="线路不可用";if(!opened.TrySetException(new Exception(streamError??"打开媒体失败，请切换线路。")))await Recover();return;}
+    if(name=="log"){
+     int code=HttpFailure(val as string);
+     if(code!=0)streamError=StreamFailure(code);
+    }
+    if(name=="error"){clock.Text=streamError??"线路不可用";if(!opened.TrySetException(new Exception(streamError??"打开媒体失败，请切换线路。")))await Recover();return;}
     if(name=="eof"&&!opened.Task.IsCompleted){opened.TrySetException(new Exception("媒体在开始播放前已结束"));return;}
     if(name=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";return;}
     switch(name){
      case "duration":length=Convert.ToDouble(val);seek.Maximum=length;break;
-     case "time-pos":pos=Convert.ToDouble(val);if(!drag)seek.Value=pos;break;
+     case "time-pos":if(Convert.ToDouble(val)>pos)streamError=null;pos=Convert.ToDouble(val);if(!drag)seek.Value=pos;break;
      case "pause":paused=Convert.ToBoolean(val);play.Content=paused?"\uE768":"\uE769";break;
      case "mute":muted=Convert.ToBoolean(val);mute.Content=muted?"\uE74F":"\uE767";break;
      case "width":width=Convert.ToInt32(val);break;
@@ -185,7 +188,11 @@ partial class TV {
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
-     queue=live?(queue.Contains(active)?queue:queue.Concat(new[]{active}).ToArray()):pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
+     if(live&&!queue.Contains(active)){
+      queue=(Entry[])queue.Clone();
+      queue[current]=active;
+     }
+     if(!live)queue=pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
      current=Array.IndexOf(queue,active);
      episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(active);
      Get<TextBlock>("queueTitle").Text=(live?"频道":"播放列表")+"  ·  "+queue.Length;

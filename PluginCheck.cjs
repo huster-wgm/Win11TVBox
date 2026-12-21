@@ -24,35 +24,56 @@ function decode(p,audio=false){
   child.on('close',code=>{
    clearTimeout(timer);
    if(code===0)resolve();
-   else reject(Error('mpv_failed'));
+   else if(code>=400&&code<600)reject(Error('HTTP '+code));
+   else reject(Error(({2:'mpv_invalid_input',3:'mpv_no_media',4:'mpv_error',5:'mpv_timeout'})[code]||'mpv_timeout'));
   });
  });
 }
-const clean=e=>/^(guard_|drpy_|mpv_|no_direct_stream)[a-z_]*$/.test(e.message)?e.message:'请求失败';
+const clean=e=>/^(?:(?:guard_|drpy_|mpv_|no_direct_stream)[a-z_]*|HTTP [45]\d\d)$/.test(e.message)?e.message:'请求失败';
 async function checkSports(host,categories){
- let attempts=0,streams=0,errors=0;
+ const seen=new Set(),failures=new Map(),deadline=Date.now()+90000;
+ let matches=0,empty=0,streams=0;
+ const record=(phase,e)=>{
+  const key=phase+' '+clean(e);
+  failures.set(key,(failures.get(key)||0)+1);
+ };
+ const summary=message=>[
+  '近期赛事抽查 '+matches+' 场',empty?'无线路 '+empty+' 场':'','试播 '+streams+' 条',
+  ...Array.from(failures,([key,n])=>key+' × '+n),message
+ ].filter(Boolean).join(' · ');
  for(const group of categories.filter(g=>/足球|篮球/.test(g.type_name))){
-  try{
-   const cat=await host.call('category',String(group.type_id),1,false,{});
-   const active=(cat.list||[]).filter(v=>{
-    const elapsed=Date.now()/1000-Number(v.vod_remarks);
-    return elapsed>=0&&elapsed<6300;
-   });
-   for(const item of active.slice(0,2)){
-    attempts++;
-    try{
-     const d=(await host.call('detail',String(item.vod_id))).list?.[0];
-     if(!d?.vod_play_url)continue;
-     const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
-     const p=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
+  let cat;
+  try{cat=await host.call('category',String(group.type_id),1,false,{});}
+  catch(e){record('赛程',e);continue;}
+  const active=(cat.list||[]).filter(v=>{
+   const elapsed=Date.now()/1000-Number(v.vod_remarks);
+   return elapsed>=0&&elapsed<6300;
+  });
+  for(const item of active.slice(0,5)){
+   if(Date.now()>=deadline)return summary('已到抽查时限');
+   matches++;
+   let d;
+   try{d=(await host.call('detail',String(item.vod_id))).list?.[0];}
+   catch(e){record('详情',e);continue;}
+   if(!d?.vod_play_url){empty++;continue;}
+   const flags=String(d.vod_play_from||'').split('$$$');
+   for(const [i,group] of d.vod_play_url.split('$$$').entries()){
+    for(const line of group.split('#')){
+     const id=line.slice(line.indexOf('$')+1).trim();
+     if(!id||seen.has(id))continue;
+     if(Date.now()>=deadline||seen.size>=20)return summary('已到抽查上限');
+     seen.add(id);
+     let p;
+     try{p=await host.call('play',flags[i]||'',id,[]);}
+     catch(e){record('解析',e);continue;}
      streams++;
-     await decode(p);
-     return '近期赛事抽查 '+attempts+' 场 · mpv 视频通过';
-    }catch{errors++;}
+     try{await decode(p);return summary('视频出画通过');}
+     catch(e){record('试播',e);}
+    }
    }
-  }catch{errors++;}
+  }
  }
- return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
+ return summary(matches?'未取得可播放信号':'当前无可抽查赛事');
 }
 async function probe(s){
  if(Number(s.type)===3&&s.api==='csp_XPathGuard'&&s.key==='cc'&&s.name==='请勿信视频中任何广告'&&!('ext' in s))return '订阅提示 · 不参与播放';
@@ -232,6 +253,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

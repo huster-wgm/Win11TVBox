@@ -103,23 +103,68 @@ partial class TV {
    if(old!=IntPtr.Zero)Task.Run(()=>mpv_terminate_destroy(old));
   }
  }
+ // Read status codes from the decoder without exposing request URLs or headers.
+ static readonly System.Text.RegularExpressions.Regex mediaHttp=new System.Text.RegularExpressions.Regex(
+  @"(?i)\bHTTP(?:/\d(?:\.\d)?)?\s+(?:error\s+)?([45][0-9]{2})\b|\b(403)\s+forbidden\b");
+ static int HttpFailure(string message){
+  var m=mediaHttp.Match(message??"");
+  return !m.Success?0:Int32.Parse(m.Groups[1].Success?m.Groups[1].Value:m.Groups[2].Value,CultureInfo.InvariantCulture);
+ }
+ static string StreamFailure(int code){
+  string reason=code==404||code==410?"未找到视频流，线路可能已失效":
+    code==403||code==401?"播放服务器拒绝了请求":code==429?"播放服务器请求过多":
+    code==408||code==504?"播放服务器响应超时":code>=500?"播放服务器暂不可用":"媒体请求失败";
+  return reason+" (HTTP "+code+")";
+ }
  static int ProbeMedia(bool audio){
   try{
    var input=Json(Encoding.UTF8.GetString(Convert.FromBase64String(Console.ReadLine())));
    var url=Read(input,"url");if(!Media(url))return 2;
-   using(var player=new MediaEngine(IntPtr.Zero,Read(input,"ua"),null,0,true,audio)){
+   return ProbeStream(url,Read(input,"ua"),audio);
+  }catch(Exception){return 4;}
+ }
+ static int ProbeStream(string url,string ua,bool audio){
+   using(var player=new MediaEngine(IntPtr.Zero,ua,null,0,true,audio)){
     player.Send("loadfile",url,"replace");
-    var timer=Stopwatch.StartNew();bool video=false;
+    var timer=Stopwatch.StartNew();bool video=false;int status=0;
     while(timer.ElapsedMilliseconds<15000){
      object data;
      switch(player.Poll(out data,.1)){
-      case "error":case "eof":return 3;
+      case "log":
+       int code=HttpFailure(data as string);
+       if(code!=0)status=code;
+       break;
+      case "error":case "eof":return status!=0?status:3;
       case "width":video=Convert.ToInt32(data)>0;break;
-      case "time-pos":if((audio||video)&&Convert.ToDouble(data)>.9)return 0;break;
+      case "time-pos":status=0;if((audio||video)&&Convert.ToDouble(data)>.9)return 0;break;
      }
     }
+    return status!=0?status:5;
    }
-  }catch(Exception){return 4;}
-  return 5;
+ }
+ async Task CheckMediaErrors(){
+  foreach(int code in new[]{403,404,410,429,500,503}){
+   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+   server.Start();
+   try{
+    string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/test.m3u8";
+    if(Media(url))throw new Exception("本机链接未被拒绝");
+    var probe=Task.Run(()=>ProbeStream(url,null,false));
+    while(!probe.IsCompleted){
+     if(!server.Pending()){await Task.WhenAny(probe,Task.Delay(25));continue;}
+     using(var client=await server.AcceptTcpClientAsync())
+     using(var stream=client.GetStream()){
+      var header=new byte[4096];
+      if(await stream.ReadAsync(header,0,header.Length)==0)continue;
+      var reply=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+" "+((System.Net.HttpStatusCode)code).ToString()+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      await stream.WriteAsync(reply,0,reply.Length);
+     }
+    }
+    int result=await probe;
+    Log("HTTP 检测 "+code+" -> "+result);
+    if(result!=code)throw new Exception("未识别 HTTP "+code);
+   }finally{server.Stop();}
+  }
+  Log("PASS 内嵌播放内核识别 HTTP 错误，外部本机链接仍被拒绝");
  }
 }
