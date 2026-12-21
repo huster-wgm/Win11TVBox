@@ -55,12 +55,17 @@ partial class TV {
   catch(System.Runtime.InteropServices.ExternalException){message.Text="剪贴板正忙，请重试。";}
  }
  string ShareSearchTerm(Entry entry){
-  if(entry==null||entry.ShareLink==null||sub==null)return null;
+  if(entry==null||entry.ShareLink==null||sub==null&&!InSeedShelf)return null;
   if(entry==previewEntry&&shareOrigin!=null)entry=originEntry;
   if(entry.SeedQuery!=null){
-   if((entry!=previewEntry&&entry!=originEntry)||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
+   if(sub==null||(entry!=previewEntry&&entry!=originEntry)||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
   }else if(entry.DirectInput||parent==null||!list.Contains(entry)||!CloudResults)return null;
-  string term=(sub.Url??"").Trim();
+  string term;
+  if(InSeedShelf){
+   var card=parent.FirstOrDefault(x=>x.Site==seedCatalog&&x.PanShares!=null&&x.PanShares.Contains(entry));
+   if(card==null)return null;
+   term=Regex.Replace(card.Title,@"\s*[(（](?:19|20)\d{2}[)）]\s*$","").Trim();
+  }else term=(sub.Url??"").Trim();
   if(term.Length==0||term.Length>100||Regex.IsMatch(term,@"(?i)://|www\.|magnet:|[\r\n]|提取码|访问码|\?pwd="))return null;
   return term;
  }
@@ -68,7 +73,7 @@ partial class TV {
   var term=ShareSearchTerm(list.FirstOrDefault());
   if(term==null)return;
   var button=new Button{Content="搜索同名影视",Margin=new Thickness(14,0,0,0),Background=selected,
-   ToolTip="使用原检索词「"+term+"」搜索点播源，不打开网盘或发送分享链接"};
+   ToolTip="使用片名「"+term+"」搜索点播源，不打开网盘或发送分享链接"};
   button.Click+=(s,e)=>{
    var item=rows.SelectedItem as Entry??rows.Items.Cast<Entry>().FirstOrDefault()??list.FirstOrDefault();
    if(sharePage==null)FindShareVod(item);
@@ -383,7 +388,7 @@ partial class TV {
   var find=Find<Button>("shareFind");
   var term=ShareSearchTerm(entry);
   find.Visibility=!cz&&term==null?Visibility.Collapsed:Visibility.Visible;
-  find.ToolTip=cz?"在其他点播来源搜索「"+entry.Title+"」":term==null?null:"用原检索词「"+term+"」搜索已启用的点播源，不发送分享链接";
+  find.ToolTip=cz?"在其他点播来源搜索「"+entry.Title+"」":term==null?null:"用片名「"+term+"」搜索已启用的点播源，不发送分享链接";
   Find<Button>("shareCopy").Visibility=cz||seed?Visibility.Collapsed:Visibility.Visible;
   back.Focus();
  }

@@ -70,7 +70,7 @@ partial class TV {
   list=prior.Items;page=prior.Page;if(sub==null)sectionPage=page;
   if(prior.ShareParent!=null){
    parent=prior.ShareParent;oldFilter=prior.ShareFilter;
-   sub.Searching=false;
+   if(sub!=null)sub.Searching=false;
   }
   query.Text=prior.Filter;
   Find<TextBlock>("heading").Text=prior.ShareHeading??(sub??section).Caption;

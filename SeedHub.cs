@@ -19,16 +19,24 @@ partial class TV {
  const string SeedPosts="seed-posts",SeedPostsLabel="聚剧 · 频道";
  const string SeedFeed="https://t.me/s/seedhub_pro";
  static readonly Catalog seedCatalog=new Catalog{Key=SeedPosts,Name="聚剧",PanRoot=SeedFeed,Cloud=true,Changeable=false};
- static List<Entry> SeedResults(string html,string keyword){
+ bool InSeedShelf{get{return sub==null&&section!=null&&section.Category==SeedPosts;}}
+ static IEnumerable<Source> SeedSections(){
+  foreach(string topic in new[]{"最新","电影","电视剧","动漫","真人秀","纪录片"})
+   yield return new Source{Category=SeedPosts,Section=topic,Name=SeedPostsLabel,Url=topic=="最新"?"":"#"+topic};
+ }
+ static List<Entry> SeedResults(string html,string keyword,bool browse=false){
   var result=new List<Entry>();var seen=new HashSet<string>(StringComparer.Ordinal);
   var groups=new Dictionary<string,List<Entry>>();
   var term=Canon(keyword);
-  if(term=="")return result;
+  if(!browse&&term=="")return result;
   foreach(Match m in Regex.Matches(html,@"(?s)<div class=""tgme_widget_message_text\b[^>]*>(.*?)</div>")){
    string body=m.Groups[1].Value;
    int br=body.IndexOf("<br",StringComparison.Ordinal);
    string title=RoomText(br<0?body:body.Substring(0,br));
-   if(title.Length>140||!Canon(title).Contains(term))continue;
+   if(title==""||title.Length>140)continue;
+   if(browse){
+    if(keyword!=""&&!Regex.IsMatch(body,">"+Regex.Escape(keyword)+"</a>",RegexOptions.IgnoreCase))continue;
+   }else if(!Canon(title).Contains(term))continue;
    foreach(Match a in Regex.Matches(body,@"<a\s+href=""(https://[^""]{1,2048})""")){
     var link=System.Net.WebUtility.HtmlDecode(a.Groups[1].Value);
     if(!CanPreviewShare(link)||!seen.Add(link))continue;
@@ -63,14 +71,15 @@ partial class TV {
    string cursor=pages.Before;
    var data=new List<Entry>();
    for(int n=0;n<3&&cursor!=null;n++){
-    var url=SeedFeed+"?q="+Uri.EscapeDataString(src.Url)+(cursor==""?"":"&before="+cursor);
+    var query=src.Url==""?"":"?q="+Uri.EscapeDataString(src.Url);
+    var url=SeedFeed+query+(cursor==""?"":(query==""?"?":"&")+"before="+cursor);
     using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
      req.Headers.UserAgent.ParseAdd(desktop);
      using(var res=await shareClient.SendAsync(req,stop)){
       if(!res.IsSuccessStatusCode)throw new IOException("频道暂不可用");
       var html=Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync());
       if(!html.Contains("tgme_channel_info")||!html.Contains("seedhub_pro"))throw new IOException("频道页面无效");
-      data=SeedResults(html,src.Url);
+      data=SeedResults(html,src.Url,src.Category==SeedPosts);
       var next=Regex.Match(html,@"data-before=""([1-9]\d{0,10})""").Groups[1].Value;
       cursor=next!=""&&(cursor==""||long.Parse(next)<long.Parse(cursor))?next:null;
       if(data.Count>0)break;
@@ -83,7 +92,7 @@ partial class TV {
   return pages.Rows[p-1];
  }
  async Task SearchSeed(Source src,int p,int id){
-  if(!hasSeed||p<1||String.IsNullOrWhiteSpace(src.Url)||src.Url.Length>100){loading=false;Filter();return;}
+  if(!hasSeed||p<1||src.Url==null||(src.Category!=SeedPosts&&String.IsNullOrWhiteSpace(src.Url))||src.Url.Length>100){loading=false;Filter();return;}
   var pages=src.SeedCache??(src.SeedCache=new SeedPages());
   status.Text="正在检索 SeedHub 公开频道…";
   using(var batch=new CancellationTokenSource(12000)){
@@ -100,6 +109,47 @@ partial class TV {
     if(version==id){loading=false;Filter();}
    }
   }
+ }
+ async Task CheckSeedShelf(){
+  const string example="<div class=\"tgme_widget_message_text\">测试 (2026)<br/><a href=\"?q=x\">#电影</a><a href=\"https://pan.quark.cn/s/example\">预览</a></div>";
+  if(SeedResults(example,"#电影",true).Count!=1||SeedResults(example,"#电视剧",true).Count!=0||SeedResults(example,"").Count!=0)
+   throw new IOException("聚剧分类隔离失败");
+  ChangeTab(true);
+  nav.SelectedItem=VodNavigation().Single(s=>s.Category==SeedPosts);
+  nav.ScrollIntoView(nav.SelectedItem);
+  await WaitShelf();
+  if(!InSeedShelf||!CloudResults||list.Count==0||sections.Count!=6||!Find<Button>("next").IsEnabled)
+   throw new IOException("聚剧最新片单不可用 "+status.Text);
+  var latest=list;
+  TurnPage(1);await WaitShelf();
+  if(page!=2||list.Count==0||list==latest||section.SeedCache.Rows.Count!=2)throw new IOException("聚剧浏览翻页失败");
+  TurnPage(-1);await WaitShelf();
+  if(list!=latest)throw new IOException("聚剧浏览未复用上页");
+  Log("PASS 聚剧最新 "+list.Count+" 个片目，第二页 "+section.SeedCache.Rows[1].Count+" 个片目，返回缓存");
+  foreach(var group in sections.Skip(1).ToArray()){
+   SelectSection(group);await WaitShelf();
+   if(list.Count==0||list.Any(x=>x.Site!=seedCatalog||x.PanShares.Length==0))throw new IOException("聚剧"+group.Section+"没有可用分享 "+status.Text);
+   Log("聚剧 "+group.Section+" "+list.Count+" 项");
+  }
+  await Task.Delay(180);Capture(w,"seed-browse.png");
+  var before=list;var film=list[0];
+  await OpenShare(film,playing,version);
+  if(list.Count==0||parent!=before||ShareSearchTerm(list[0])==null)throw new IOException("频道片目未关联分享");
+  var links=list;var selected=links[0];
+  var term=ShareSearchTerm(selected);
+  FindShareVod(selected);
+  if(sub==null||sub.Category!="all"||sub.Section!=null||sub.Url!=term)throw new IOException("聚剧未按片名找片");
+  Back();
+  if(sub!=null||list!=links||rows.SelectedItem!=selected||parent!=before)throw new IOException("聚剧分享未恢复");
+  Back();
+  if(list!=before||!InSeedShelf)throw new IOException("聚剧分类未恢复");
+  query.Text="仙逆";
+  Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  await WaitShelf();
+  if(sub==null||sub.Section!=SeedPosts||list.Any(x=>x.Site!=seedCatalog||!x.Title.Contains("仙逆")))throw new IOException("未限定频道搜索");
+  Back();await WaitShelf();
+  if(!InSeedShelf||list!=before)throw new IOException("检索返回未恢复分类");
+  Log("PASS 聚剧五个分类、分享、同名检索切换及两级返回、频道内检索");
  }
  async Task CheckSeedPosts(bool direct=false){
   string config="{\"sites\":[{\"key\":\"seed\",\"api\":\"csp_SeedhubGuard\",\"type\":3,\"name\":\"聚剧\",\"searchable\":1}]}";

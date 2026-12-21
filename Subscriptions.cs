@@ -272,7 +272,7 @@ partial class TV {
    else if(SeedSite(address,site)){
     plan.Seed=true;
     plan.Unsupported++;
-    plan.Details.Add(name+"    /    聚剧 · SeedHub 公开频道可单独检索或在搜索范围中加入网盘联搜，原插件未适配");
+    plan.Details.Add(name+"    /    聚剧 · SeedHub 公开频道可分类浏览、单独检索或加入网盘联搜，原插件未适配");
     continue;
    }
    else if(type=="3"&&WoggApi(api)){
