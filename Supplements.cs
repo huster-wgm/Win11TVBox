@@ -30,10 +30,15 @@ partial class TV {
    string name=Read(site,"name",Read(site,"key")).Trim(),api=Read(site,"api").Trim(),type=Read(site,"type");
    if(name.Length==0||name.Length>80||name.Any(Char.IsControl))continue;
    if(type!="0"&&type!="1"&&type!="4"&&type!="3")continue;
-   var links=type=="3"?DeclaredFeeds("https://relative.invalid/",api,site).Take(8):new[]{new FeedEndpoint(site).At(api)};
+   var links=(type=="3"?DeclaredFeeds("https://relative.invalid/",api,site).Take(8):new[]{new FeedEndpoint(site).At(api)})
+    .Where(x=>ExtraEndpoint(x.Url)).ToArray();
+   var group=links.Length>1?name:Read(site,"lineGroup");
+   var key=links.Length>1?FileKey(String.Join("|",links.Select(x=>x.Url))):Read(site,"lineKey");
    foreach(var link in links){
-    if(!ExtraEndpoint(link.Url))continue;
     var row=link.Settings();
+    if(group.Length>0&&group.Length<=80&&!group.Any(Char.IsControl)&&Regex.IsMatch(key,@"\Acfg-[A-F0-9]{64}\.json\z")){
+     row["lineGroup"]=group;row["lineKey"]=key;
+    }
     var label=link.Name==null?name:name+" · "+link.Name;
     row["name"]=label.Length<=80?label:name;
     row["type"]=type=="3"?FeedFormat(link.Url):type;
@@ -56,7 +61,8 @@ partial class TV {
   var all=plan.Resources.Concat(plan.Feeds).ToList();
   var apis=new HashSet<string>(all.Where(x=>!String.IsNullOrEmpty(x.Api)&&Media(x.Api)).Select(x=>FeedIdentity(x.Api)));
   foreach(string line in new[]{"gy","nl","ff","lz","hj"})apis.Add(FeedIdentity(BuiltinApi(line)));
-  var used=new HashSet<string>(all.Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);
+  var used=new HashSet<string>(all.SelectMany(x=>new[]{x.Name,x.LineGroup}),StringComparer.OrdinalIgnoreCase);
+  var grouped=new List<Tuple<string,string,Catalog>>();
   var urls=new HashSet<string>();
   var added=new List<D>();
   foreach(var row in rows){
@@ -64,9 +70,12 @@ partial class TV {
    if(!apis.Add(FeedIdentity(api)))continue;
    var label="补充 · "+Read(row,"name");
    var info=RegisterFeed(plan,used,urls,row,label,Read(row,"type"),api);
+   if(row.ContainsKey("lineGroup"))grouped.Add(Tuple.Create(Read(row,"lineGroup"),Read(row,"lineKey"),plan.Feeds.Last()));
    plan.Details.Add(plan.Feeds.Last().Name+"   /   "+new Uri(api).IdnHost+"   ·   "+info);
    added.Add(row);
   }
+  foreach(var lines in grouped.GroupBy(x=>new{x.Item1,x.Item2}))
+   GroupFeedLines(lines.Select(x=>x.Item3).ToArray(),"补充 · "+lines.Key.Item1,used);
   return added;
  }
  static List<D> ReadSupplementFiles(string[] files){

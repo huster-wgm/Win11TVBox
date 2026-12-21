@@ -124,6 +124,10 @@ partial class TV {
   var variants=new List<D>{nested};
   var typed=Scan(url,variants).Feeds;
   var imported=ParseSupplements(SupplementJson(variants));
+  var restored=new ImportPlan();
+  AddSupplements(restored,ParseSupplements(SupplementJson(imported)));
+  if(restored.Feeds.Count!=2||restored.Feeds.Any(x=>x.LineGroup!="补充 · 多线"||x.Changeable)||restored.Feeds[1].Searchable)
+   throw new Exception("补充线路分组或权限未保留");
   if(typed.Count!=2||typed.Any(x=>x.Changeable||x.Referer!="https://example.org/")||
      typed[0].Agent!="First/1"||typed[1].Agent!="Default/1"||!typed[0].Searchable||typed[1].Searchable||
      imported.Count!=2||Read(imported[0],"name")!="多线 · 甲"||Read(imported[1],"ua")!="Default/1"||
@@ -152,6 +156,7 @@ partial class TV {
   try{
    sources=new List<Source>();AddCatalogs(plan);
    sources=sources.Where(s=>s.Site!=null&&plan.Feeds.Take(2).Contains(s.Site)).ToList();
+   if(VodNavigation().Count!=1||sources.Any(x=>x.Site.LineGroup!="双接口"))throw new Exception("多线路侧栏重复");
    var providers=Providers("心诉",false).ToArray();
    if(providers.Length!=2||providers[0].Name==providers[1].Name)throw new Exception("扩展接口未进入换源");
    var hits=await Task.WhenAll(providers.Select(x=>FeedPage(x,1)));

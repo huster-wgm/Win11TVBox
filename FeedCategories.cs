@@ -97,7 +97,7 @@ partial class TV {
  }
  bool FeedShortcuts(StackPanel strip){
   if(section==null||(!sections.Any(x=>!String.IsNullOrEmpty(x.CategoryParent))&&section.FeedFilters==null))return false;
-  double space=rows.ActualWidth-215;
+  double space=rows.ActualWidth-215-LineButtonWidth;
   Action<Button,bool> add=(button,required)=>{
    button.FontSize=13;button.Padding=new Thickness(10,6,10,6);button.MaxWidth=145;
    button.Measure(new Size(double.PositiveInfinity,36));
@@ -120,12 +120,15 @@ partial class TV {
    bool current=group.Key==section.CategoryParent;
    var b=new Button{Content=current?GroupCaption(section):group.Key+"  ▾",Background=current?selected:clear};
    b.Click+=(s,e)=>{
-    var menu=new ContextMenu();foreach(var src in group)menu.Items.Add(CategoryItem(src));
+    var menu=new ContextMenu();
+    var root=sections.Skip(1).FirstOrDefault(x=>String.IsNullOrEmpty(x.CategoryParent)&&x.Section==group.Key);
+    if(root!=null)menu.Items.Add(CategoryItem(root));
+    foreach(var src in group)menu.Items.Add(CategoryItem(src));
     ShowCategoryMenu(b,menu);
    };
    add(b,current);
   }
-  foreach(var src in sections.Skip(1).Where(x=>x!=section&&String.IsNullOrEmpty(x.CategoryParent))){
+  foreach(var src in sections.Skip(1).Where(x=>x!=section&&String.IsNullOrEmpty(x.CategoryParent)&&!grouped.Any(g=>g.Key==x.Section))){
    var b=new Button{Content=src.Section,Background=clear};
    b.Click+=(s,e)=>SelectSection(src);add(b,false);
   }

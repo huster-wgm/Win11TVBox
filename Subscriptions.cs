@@ -193,6 +193,7 @@ partial class TV {
      int before=plan.Feeds.Count;
      var info=links.Select(link=>RegisterFeed(plan,used,urls,link.Settings(),link.Name==null?name:name+" · "+link.Name,FeedFormat(link.Url),link.Url)).ToArray();
      if(plan.Feeds.Count>before)plan.FeedRows++;
+     GroupFeedLines(plan.Feeds.Skip(before).ToArray(),name,used);
      plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
      continue;
     }
@@ -431,7 +432,7 @@ partial class TV {
  static string FeedQuery(Source src,int p){
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
-  if(site.LineGroup!=null)return "ac=detail&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
+  if(home&&site.LineGroup!=null&&site.Format=="1")return "ac=detail&pg="+p;
   if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   if(search&&site.Format=="1"&&FeedFormat(site.Api)=="1")
    return "ac=detail&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
@@ -442,7 +443,9 @@ partial class TV {
  static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
   var site=src.Site;
   bool home=src.Category=="catalog";
-  var data=await QueryFeed(site,FeedQuery(src,p),stop);
+  var query=FeedQuery(src,p);
+  var data=home&&site.LineGroup!=null&&site.Format=="1"&&p==1?
+   await LineHome(site,query,stop):await QueryFeed(site,query,stop);
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
   if(ShortDrama(site))return ShortCards(site,data);
   var films=CatalogFilms(site,data);

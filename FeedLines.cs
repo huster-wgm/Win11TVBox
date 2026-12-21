@@ -3,10 +3,68 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Threading;
+using System.Windows;
 using System.Windows.Controls;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ static void GroupFeedLines(Catalog[] endpoints,string name,HashSet<string> used){
+  if(endpoints.Length<2)return;
+  string label=name;
+  if(!endpoints.Any(x=>x.Name==label))
+   for(int i=2;!used.Add(label);i++)label=name+" ("+i+")";
+  foreach(var site in endpoints)site.LineGroup=label;
+ }
+ // Some providers return posters only with ac=detail and categories only with ac=list.
+ static async Task<D> LineHome(Catalog site,string query,CancellationToken stop){
+  var detail=QueryFeed(site,query,stop);
+  using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   timeout.CancelAfter(4000);
+   var categories=QueryFeed(site,"ac=list&pg=1",timeout.Token);
+   D data=null,types=null;
+   try{data=await detail;}catch(Exception){/* A list-only feed can still be browsed. */}
+   try{types=await categories;}catch(Exception){/* Keep the posters if the category endpoint is unavailable. */}
+   stop.ThrowIfCancellationRequested();
+   if(data==null||!Items(data,"list").Any())return types??data??new D();
+   if(!Items(data,"class").Any()&&types!=null&&types.ContainsKey("class"))data["class"]=types["class"];
+   return data;
+  }
+ }
+ double LineButtonWidth{get{
+  var button=Find<Button>("feedLine");
+  return button.Visibility==Visibility.Visible?button.MaxWidth+8:0;
+ }}
+ IEnumerable<Source> FeedLineSources(){
+  if(section==null||section.Site==null||section.Site.LineGroup==null||sub!=null||parent!=null)return Enumerable.Empty<Source>();
+  return sources.Where(s=>s.Site!=null&&s.Site.LineGroup==section.Site.LineGroup);
+ }
+ string FeedLineName(Source source){
+  var site=source.Site;
+  string prefix=site.LineGroup+" · ";
+  if(site.Name.StartsWith(prefix,StringComparison.Ordinal))return site.Name.Substring(prefix.Length);
+  return site.Name==site.LineGroup||site.Name.StartsWith(site.LineGroup+" (",StringComparison.Ordinal)?new Uri(site.Api).IdnHost:site.Name;
+ }
+ void RefreshLineButton(){
+  var button=Find<Button>("feedLine");
+  if(!FeedLineSources().Skip(1).Any()){button.Visibility=Visibility.Collapsed;return;}
+  button.Visibility=Visibility.Visible;
+  button.Content=FeedLineName(section)+"  ▾";
+  button.ToolTip="选择片库线路   ·   "+new Uri(section.Site.Api).IdnHost;
+ }
+ ContextMenu FeedLineMenu(){
+  var menu=new ContextMenu();
+  var prior=section;
+  foreach(var line in FeedLineSources()){
+   var item=new MenuItem{Header=(menu.Items.Count+1)+"  "+FeedLineName(line),IsChecked=section.Site==line.Site,ToolTip=new Uri(line.Site.Api).IdnHost};
+   item.Click+=(s,e)=>{
+    if(section!=prior||sub!=null||parent!=null||!sources.Contains(line))return;
+    SelectProvider(line);
+   };
+   menu.Items.Add(item);
+  }
+  return menu;
+ }
  const string FyLabel="风云 · 替代";
  static bool FyPlaceholder(string address,D site){
   string api=Read(site,"api");
@@ -41,9 +99,18 @@ partial class TV {
   try{
    ChangeTab(true);
    nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>x.Name==FyLabel);await WaitShelf();
-   if(sections.Count!=2||list.Any(x=>x.Site!=section.Site))throw new IOException("多线入口异常");
-   var first=section.Site;SelectSection(sections[1]);await WaitShelf();
-   if(section.Site==first||list.Any(x=>x.Site!=section.Site))throw new IOException("多线切换异常");
+   var menu=FeedLineMenu();
+   if(menu.Items.Count!=2||sections.Count<2||!Find<Button>("feedLine").IsVisible||
+      this.rows.Items.Cast<Entry>().Any(x=>x.TypeId!=null)||list.Any(x=>x.Site!=section.Site))throw new IOException("多线入口异常");
+   var first=section.Site;int count=sections.Count-1;
+   var category=sections.First(x=>x.Url!=null&&x.Section.Contains("动作"));
+   SelectSection(category);await WaitShelf();
+   if(list.Any(x=>x.Site!=first)||!FeedQuery(category,1).Contains("&t="+category.Url))throw new IOException("多线分类请求错误");
+   menu=FeedLineMenu();
+   ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitShelf();
+   if(section.Site==first||sections.Count<2||sections.Any(x=>x.Site!=section.Site)||page!=1||list.Any(x=>x.Site!=section.Site))
+    throw new IOException("多线切换异常");
+   Log("PASS 风云两线分类 "+count+" / "+(sections.Count-1)+"，动作分类、切线及首页隔离");
    await Task.Delay(1000);Capture(w,"feed-lines.png");
    Log("PASS 风云替代双线单入口、切换、去重、配置隔离与开关");
    sources=original.Where(x=>x.Name==FyLabel).ToList();

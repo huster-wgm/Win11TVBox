@@ -267,7 +267,7 @@ partial class TV {
    if(closed||generation!=run)return;
    Get<TextBlock>("sourceName").Text="系统视频 · "+Get<TextBlock>("sourceName").Text;
    var ready=opened.Task;
-   var monitor=ReadPreview(player,run,ep,true,stations==null&&!anonymous&&(NativeHls(ep)||live&&Hls(url)));
+   var monitor=ReadPreview(player,run,ep,true,stations==null&&!anonymous&&(NativeHls(ep)||(live||ep.Site!=null&&ep.Site.Api!=null)&&Hls(url)));
    await Task.WhenAny(ready,monitor,Task.Delay(15000));
    if(closed||generation!=run)return;
    if(!ready.IsCompleted)throw new IOException(streamError??"系统视频加载超时，可尝试完整版");

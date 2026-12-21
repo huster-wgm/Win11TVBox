@@ -42,7 +42,8 @@ partial class TV {
   if(provider==null)return;
   if(provider.Category==SeedPosts)provider.SeedCache=null;
   if(provider.Category=="mounted")driveFolder=driveRoot;
-  if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
+  if(provider.Site!=null&&provider.Site.LineGroup!=null)sections.Add(provider);
+  else if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
   ShowList(1);
  }
  void SelectSection(Source choice){
@@ -71,6 +72,7 @@ partial class TV {
   DarkTitle(w);
   w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width);
   w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height);
+  Find<Button>("feedLine").Click+=(s,e)=>ShowCategoryMenu((Button)s,FeedLineMenu());
   rows.SizeChanged+=(s,e)=>{SizeArt();Shortcuts();};
   Find<Button>("view").Click+=(s,e)=>{if(IsLive)compactLive=!compactLive;else compact=!compact;Filter();};
   Find<Button>("retry").Click+=(s,e)=>{if(InDrive&&driveRoot=="")PickDrive();else if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
@@ -184,7 +186,7 @@ partial class TV {
    return button;
   }).ToList();
   var active=buttons[sections.IndexOf(section)];
-  double space=rows.ActualWidth-210-active.DesiredSize.Width;
+  double space=rows.ActualWidth-210-LineButtonWidth-active.DesiredSize.Width;
   foreach(var button in buttons){
    if(button!=active){
     space-=button.DesiredSize.Width;
@@ -215,6 +217,7 @@ partial class TV {
   bool shortcuts=parent==null&&sub==null&&sections.Count>1;
   if(shortcuts&&OnCatalog)candidates=list.Where(x=>x.TypeId==null).ToList();
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
+  RefreshLineButton();
   Shortcuts();
   var filtered=channelSearch!=null?channelSearch.Visible():candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool replay=(sub??section)!=null&&Replay((sub??section).Site);

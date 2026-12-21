@@ -29,12 +29,12 @@ partial class TV {
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
-  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&x.LineGroup==null&&!ShortDrama(x)&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&x.LineGroup==null&&!ShortDrama(x)&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds.Where(x=>x.LineGroup==null)))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Wencai(site)?"电影":Gimy(site)?"电视剧":Gz(site)?"动漫 · 冒险":Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
   foreach(var site in plan.Resources.Where(ShortDrama))
    foreach(var src in ShortSections(site))sources.Insert(index++,src);
-  foreach(var site in plan.Resources.Where(x=>x.LineGroup!=null))
-   sources.Insert(index++,new Source{Category="catalogLines",Name=site.LineGroup,Site=site,Section=site.Name});
+  foreach(var site in plan.Resources.Concat(plan.Feeds).Where(x=>x.LineGroup!=null))
+   sources.Insert(index++,new Source{Category="catalog",Name=site.LineGroup,Site=site,Section="推荐"});
   foreach(var site in plan.Resources.Where(Clips))
    sources.Insert(index++,new Source{Category="clips",Name=site.Name,Site=site,Section="热门短视频"});
   foreach(var site in plan.Resources.Where(Replay)){

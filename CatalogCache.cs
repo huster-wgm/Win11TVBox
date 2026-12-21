@@ -73,7 +73,7 @@ partial class TV {
  static string HomeKey(Catalog site){
   // Keys come from built-in names or hashed subscription URLs, never from a remote path.
   bool grouped=site.Api!=null||site.Key=="光影"||site.Key=="热播"||site.Key=="奶酪";
-  return (grouped?"native-v2-home-":"native-v1-home-")+site.Key+".json";
+  return (site.LineGroup!=null?"lines-v1-home-":grouped?"native-v2-home-":"native-v1-home-")+site.Key+".json";
  }
  static List<Entry> CachedHome(Catalog site){
   var text=CachedText(HomeKey(site),1440);
