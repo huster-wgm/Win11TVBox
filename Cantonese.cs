@@ -74,8 +74,10 @@ partial class TV {
   SiteParser preview;
   readonly List<object[]> previewCommands=new List<object[]>();
   async Task StartPreview(Entry ep,int run){
-   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site);
-   if(wc){
+   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
+   if(pd){
+    if(ep.PlayId==null||ep.PlayId.Split('#').Length!=2||!PdPath(ep.PlayId.Split('#')[0])||!Regex.IsMatch(ep.PlayId,@"#[0-9]{1,4}\z"))throw new IOException("无效片帝分集");
+   }else if(wc){
     if(!Regex.IsMatch(ep.PlayId,@"\A/vod/play/[0-9]{1,11}/sid/[0-9]{1,12}\z"))throw new IOException("无效文采分集地址");
    }else if(gz){
     if(!Regex.IsMatch(ep.PlayId,@"\A/videoDetail/[0-9]{1,12}(?:\?episode=[1-9][0-9]{0,4})?\z"))throw new IOException("无效瓜子地址");
@@ -85,34 +87,47 @@ partial class TV {
    var host=Get<Grid>("mediaHost");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
    var player=preview=new SiteParser(tv,host);
-   var origin=wc?WcRoot:gz?GzRoot:wasu?WasuRoot:MddRoot;
+   var origin=pd?PdRoot:wc?WcRoot:gz?GzRoot:wasu?WasuRoot:MddRoot;
    await player.Start(origin);
    if(closed||generation!=run)return;
-   Get<TextBlock>("sourceName").Text=wc?"文采  ·  官网播放":gz?"瓜子  ·  官网播放":wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
+   Get<TextBlock>("sourceName").Text=pd?"片帝  ·  官网播放":wc?"文采  ·  官网播放":gz?"瓜子  ·  官网播放":wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   player.web.CoreWebView2.Navigate(origin+ep.PlayId);
+   player.web.CoreWebView2.Navigate(origin+(pd?"/":ep.PlayId));
    var ready=opened.Task;
    var monitor=ReadPreview(player,run,ep);
    await Task.WhenAny(ready,monitor,Task.Delay(18000));
    if(closed||generation!=run)return;
-   if(!ready.IsCompleted)throw new IOException(wc?"文采官网未能播放所选分集":gz?"瓜子官网未能播放所选分集":wasu?"华数官网未能播放所选分集":"埋堆堆未开放此集试看或加载超时");
+   if(!ready.IsCompleted&&pd&&testingDeck){
+    var diag=player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('.art-video-player video');return [location.pathname.startsWith('/player/'),document.querySelector('[data-directory-episode].movie-button-primary')?.title,document.querySelector('[data-directory-episode]')?.title,v?.readyState,v?.currentTime,v?.paused,v?.error?.code]})()");
+    if(await Task.WhenAny(diag,Task.Delay(1000))==diag)Log("片帝加载状态 "+await diag);
+   }
+   if(!ready.IsCompleted)throw new IOException(pd?"片帝官网未能播放所选分集":wc?"文采官网未能播放所选分集":gz?"瓜子官网未能播放所选分集":wasu?"华数官网未能播放所选分集":"埋堆堆未开放此集试看或加载超时");
    await ready;
    if(testingDeck){
     if(!player.web.IsVisible||Window.GetWindow(player.web)!=win||player.web.ActualWidth<240)throw new Exception("官网播放器未嵌入");
-    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video, .xgplayer video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
-    if(wc&&await player.web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('.xgplayer video').getBoundingClientRect();return Math.abs(r.x)<2&&Math.abs(r.y)<2&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2})()")!="true")throw new IOException("文采画面未铺满 "+bounds);
-    Log((wc?"文采":gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
+    if(pd&&ep.Title!="正片"){
+     var active=await player.web.ExecuteScriptAsync(@"(()=>{const a=document.querySelector('[data-directory-episode].movie-button-primary');return a?.title||a?.innerText.trim()||'';})()");
+     var title=new JavaScriptSerializer().Deserialize<string>(active);
+     if(title!=ep.Title)throw new IOException("片帝当前选集不匹配");
+     Log("PASS 片帝播放器选集标记 "+title);
+    }
+    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video, .art-video-player video, .xgplayer video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
+    if((wc||pd)&&await player.web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('.art-video-player video,.xgplayer video').getBoundingClientRect();return Math.abs(r.x)<2&&Math.abs(r.y)<2&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2})()")!="true")throw new IOException("官网画面未铺满 "+bounds);
+    Log((pd?"片帝":wc?"文采":gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
    }
   }
   async Task ReadPreview(SiteParser player,int run,Entry ep){
-   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site);
+   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
    var serializer=new JavaScriptSerializer();
+   string selectEpisode=pd?PdSelect(ep):"";
    bool started=false,waitingForVideo=false;double? firstPosition=null;
    try{
     while(!closed&&generation==run&&!player.closed){
      var cmds=serializer.Serialize(previewCommands);previewCommands.Clear();
      var result=await player.web.ExecuteScriptAsync(@"(()=>{
-      const path="+serializer.Serialize(wasu||gz||wc?ep.PlayId:"")+@";
+      const path="+serializer.Serialize(pd?ep.PlayId.Split('#')[0]:wasu||gz||wc?ep.PlayId:"")+@";
+      const pd=path.startsWith('/player/');
+      "+selectEpisode+@"
       const gz=path.startsWith('/videoDetail/'),wc=path.startsWith('/vod/play/');
       if(path&&location.pathname!==path.split('?')[0])return location.href==='about:blank'?null:{moved:true};
       if(gz&&path.includes('?')){
@@ -120,19 +135,19 @@ partial class TV {
        if(!selected)return null;
        if(Number(selected.textContent)!==Number(path.split('=')[1]))return {moved:true};
       }
-      const v=document.querySelector(gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
+      const v=document.querySelector(pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
       if(!v)return;
-      const panel=gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
+      const panel=pd?v.closest('.art-video-player'):gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
       if(!panel)return;
       if(!panel.dataset.fitted){
        Object.assign(panel.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:100});
-       if(gz||wc){
+       if(gz||wc||pd){
         panel.style.setProperty('height','100vh','important');
         panel.style.setProperty('width','100vw','important');
         panel.style.setProperty('position','fixed','important');
         panel.style.setProperty('padding','0','important');
        }
-       if(wc){
+       if(wc||pd){
         // A transformed page wrapper otherwise anchors the fixed player below the site header.
         for(let a=panel.parentElement;a;a=a.parentElement){
          const s=a.style;
@@ -177,7 +192,7 @@ partial class TV {
        return;
       }
       // Wencai briefly reports an empty media element before its player attaches the stream.
-      if(wc&&!started&&Convert.ToInt32(state["width"])==0){
+      if((wc||pd)&&!started&&Convert.ToInt32(state["width"])==0){
        await Task.Delay(180);continue;
       }
       if((bool)state["error"])throw new IOException("官网未能播放该集");
@@ -196,8 +211,8 @@ partial class TV {
       play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
-       if((gz||wasu||wc)&&!changing&&current+1<queue.Length){current++;await Next();}
-       else{clock.Text=gz||wasu||wc?"播放结束":"试看结束";if(gz||wasu||wc)player.Close();}
+       if((gz||wasu||wc||pd)&&!changing&&current+1<queue.Length){current++;await Next();}
+       else{clock.Text=gz||wasu||wc||pd?"播放结束":"试看结束";if(gz||wasu||wc||pd)player.Close();}
        return;
       }
       if(length>0){
@@ -215,7 +230,7 @@ partial class TV {
     if(opened.TrySetException(ex))return;
     player.Close();clock.Text="播放中断";
    }
-   if((gz||wasu||wc)&&!changing&&!closed&&generation==run)await Recover();
+   if((gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover();
   }
  }
  async Task CheckMdd(){

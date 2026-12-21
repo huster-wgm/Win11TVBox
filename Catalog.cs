@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(Pd(site))return "懂片帝公开推荐   ·   仅检索推荐片库，不发起 AI 会话";
   if(ShortDrama(site))return "360 短剧   ·   AI 剧替代片库，合集按整部播放";
   if(Wencai(site))return "文采   ·   追剧影视，选择片名查看分集";
   if(Gimy(site))return "橘猫   ·   剧迷多线，自动选择可用线路";
@@ -98,6 +99,8 @@ partial class TV {
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
     if(name=="短剧片库"){await CheckShortDrama();continue;}
+    if(name=="片帝换源"){await CheckPdRoute();continue;}
+    if(name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}
     if(name=="文采换源"){await CheckWcRoute();continue;}
     if(name=="文采网页"){await CheckWencai();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}

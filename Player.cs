@@ -370,7 +370,7 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   if(Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
+   if(Pd(ep.Site)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)||Music(ep.Site)){
     bookPlayer=new SiteParser(tv);
     string name=Music(ep.Site)?"一听音乐网":"听友 FM";
@@ -430,7 +430,7 @@ partial class TV {
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log((preview!=null?(Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    Log((preview!=null?(Pd(ep.Site)?"片帝官网 ":Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
     if(bookPlayer!=null){
      Send("set","mute",true);await WaitFor(()=>muted,3000,"mute");
      Send("set","mute",false);await WaitFor(()=>!muted,3000,"unmute");

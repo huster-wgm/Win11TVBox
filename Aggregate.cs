@@ -215,7 +215,7 @@ partial class TV {
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
   var hits=results.Where(f=>SameWork(f.Title,f.Year,title,year)).ToArray();
-  if(Gz(src.Site)&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
+  if((Gz(src.Site)||Pd(src.Site))&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){

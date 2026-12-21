@@ -450,7 +450,8 @@ partial class TV {
   bool probeGimy=args.Length==1&&args[0]=="--probe-gimy";
   bool probeWc=args.Length==1&&args[0]=="--probe-wencai";
   bool probeShort=args.Length==1&&args[0]=="--probe-short";
-  bool probeShelf=probeShort||probeWc||probeGimy||probeGz||probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probePd=args.Length==1&&args[0]=="--probe-piandi";
+  bool probeShelf=probePd||probeShort||probeWc||probeGimy||probeGz||probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -468,7 +469,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeShort)await tv.CheckShortDrama();else if(probeWc)await tv.CheckWencai();else if(probeGimy)await tv.CheckGimy();else if(probeGz)await tv.CheckGz();else if(probeReplay)await tv.CheckReplays();else if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probePd)await tv.CheckPianDi();else if(probeShort)await tv.CheckShortDrama();else if(probeWc)await tv.CheckWencai();else if(probeGimy)await tv.CheckGimy();else if(probeGz)await tv.CheckGz();else if(probeReplay)await tv.CheckReplays();else if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

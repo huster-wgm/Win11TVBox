@@ -124,6 +124,12 @@ partial class TV {
      continue;
     }
    }
+   if(type=="3"&&key=="皮蛋"&&ConfigName(address)=="饭太硬"&&(api=="csp_PianDi"||api=="csp_PianDiGuard")&&!site.ContainsKey("ext")){
+    if(used.Add(PdLabel))plan.Resources.Add(new Catalog{Key=PdKey,Name=PdLabel,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
+    plan.Unsupported++;
+    plan.Details.Add(name+"    /    原站待确认 · 懂片帝公开推荐（替代）");
+    continue;
+   }
    if(type=="3"&&key=="AiDj"&&ConfigName(address)=="饭太硬"&&(api=="csp_AiDj"||api=="csp_AiDjGuard")&&!site.ContainsKey("ext")){
     if(used.Add(ShortLabel))plan.Resources.Add(ShortSource(Read(site,"searchable","1")!="0"));
     plan.Unsupported++;
