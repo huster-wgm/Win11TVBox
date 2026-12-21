@@ -1,0 +1,7 @@
+Set-Location $PSScriptRoot
+$framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+$dest = "out"
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+Copy-Item bridge\runtime.py,deps\Microsoft.Web.WebView2.Core.dll,deps\Microsoft.Web.WebView2.Wpf.dll,deps\WebView2Loader.dll,deps\mpv.exe,deps\mpv.com,deps\d3dcompiler_43.dll,deps\mpv -Recurse -Destination $dest -Force
+& "$framework\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /lib:"$framework\WPF" /resource:Player.xaml,Player.xaml /lib:deps /r:WindowsFormsIntegration.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Net.Http.dll,System.Web.Extensions.dll,Microsoft.CSharp.dll /resource:Main.xaml,Main.xaml /out:"$dest\WinTVBox.exe" KvmLaunch.cs App.cs Vod.cs Libvio.cs Player.cs AndroidBridge.cs
+if ($LASTEXITCODE) {exit $LASTEXITCODE}

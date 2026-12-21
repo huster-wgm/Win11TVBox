@@ -1,0 +1,18 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:host="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration" Title="WinTVBox" Width="1080" Height="740" MinWidth="820" MinHeight="480" WindowStartupLocation="CenterScreen" Background="#0D121C" Foreground="#F3F7FF" FontFamily="Microsoft YaHei UI" FontSize="14">
+<DockPanel>
+<StackPanel Name="bar" DockPanel.Dock="Bottom" Margin="20,7,20,14">
+<Slider Name="position" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" Focusable="False" Margin="0,0,0,7"/>
+<DockPanel>
+<StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+<Button Name="mute" Content="音量" Padding="8,6" Background="#192230"/><Slider Name="volume" Value="70" Maximum="100" Width="90" Focusable="False" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="9,0,12,0"/>
+<Button Name="speed" Content="1.0 ×" Margin="0,0,8,0"/><Button Name="full" Content="全屏  F"/>
+</StackPanel>
+<StackPanel Orientation="Horizontal">
+<Button Name="play" Content="播放" Background="#176A5C"/>
+<Button Name="skip" Content="下一集" Margin="8,0,12,0"/>
+<TextBlock Name="clock" VerticalAlignment="Center" Text="加载中…" Foreground="#C4D1E6"/>
+<TextBlock Name="resolution" VerticalAlignment="Center" Foreground="#7DEBD1" Margin="15,0,0,0"/>
+</StackPanel>
+</DockPanel></StackPanel>
+<host:WindowsFormsHost Name="surface" Focusable="False"/>
+</DockPanel></Window>

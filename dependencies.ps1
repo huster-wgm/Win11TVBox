@@ -1,0 +1,17 @@
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+New-Item -ItemType Directory -Force deps | Out-Null
+function Get-VerifiedArchive($Url,$Path,$Expected) {
+    if (!(Test-Path $Path)) {
+        curl.exe -fLsS --retry 2 --output $Path $Url
+        if ($LASTEXITCODE) {throw "Download failed: $Path"}
+    }
+    if ((Get-FileHash $Path).Hash -ne $Expected) {throw "Checksum mismatch: $Path"}
+}
+Get-VerifiedArchive 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z' 'deps/mpv.7z' 'F91B579ECBBF620C7DCD4DE100E5A79589FB5EA224E9D2E95C78C792D5EEA63A'
+Get-VerifiedArchive 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg' 'deps/wv.zip' 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
+tar.exe -xf deps/mpv.7z -C deps mpv.exe mpv.com d3dcompiler_43.dll mpv
+if ($LASTEXITCODE) {throw 'mpv extraction failed'}
+tar.exe -xf deps/wv.zip -C deps lib/net462 runtimes/win-x64/native/WebView2Loader.dll
+if ($LASTEXITCODE) {throw 'WebView2 extraction failed'}
+Copy-Item deps/lib/net462/Microsoft.Web.WebView2.Core.dll,deps/lib/net462/Microsoft.Web.WebView2.Wpf.dll,deps/runtimes/win-x64/native/WebView2Loader.dll -Destination deps -Force

@@ -1,0 +1,77 @@
+import sys,os,subprocess,fcntl,uuid,time,json,hashlib
+from pathlib import Path
+root=Path.home()/'.local/share/wintvbox'
+sdk=root/'sdk'
+avd=root/'avd'
+name='WinTVBox30'
+serial='emulator-5586'
+package='local.wintvbox.bridge'
+os.environ.update(ANDROID_HOME=str(sdk),ANDROID_SDK_ROOT=str(sdk),ANDROID_AVD_HOME=str(avd),ANDROID_USER_HOME=str(root/'android'),ANDROID_EMULATOR_HOME=str(root/'android'))
+def adb(*args,stdin=None,check=True,timeout=15):
+ p=subprocess.run([sdk/'platform-tools/adb','-s',serial,*args],input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+ if check and p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors='replace')[:250])
+ return p.stdout.decode(errors='replace').strip()
+def boot():
+ if not (sdk/'emulator/emulator').exists():raise RuntimeError('尚未安装 Android 模拟器和镜像')
+ if not (root/'host.apk').exists():raise RuntimeError('尚未构建 Android 宿主')
+ if adb('get-state',check=False)!='device':
+  if not os.access('/dev/kvm',os.W_OK):raise RuntimeError('当前 WSL 进程没有 KVM 权限')
+  folder=avd/(name+'.avd')
+  folder.mkdir(parents=True,exist_ok=True)
+  (avd/(name+'.ini')).write_text('avd.ini.encoding=UTF-8\npath='+str(folder)+'\ntarget=android-30\n')
+  (folder/'config.ini').write_text('''AvdId=WinTVBox30
+avd.ini.displayname=WinTVBox30
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=2
+hw.ramSize=2048
+hw.lcd.width=720
+hw.lcd.height=1280
+hw.lcd.density=320
+hw.keyboard=yes
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+disk.dataPartition.size=3G
+image.sysdir.1=system-images/android-30/google_apis/x86_64/
+tag.id=google_apis
+tag.display=Google APIs
+''')
+  with open(root/'emulator.log','wb') as log:
+   p=subprocess.Popen([sdk/'emulator/emulator','-avd',name,'-port','5586','-accel','on','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-camera-back','none','-camera-front','none','-no-metrics'],stdout=log,stderr=log,stdin=subprocess.DEVNULL,start_new_session=True)
+   for _ in range(150):
+    time.sleep(1)
+    if p.poll()!=None:raise RuntimeError('Android 后台启动失败，请检查 emulator.log')
+    if adb('shell','getprop','sys.boot_completed',check=False)=='1':break
+   else:raise RuntimeError('Android 启动超时')
+ if name not in adb('emu','avd','name'):raise RuntimeError('指定端口已被其他模拟器占用')
+ if 'arm64-v8a' not in adb('shell','getprop','ro.product.cpu.abilist'):raise RuntimeError('当前镜像不支持 ARM64')
+ stamp=root/'installed'
+ digest=hashlib.sha256((root/'host.apk').read_bytes()).hexdigest()
+ if not stamp.exists() or stamp.read_text()!=digest or not adb('shell','pm','path',package,check=False):
+  result=adb('install','-r',str(root/'host.apk'),timeout=45)
+  if 'Success' not in result:raise RuntimeError(result)
+  stamp.write_text(digest)
+ if not adb('shell','pidof',package,check=False):
+  adb('shell','am','start','-W','-n',package+'/.Host')
+def request(job):
+ boot()
+ token=uuid.uuid4().hex
+ job['token']=token
+ path='files/'+token+'.json'
+ adb('shell','-T',"run-as "+package+" sh -c 'mkdir -p files && cat >files/in.tmp && mv files/in.tmp files/request.json'",stdin=json.dumps(job).encode())
+ for i in range(150):
+  time.sleep(.25)
+  if i%8==0 and not adb('shell','pidof',package,check=False):raise RuntimeError('Android 厂长插件进程已退出')
+  text=adb('exec-out','run-as',package,'cat',path,check=False)
+  if text.startswith('{'):
+   adb('shell','run-as',package,'rm','-f',path)
+   return json.loads(text)
+ raise RuntimeError('厂长插件请求超时')
+if __name__=='__main__':
+ try:
+  with (root/'runtime.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX)
+   if sys.argv[1:]==['stop']:
+    if name in adb('emu','avd','name',check=False):adb('emu','kill')
+   else:print(json.dumps(request(json.load(sys.stdin))))
+ except Exception as e:print(json.dumps({'error':str(e)}))

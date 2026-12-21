@@ -1,0 +1,38 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="WinTVBox  ·  饭太硬" Background="#10151F" Foreground="#F0F5FB" FontFamily="Microsoft YaHei UI" FontSize="14" Width="1020" Height="730" MinWidth="820" MinHeight="540" WindowStartupLocation="CenterScreen">
+<Window.Resources>
+<Style TargetType="Button">
+<Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#E2ECFC"/><Setter Property="Background" Value="#253146"/><Setter Property="Padding" Value="14,9"/>
+<Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+<Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+<ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#324966"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value=".45"/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate></Setter.Value></Setter>
+</Style>
+<Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+<Border x:Name="box" CornerRadius="7" Background="Transparent" Padding="12,9" Margin="0,1" Cursor="Hand"><ContentPresenter/></Border>
+<ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="Background" Value="#212F44"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="box" Property="Background" Value="#194743"/><Setter Property="Foreground" Value="#7DEBD1"/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType="ListBox"><Setter Property="Foreground" Value="#DFE7F3"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/></Style>
+</Window.Resources>
+<Grid><Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition/></Grid.ColumnDefinitions>
+<Border Background="#181F2D" Padding="18,25,18,18"><DockPanel>
+<StackPanel DockPanel.Dock="Top"><TextBlock FontSize="24" FontWeight="Bold" Margin="8,0,0,5"><Run Foreground="#64E0BE">▶ </Run>WinTVBox</TextBlock>
+<TextBlock Name="info" Foreground="#9DADC4" Margin="9,4,0,22" FontSize="12">饭太硬   /   正在连接</TextBlock></StackPanel>
+<Button DockPanel.Dock="Bottom" Name="reload" Content="↻    更新饭太硬配置" Margin="0,12,0,0"/>
+<UniformGrid Columns="2" DockPanel.Dock="Top" Margin="0,0,0,10"><Button Name="vod" Background="#196559" Content="点播"/><Button Name="live" Margin="6,0,0,0" Background="#196559" Content="直播"/></UniformGrid><ListBox Name="nav"/>
+</DockPanel></Border>
+<DockPanel Grid.Column="1" Margin="28,24,28,16">
+<Grid DockPanel.Dock="Top" Margin="0,0,0,18"><DockPanel Margin="0,0,300,0"><Button Name="back" Visibility="Collapsed" Content="‹ 返回" Margin="0,0,10,0"/><TextBlock TextTrimming="CharacterEllipsis" Name="heading" FontWeight="Bold" FontSize="25" VerticalAlignment="Center">饭太硬</TextBlock></DockPanel>
+<StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><TextBlock Foreground="#9DADC4" VerticalAlignment="Center" Margin="0,0,10,0">筛选</TextBlock><Border Background="#1C2739" CornerRadius="8" Padding="12,9"><TextBox Name="query" Width="130" Background="Transparent" Foreground="White" CaretBrush="White" BorderThickness="0"/></Border><Button Name="search" Content="搜 B 站" Margin="6,0,0,0"/></StackPanel></Grid>
+<StackPanel DockPanel.Dock="Bottom">
+<Grid Margin="0,12,0,0"><TextBlock VerticalAlignment="Center" Name="count" Foreground="#A6B7D1"/>
+<Button HorizontalAlignment="Right" Visibility="Collapsed" Name="official" Content="官网搜索"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Name="pager"><Button Name="prev" Content="上一页"/><TextBlock Name="page" VerticalAlignment="Center" Margin="14,0"/><Button Name="next" Content="下一页"/></StackPanel></Grid>
+<TextBlock Foreground="#71DEC5" Name="status" TextWrapping="Wrap" Margin="0,12,0,0" FontSize="13"/>
+</StackPanel>
+<Border Background="#171F2C" Padding="6" CornerRadius="12"><ListBox Name="rows" VirtualizingStackPanel.VirtualizationMode="Recycling">
+<ListBox.ItemTemplate><DataTemplate>
+<Grid Height="58"><Grid.ColumnDefinitions><ColumnDefinition Width="103"/><ColumnDefinition/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions>
+<Border CornerRadius="6" Background="#26364D" Margin="0,1,10,1"><Grid><TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#98B6DA" Text="{Binding Label}" FontSize="12"/><Image Source="{Binding Image}" Stretch="UniformToFill" ClipToBounds="True"/></Grid></Border>
+<StackPanel VerticalAlignment="Center" Grid.Column="1" Margin="6,0,10,0"><TextBlock FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/><TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#A2B1C7" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"/></StackPanel>
+<TextBlock Grid.Column="2" VerticalAlignment="Center" Foreground="#72E4C6" Text="{Binding ActionText}"/>
+</Grid></DataTemplate></ListBox.ItemTemplate></ListBox></Border>
+</DockPanel></Grid></Window>

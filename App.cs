@@ -1,0 +1,186 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Net;
+using System.Net.Http;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Input;
+using System.Reflection;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+public class Entry {
+ public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
+ public string CzId,CzType,CzPlay,Ref,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return CzId!=null?"选集  ›":CzType!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
+}
+class Source {
+ public string Name,Url,UA,Category;
+ public override string ToString(){return Name;}
+}
+partial class TV {
+ static string root=AppDomain.CurrentDomain.BaseDirectory;
+ const string mobile="Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1";
+ const string home="https://www.tuxiaobei.com";
+ static HttpClient http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}){Timeout=TimeSpan.FromSeconds(16),MaxResponseContentBufferSize=8000000};
+ static async Task<byte[]> Get(string url,string ua=mobile){
+  using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
+   req.Headers.Add("User-Agent",ua);if(url.StartsWith(api+"x/web-interface/search/"))req.Headers.Referrer=new Uri("https://search.bilibili.com/");
+   using(var res=await http.SendAsync(req)){res.EnsureSuccessStatusCode();return await res.Content.ReadAsByteArrayAsync();}
+  }
+ }
+ static D Json(string s){return new JavaScriptSerializer{MaxJsonLength=8000000}.Deserialize<D>(s);}
+ static string Read(D d,string k,string def=""){return d.ContainsKey(k)?Convert.ToString(d[k]):def;}
+ static string Direct(string s){return Regex.Replace(s,@"^https?://(?:gh-proxy\.org|ghproxy\.net)/(?:https://)?raw\.githubusercontent\.com/","https://raw.githubusercontent.com/");}
+ static bool Media(string s){
+  Uri u;return Uri.TryCreate(s,UriKind.Absolute,out u)&&(u.Scheme=="http"||u.Scheme=="https")&&!u.IsLoopback&&u.UserInfo==""&&!Regex.IsMatch(s,@"[\s""\\\x00-\x1f]");
+ }
+ List<Source> sources=new List<Source>(); int siteCount;
+ async Task Config(){
+  var data=await Get("https://www.xn--sss604efuw.cc/tv","curl/8.12.1");
+  var s=Encoding.ASCII.GetString(data);
+  var json=s.TrimStart().StartsWith("{")?Encoding.UTF8.GetString(data):Encoding.UTF8.GetString(Convert.FromBase64String(s.Substring(s.LastIndexOf("**",StringComparison.Ordinal)+2)));
+  var obj=Json(Regex.Replace(json,@"(?m)^\s*//.*$",""));
+  var sites=((System.Collections.IEnumerable)obj["sites"]).Cast<D>().ToList();siteCount=sites.Count;
+  sources.Clear();
+  foreach(D live in (System.Collections.IEnumerable)obj["lives"]){
+   string url=Direct(Read(live,"url")),ua=Read(live,"ua","Mozilla/5.0");
+   if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=Regex.IsMatch(ua,@"^[\w./-]{1,90}$")?ua:"Mozilla/5.0"});
+  }
+  var rabbit=sites.FirstOrDefault(x=>Uri.UnescapeDataString(Read(x,"ext")).EndsWith("/兔小贝.js"));
+  if(rabbit!=null){
+   // Interpret only the category fields in this provider's rule. Never run remote scripts.
+   string names="儿歌&故事&国学&启蒙",ids="2&3&4&25";
+   try{
+    var rule=Encoding.UTF8.GetString(await Get(Direct(Read(rabbit,"ext"))));
+    var n=Regex.Match(rule,@"class_name:\s*'([^']+)'");var i=Regex.Match(rule,@"class_url:\s*'([\d&]+)'");
+    if(n.Success&&i.Success&&n.Groups[1].Value.Split('&').Length==i.Groups[1].Value.Split('&').Length){names=n.Groups[1].Value;ids=i.Groups[1].Value;}
+   }catch(HttpRequestException){}catch(TaskCanceledException){}
+   int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝   "+names.Split('&')[k++],Category=id});
+  }
+  AddVod(sites);AddLib(sites);if(sites.Any(x=>Read(x,"api")=="csp_NewCzGuard"))sources.Insert(Math.Min(1,sources.Count),new Source{Name="厂长   ·   测试",Category="cz"});if(sources.Count==0)throw new Exception("没有找到已适配的来源");
+ }
+ static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
+ static int Rank(Entry e){var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
+ static List<Entry> Playlist(string text,Source src){
+  var result=new List<Entry>();string group="",title="",ua=src.UA;
+  var seen=new HashSet<string>();
+  foreach(var line in text.Split('\n')){
+   string s=line.Trim().TrimStart('\uFEFF');
+   if(s.StartsWith("#EXTINF")){
+    title=s.Substring(s.LastIndexOf(',')+1);group=Regex.Match(s,"group-title=\"([^\"]+)").Groups[1].Value;
+    var a=Regex.Match(s,"http-user-agent=\"([\\w./-]+)\"");ua=a.Success?a.Groups[1].Value:src.UA;continue;
+   }
+   if(s.StartsWith("#")||s=="")continue;
+   int comma=s.IndexOf(',');
+   if(comma>0&&!s.StartsWith("http")){title=s.Substring(0,comma);s=s.Substring(comma+1).Trim();if(s=="#genre#"){group=title;continue;}}
+   foreach(var raw in s.Split('#')){
+    string url=raw.Split('$','|')[0].Trim();
+    if(group=="列表更新时间"||!Media(url)||!seen.Add(url))continue;
+    Uri u=new Uri(url);
+    result.Add(new Entry{Title=title,Label="LIVE",Detail=group+"   ·   "+u.Host,Url=url,UA=ua});
+   }
+  }
+  return result.OrderBy(Rank).ToList();
+ }
+ async Task<List<Entry>> Load(Source src,int p){
+  if(src.Category!=null&&src.Category.StartsWith("cz"))return await CzLoad(src,p);
+  if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));
+  if(src.Category=="pg"||src.Category=="bv"||src.Category=="search")return await Catalog(src,p);
+  if(src.Category==null)return Playlist(Encoding.UTF8.GetString(await Get(src.Url,src.UA)),src);
+  string s=Encoding.UTF8.GetString(await Get(home+"/list/mip-data?typeId="+src.Category+"&page="+p+"&callback="));
+  D data=(D)Json(s.Substring(s.IndexOf('{'),s.LastIndexOf('}')-s.IndexOf('{')+1))["data"];
+  return ((System.Collections.IEnumerable)data["items"]).Cast<D>().Select(x=>new Entry{Title=Read(x,"name"),Id=Read(x,"video_id"),Label="点播",Detail=Read(x,"duration_string")+"    ·    "+Read(x,"play_num")+" 次播放",Image=Read(x,"image").StartsWith("https://resource-cdn.tuxiaobei.com/")?Read(x,"image"):null,UA=mobile}).ToList();
+ }
+ static async Task<string> Resolve(Entry e){
+  if(e.Cid!=null||e.EP!=null)return await BiliUrl(e);
+  if(e.Id==null)return e.Url;
+  var html=Encoding.UTF8.GetString(await Get(home+"/play/"+Uri.EscapeDataString(e.Id)));
+  var url=WebUtility.HtmlDecode(Regex.Match(html,"video-src=\"([^\"]+)").Groups[1].Value);
+  if(!Media(url))throw new Exception("该节目没有可用的视频地址");
+  return url;
+ }
+ static async Task Run(Entry e,bool test){
+  string url=await Resolve(e);
+  var start=new ProcessStartInfo(Path.Combine(root,"mpv.com"),"--no-config --no-ytdl --load-scripts=no --load-unsafe-playlists=no --autoload-files=no --network-timeout=12 --user-agent=\""+e.UA+"\" "+(e.EP!=null||e.Cid!=null?"--referrer=https://www.bilibili.com/ ":"")+(test?"--geometry=80% --log-file=playtest.log --vo=null --no-audio --frames=5 ":"--geometry=80% --force-window=yes --title=WinTVBox ")+"-- \""+url+"\""){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root};
+  using(var proc=Process.Start(start)){
+   await Task.Run(()=>{if(test&&!proc.WaitForExit(25000)){proc.Kill();throw new Exception("解码超时");}proc.WaitForExit();});
+   if(proc.ExitCode!=0)throw new Exception("播放失败，请换一条线路（mpv "+proc.ExitCode+"）");
+  }
+ }
+ Window w;ListBox nav,rows; TextBox query; TextBlock status; int page=1,version,playing;List<Entry> list=new List<Entry>();
+ T Find<T>(string n)where T:class{return (T)w.FindName(n);}
+ void Filter(){
+  var filtered=list.Where(x=>(x.Title+" "+x.Detail).IndexOf(query.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToList();
+  rows.ItemsSource=filtered;if(filtered.Count>0)rows.ScrollIntoView(filtered[0]);
+  Find<TextBlock>("count").Text=filtered.Count+" 项   /   "+list.Count+" 项";
+ }
+ async Task Refresh(){
+  ++version;nav.ItemsSource=null;list.Clear();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取饭太硬配置…";
+  try{await Config();Find<TextBlock>("info").Text="饭太硬   /   "+siteCount+" 个站点 · 已筛选";ChangeTab(true);}
+  catch(Exception ex){status.Text="配置加载失败，请重试。"+ex.Message;}
+  finally{Find<Button>("reload").IsEnabled=true;}
+ }
+ async void ShowList(int p){
+  var src=sub??nav.SelectedItem as Source;if(src==null)return;
+  Find<Button>("official").Visibility=Visibility.Collapsed;int id=++version;page=p;list.Clear();query.Clear();Filter();
+  Find<TextBlock>("heading").Text=src.Name;Find<Button>("search").Content=OnCz?"搜厂长":OnLib?"搜立播":"搜 B 站";
+  Adjust();
+  Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
+  status.Text=OnCz?"正在请求厂长原版插件，首次启动 Android 约需一分钟…":"正在获取列表…";
+  try{var data=await Load(src,p);if(version!=id)return;list=data;Filter();Find<Button>("next").IsEnabled=data.Count>0;
+   status.Text=OnCz?(data.Count==0?"厂长未返回内容，可在右上角搜片名。详情接口目前不稳定。":"厂长原版插件   ·   搜索可用，部分详情页未返回分集。"):OnLib?(data.Count==0?"立播没有找到更多内容。":"饭太硬  /  立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"饭太硬分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Q 关闭播放器"+(src.Category==null?"     同名频道可换线路，部分直播可能失效。":"");
+  }catch(Exception ex){if(version==id){status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}}}
+ }
+ async void Play(Entry e){
+  if(e==null)return;int id=++playing,v=version;
+  if(e.CzType!=null){sub=new Source{Name=e.Title,Url=e.CzType,Category="czcategory"};ShowList(1);return;}
+  if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
+  if(e.CzPlay!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){status.Text="正在打开原生播放器…";try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
+  if(e.CzId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
+   status.Text="正在读取分集…";try{var eps=e.CzId!=null?await CzEpisodes(e):e.LibPath!=null?await LibPage(e.LibPath,e):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=e.CzId!=null?"厂长   ·   选择分集使用 mpv 播放。":e.LibPath!=null?"立播   ·   选择线路和分集，播放器在独立窗口打开。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;if(e.LibPath==null&&e.CzId==null)Official(e,ex.Message);}}return;
+  }
+  status.Text="正在打开 "+e.Title+"   ·   空格暂停   F 全屏   Q 退出";
+  try{await Run(e,false);if(id==playing&&v==version)status.Text="已关闭播放窗口。";}
+  catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;if(e.Cid!=null||e.EP!=null)Official(e,ex.Message);}}
+ }
+ void ChangeTab(bool vod){nav.ItemsSource=sources.Where(x=>(x.Category!=null)==vod).ToList();nav.SelectedIndex=0; Find<Button>("vod").Opacity=vod?1:.55;Find<Button>("live").Opacity=vod?.55:1;}
+ void Init(){
+  w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
+  nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
+  Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
+  Find<Button>("search").Click+=(s,e)=>{string term=query.Text.Trim();if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}parent=null;sub=new Source{Name=term,Url=term,Category=OnCz?"czsearch":OnLib?"libquery":"search"};ShowList(1);};
+  query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>{sub=null;parent=null;ShowList(1);};query.TextChanged+=(s,e)=>Filter();
+  Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh();
+  Find<Button>("prev").Click+=(s,e)=>ShowList(page-1);Find<Button>("next").Click+=(s,e)=>ShowList(page+1);
+  rows.PreviewMouseLeftButtonUp+=(s,e)=>{var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
+  rows.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Play(rows.SelectedItem as Entry);};
+ }
+ async Task Test(){
+  await Refresh(); for(int n=0;n<100&&list.Count==0;n++)await Task.Delay(200);await Task.Delay(1200);
+  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(1020,730,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+  bmp.Render((System.Windows.Media.Visual)w.Content);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));using(var f=File.Create(Path.Combine(root,"preview.png")))enc.Save(f);
+  Log("sites "+siteCount+" sources "+sources.Count);
+  foreach(var src in sources){
+   try{var data=await Load(src,1);Log(src.Name+" "+data.Count+" "+data.First().Title);
+    if(src.Category=="2")Log("page2 "+(await Load(src,2)).First().Title); if(src.Category=="pg"&&(src.Url=="2"||src.Url=="5")||src.Name=="哔哔合集"){if(src.Category=="bv"){data=await Catalog(new Source{Category="search",Url=data.First().Keyword},1);Log("search "+data.Count);}var eps=await Episodes(data.First());Log("episodes "+eps.Count);await Run(eps.First(),true);Log("decoded "+eps.First().Title);} if(src.Category=="2"){await Run(data.First(),true);Log("decoded "+data.First().Title);}
+   }catch(Exception ex){Log(ex.ToString());}
+  }
+ }
+ static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
+ [STAThread]static void Main(string[] args){
+  try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
+   var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
+   tv.w.Loaded+=async(s,e)=>{if(args.Contains("--test")){try{await tv.VerifyCz();}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
+   if(args.Contains("--test")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
+   app.MainWindow=tv.w;app.Run(tv.w);
+  }catch(Exception ex){Log(ex.ToString());}
+ }
+}
