@@ -8,11 +8,12 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
   return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
  }
  void AddCatalogs(){
   int index=0;
-  foreach(string key in new[]{"光影","热播","奶酪","韩迷"}){
+  foreach(string key in new[]{"光影","热播","奶酪","韩迷","糯米"}){
    var site=new Catalog{Key=key,Name=key};
    sources.Insert(index++,new Source{Site=site,Name=key,Section="推荐",Category="catalog"});
   }
@@ -53,6 +54,7 @@ partial class TV {
    try{
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
+    if(name=="糯米换源"){await CheckNuomi();continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="直播"){
