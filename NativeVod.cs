@@ -22,6 +22,7 @@ partial class TV {
   try{return await Feed(line,query,stop);}catch(Exception ex){stop.ThrowIfCancellationRequested();if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
  async Task<List<Entry>> NativePage(Source src,int page,CancellationToken stop=default(CancellationToken)){
+  if(Wencai(src.Site))return await WcPage(src,page,stop);
   if(Gimy(src.Site))return await GimyPage(src,page,stop);
   if(Gz(src.Site))return await GzPage(src,page,stop);
   if(Replay(src.Site))return await ReplayPage(src,page,stop);
@@ -83,6 +84,7 @@ partial class TV {
  }
  async Task<List<Entry>> NativeEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   if(Music(film.Site))return await MusicAlbum(film);
+  if(Wencai(film.Site))return await WcEpisodes(film,stop);
   if(Gimy(film.Site))return await GimyEpisodes(film,stop);
   if(Gz(film.Site))return await GzEpisodes(film,stop);
   if(Wasu(film.Site))return await WasuEpisodes(film,stop);

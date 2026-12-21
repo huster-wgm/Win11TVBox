@@ -21,6 +21,14 @@ partial class TV {
   var actual=Scan(configUrl,rows);
   Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 官网试看 "+actual.Previews+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 待验证 "+actual.Pending+" 未适配 "+actual.Unsupported);
   foreach(var text in actual.Details)Log(text);
+  var samples=siteRules.SelectMany(r=>new[]{r.Api,r.Api+"Guard"}.Select(api=>new D{
+   {"key",r.Key},{"api",api},{"type",3},{"changeable",0},{"searchable",1}})).ToList();
+  samples.Add(new D{{"key","文采"},{"api","csp_NotJpysGuard"},{"type",3}});
+  var mapped=Scan("https://www.xn--sss604efuw.cc/tv",samples);
+  if(mapped.Resources.Count!=siteRules.Length||siteRules.Any(r=>!mapped.Resources.Any(s=>s.Key==r.Id&&s.Name==r.Label&&!s.Changeable&&s.Searchable))||
+     Scan("https://example.org/tv",samples).Resources.Count!=0||!mapped.Details.Last().Contains("需要插件"))
+   throw new IOException("官网片库匹配、去重或开关异常");
+  Log("PASS 官网片库 "+siteRules.Length+" 项，原名、Guard、去重、订阅隔离与搜索换源开关");
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
   const string endpoint="https://bfzyapi.com/api.php/provide/vod/";
@@ -79,6 +87,21 @@ partial class TV {
   public readonly Dictionary<string,int> NativeScope=new Dictionary<string,int>();
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
+ // Only select locally implemented adapters. An arbitrary remote class name never loads code.
+ sealed class SiteRule {
+  public readonly string Key,Api,Id,Label,Description;
+  public SiteRule(string key,string api,string id,string label,string description){
+   Key=key;Api=api;Id=id;Label=label;Description=description;
+  }
+  public bool Matches(string key,string api){
+   return Key==key&&(api==Api||api==Api+"Guard");
+  }
+ }
+ static readonly SiteRule[] siteRules={
+  new SiteRule("文采","csp_Jpys","jpys-web","文采","追剧影视官网"),
+  new SiteRule("剧迷","csp_JumiTv","gimytw","橘猫","剧迷多线"),
+  new SiteRule("瓜子","csp_Appgz","gz360","瓜子","gz360.tv 官网片库与播放")
+ };
  static ImportPlan Scan(string address,List<D> sites,string wogg=null){
   var plan=new ImportPlan();
   var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
@@ -90,6 +113,7 @@ partial class TV {
    if(name=="")name=key;
    var api=Read(site,"api").Trim();
    string type=Read(site,"type"),rule,reason=null;
+   SiteRule adapter;
    if(type=="3"&&name!=""){
     var links=DeclaredFeeds(address,api,site).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
     if(links.Length>0){
@@ -189,18 +213,11 @@ partial class TV {
      reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜，已合并";
    }
-   else if(type=="3"&&(api=="csp_JumiTvGuard"||api=="csp_JumiTv")&&ConfigName(address)=="饭太硬"&&key=="剧迷"){
-    if(used.Add("橘猫")){
-     var gimy=new Catalog{Key="gimytw",Name="橘猫",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
-     plan.Resources.Add(gimy);
-     reason="橘猫 · 剧迷多线"+(gimy.Searchable?(gimy.Changeable?" · 搜索和换源":" · 仅搜索"):" · 仅浏览");
-    }else reason="重复片源，已合并";
-   }
-   else if(type=="3"&&(api=="csp_AppgzGuard"||api=="csp_Appgz")&&ConfigName(address)=="饭太硬"&&key=="瓜子"){
-    if(used.Add("瓜子")){
-     var gz=new Catalog{Key="gz360",Name="瓜子",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
-     plan.Resources.Add(gz);
-     reason="瓜子 · gz360.tv 官网片库与播放"+(gz.Searchable?(gz.Changeable?" · 搜索和换源":" · 仅搜索"):" · 仅浏览");
+   else if(type=="3"&&ConfigName(address)=="饭太硬"&&(adapter=siteRules.FirstOrDefault(x=>x.Matches(key,api)))!=null){
+    if(used.Add(adapter.Label)){
+     var web=new Catalog{Key=adapter.Id,Name=adapter.Label,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     plan.Resources.Add(web);
+     reason=adapter.Label+" · "+adapter.Description+(web.Searchable?(web.Changeable?" · 搜索和换源":" · 仅搜索"):" · 仅浏览");
     }else reason="重复片源，已合并";
    }
    else if(type=="3"&&(api=="csp_JPJGuard"||api=="csp_JPJ")&&ConfigName(address)=="饭太硬"){
