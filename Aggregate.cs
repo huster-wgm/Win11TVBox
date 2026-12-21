@@ -285,15 +285,13 @@ partial class TV {
    }finally{batch.Cancel();}
   }
  }
- Task<bool> Alternatives(Entry original,string title,Entry[] grouped,Func<bool> cancel,Func<List<Entry>,Task<bool>> accept){
+ IEnumerable<Func<CancellationToken,Task<List<Entry>>>> AlternativeJobs(Entry original,string title,Entry[] grouped,Func<bool> cancel){
   // A Guazi short drama with a placeholder year can share its title with a series.
-  if(original.ShortForm||ShortDrama(original.Site))return Task.FromResult(false);
-  if(Gz(original.Site)&&String.IsNullOrEmpty(original.Year))return Task.FromResult(false);
+  if(original.ShortForm||ShortDrama(original.Site)||Gz(original.Site)&&String.IsNullOrEmpty(original.Year))yield break;
   var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
    Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))
   }).OrderByDescending(x=>x.Known!=null).ToArray();
-  return ProbeRoutes(plans.Select(x=>new Func<CancellationToken,Task<List<Entry>>>(stop=>
-   Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop))),accept,cancel);
+  foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop);
  }
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
@@ -302,7 +300,7 @@ partial class TV {
   }
   status.Text="原来源暂无分集，正在并行查找其他来源…";
   List<Entry> found=null;
-  if(await Alternatives(film,film.Title,film.Versions,cancel,rows=>{found=rows;return Task.FromResult(true);}))return found;
+  if(await ProbeRoutes(AlternativeJobs(film,film.Title,film.Versions,cancel),rows=>{found=rows;return Task.FromResult(true);},cancel))return found;
   throw new Exception("没有找到匹配的分集，请手动选择其他影片。");
  }
  static string StationId(string title){
@@ -342,6 +340,44 @@ partial class TV {
  static bool NativeHls(Entry ep){
   return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
    (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||ep.Site.Key=="荐片")&&Hls(ep.PlayId);
+ }
+ // Race metadata and manifests, but serialize decoder access. Keep unverified routes for a final retry.
+ static async Task<WarmRoute> ProbeEpisodes(Entry first,IEnumerable<Func<CancellationToken,Task<List<Entry>>>> jobs,
+    Func<Entry,CancellationToken,Task<byte[]>> fetch,Func<Entry,Task<bool>> attempt,Func<bool> cancel){
+  var deferred=new List<WarmRoute>();
+  WarmRoute winner=null;
+  var checks=jobs.Select(job=>new Func<CancellationToken,Task<WarmRoute>>(async stop=>{
+   var rows=await job(stop);
+   if(rows==null)return null;
+   stop.ThrowIfCancellationRequested();
+   var pool=rows.ToArray();
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    limit.CancelAfter(2400);
+    foreach(var ep in rows.Where(x=>MatchEpisode(first,x)).Take(3)){
+     stop.ThrowIfCancellationRequested();
+     var route=new WarmRoute{Selected=ep,Pool=pool};
+     if(!NativeHls(ep))return route;
+     if(!limit.IsCancellationRequested){
+      try{if(HlsManifest(await fetch(ep,limit.Token)))return route;}
+      catch(Exception){stop.ThrowIfCancellationRequested();}
+     }
+    }
+   }
+   return new WarmRoute{Pool=pool};
+  }));
+  await ProbeRoutes(checks,async route=>{
+   if(cancel())throw new OperationCanceledException();
+   if(route.Selected!=null&&await attempt(route.Selected)){winner=route;return true;}
+   foreach(var ep in route.Pool.Where(x=>MatchEpisode(first,x)).Take(3))
+    if(ep!=route.Selected)deferred.Add(new WarmRoute{Selected=ep,Pool=route.Pool});
+   return false;
+  },cancel);
+  if(winner!=null)return winner;
+  foreach(var route in deferred){
+   if(cancel())throw new OperationCanceledException();
+   if(await attempt(route.Selected))return route;
+  }
+  return null;
  }
  // Only preflight known, same-episode alternatives. The foreground decoder keeps ownership.
  async Task PrimeRoute(Entry first,Entry[] local,WarmRoute ready,CancellationToken stop,
@@ -427,14 +463,9 @@ partial class TV {
    if(alternate!=null)return alternate;
   }else{
    status.Text="正在并行查找同名分集…";
-   Entry selected=null;
-   await Alternatives(first,first.Series,parent!=null?versions:null,cancel,async data=>{
-    foreach(var ep in data.Where(x=>MatchEpisode(first,x)).Take(3)){
-     if(await attempt(ep)){changeQueue(data.ToArray());selected=ep;return true;}
-    }
-    return false;
-   });
-   if(selected!=null)return selected;
+   var jobs=AlternativeJobs(first,first.Series,parent!=null?versions:null,cancel);
+   var winner=await ProbeEpisodes(first,jobs,(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),attempt,cancel);
+   if(winner!=null){changeQueue(winner.Pool);return winner.Selected;}
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
  }
@@ -645,6 +676,21 @@ partial class TV {
     return Task.FromResult(true);
    },()=>false,true,q=>queue=q,ready);
    if(opens!=2||active!=ready.Selected||queue!=ready.Pool)throw new Exception("未优先使用预检的分集队列");
+   var slow=new TaskCompletionSource<byte[]>();
+   var groups=new[]{new[]{first},new[]{wrong,broken},eps.ToArray()}.Select(group=>
+    new Func<CancellationToken,Task<List<Entry>>>(t=>Task.FromResult(group.ToList()))).ToArray();
+   checks=opens=0;
+   var winner=await ProbeEpisodes(first,groups,(ep,t)=>{
+    checks++;
+    if(ep==first){t.Register(()=>slow.TrySetCanceled());return slow.Task;}
+    return Task.FromResult(System.Text.Encoding.UTF8.GetBytes(ep==broken?"<html>error</html>":"#EXTM3U\n#EXTINF:5,\n1.ts"));
+   },e=>{opens++;return Task.FromResult(true);},()=>false);
+   if(winner==null||winner.Selected!=eps[1]||winner.Pool.Length!=2||checks!=3||opens!=1||!slow.Task.IsCanceled)
+    throw new Exception("慢清单阻塞换源或重复打开");
+   winner=await ProbeEpisodes(first,groups.Skip(1),(ep,t)=>Task.FromResult(new byte[0]),
+    e=>Task.FromResult(e==eps[1]),()=>false);
+   if(winner==null||winner.Selected!=eps[1])throw new Exception("清单预检失败后未保留原线路");
+   Log("PASS 跨源清单并行检查、取消慢请求、单次打开与预检失败回退");
    Log("PASS 同集预检跳过错年、错集和网页，优先切到其他来源完整队列");
    Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}

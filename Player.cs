@@ -265,6 +265,7 @@ partial class TV {
    changing=true;
    try{
     if(!recovering)recoveries=0;
+    var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&NativeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
@@ -289,6 +290,7 @@ partial class TV {
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
+     if(test)Log("从首次尝试到换源就绪（含查找） "+switching.ElapsedMilliseconds+"ms");
      if(live&&!queue.Contains(active)){
       queue=(Entry[])queue.Clone();
       queue[current]=active;
