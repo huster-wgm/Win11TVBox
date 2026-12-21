@@ -104,7 +104,7 @@ partial class TV {
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new Exception("片库详情不匹配");
   var entries=ParseEpisodes(film,row).Where(x=>Hls(x.PlayId)).ToList();
   foreach(var ep in entries)ep.Label=line=="hj"?"云播资源":line=="gy"||line=="nl"?"专线":line;
-  if(line=="ff"||line=="lz"){
+  if((line=="ff"||line=="lz")&&!film.ShortForm&&!Read(row,"type_name").Contains("短剧")){
    // Bound the wait for the optional second line when a playable line is present.
    var second=ExtraLine(film,line=="lz"?"ff":"lz",YearOf(Read(row,"vod_year")),stop);
    if(await Task.WhenAny(second,Task.Delay(entries.Count>0?500:6000))==second)entries.AddRange(await second);
@@ -115,7 +115,7 @@ partial class TV {
   try{
    var data=await (film.OtherFeed!=null&&!film.OtherFeed.IsCanceled?film.OtherFeed:OptionalFeed(line,"ac=detail&wd="+Uri.EscapeDataString(film.Title),stop));
    if(data==null)return new List<Entry>();
-   var matches=Items(data,"list").Where(x=>Canon(Read(x,"vod_name"))==Canon(film.Title)&&SameYear(year,YearOf(Read(x,"vod_year")))).ToList();
+   var matches=Items(data,"list").Where(x=>!Read(x,"type_name").Contains("短剧")&&Canon(Read(x,"vod_name"))==Canon(film.Title)&&SameYear(year,YearOf(Read(x,"vod_year")))).ToList();
    if(matches.Count==1){
     var eps=ParseEpisodes(film,matches[0]).Where(x=>Hls(x.PlayId)).ToList();
     foreach(var ep in eps)ep.Label=line;

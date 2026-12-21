@@ -79,7 +79,7 @@ partial class TV {
   var text=CachedText(HomeKey(site),1440);
   if(text==null)return null;
   try{
-   var items=Items(Json(text),"items").Select(x=>new Entry{Site=site,Title=Read(x,"title"),Label=Read(x,"label"),Detail=Read(x,"detail"),
+   var items=Items(Json(text),"items").Select(x=>new Entry{ShortForm=ShortDrama(site)||Read(x,"shortForm")=="True",Site=site,Title=Read(x,"title"),Label=Read(x,"label"),Detail=Read(x,"detail"),
     Image=Read(x,"image").StartsWith("https://")?Read(x,"image"):null,FilmId=Read(x,"film")==""?null:Read(x,"film"),
     CategoryParent=Read(x,"group"),FeedFilters=site.Format=="4"?ReadFilters(x,"filters"):null,
     TypeId=Read(x,"type")==""?null:Read(x,"type"),Year=Read(x,"year")}).Where(x=>x.TypeId!=null||x.FilmId!=null).ToList();
@@ -88,7 +88,7 @@ partial class TV {
  }
  static void RememberHome(Catalog site,List<Entry> data){
   if(data.Count==0)return;
-  var rows=data.Take(320).Select(e=>new{group=e.CategoryParent,filters=e.FeedFilters,title=e.Title,label=e.Label,detail=e.Detail,image=e.Image,film=e.FilmId,type=e.TypeId,year=e.Year}).ToArray();
+  var rows=data.Take(320).Select(e=>new{shortForm=e.ShortForm,group=e.CategoryParent,filters=e.FeedFilters,title=e.Title,label=e.Label,detail=e.Detail,image=e.Image,film=e.FilmId,type=e.TypeId,year=e.Year}).ToArray();
   try{
    var payload=new JavaScriptSerializer{MaxJsonLength=8000000}.Serialize(new{items=rows});
    if(Encoding.UTF8.GetByteCount(payload)<8000000)SaveText(HomeKey(site),payload);

@@ -40,6 +40,7 @@ public class Entry {
   var colors=new[]{"#86C7FF","#93E3CA","#ECB578","#BFAAFF","#FF98A6","#7EDDE6"};
   return colors[Mark.Sum(c=>(int)c)%colors.Length];
  }}
+ internal bool ShortForm;
  public System.Collections.Generic.Dictionary<string,object> NativeRow;
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions,PanShares;
@@ -59,7 +60,7 @@ public class Entry {
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key=="1ting"?(FilmId!=null?"查看曲目  ›":"▶  试听"):Site!=null&&Site.Key=="mdd-preview"?(FilmId!=null?"试看选集  ›":"▶  试看"):FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
- internal string LineGroup;
+ internal string LineGroup,ShortType;
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
  public string Key, Name, Api, Format;
  internal string PlaybackUrl;
@@ -91,7 +92,7 @@ class Source {
  public bool ListenMore,MoreLessons,MoreMdd,MoreShares,MoreWasu;
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
  public Catalog Site; public string Name,Url,UA,Category,Section,Referer;
- public string Caption{get{return Site!=null?(Site.LineGroup??Site.Name):Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
+ public string Caption{get{return Site!=null?(Site.ShortType!=null?Name:Site.LineGroup??Site.Name):Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
  public override string ToString(){return Name;}
 }
 partial class TV {

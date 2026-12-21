@@ -12,7 +12,7 @@ partial class TV {
  Entry[] versions;
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
-  foreach(var g in all.GroupBy(f=>ShortDrama(f.Site)?"short:"+f.FilmId:IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
+  foreach(var g in all.GroupBy(f=>ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
    bool ambiguous=g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
    foreach(var edition in g.GroupBy(f=>ambiguous?f.Year??"":"")){
     var rows=edition.ToArray();
@@ -20,7 +20,7 @@ partial class TV {
      grouped.AddRange(rows);continue;
     }
     var first=rows[0];
-    grouped.Add(new Entry{Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
+    grouped.Add(new Entry{ShortForm=first.ShortForm,Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
      Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
      Detail=(ambiguous?edition.Key+"   ·   ":"")+rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
    }
@@ -227,14 +227,14 @@ partial class TV {
  }
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
-  var hits=results.Where(f=>SameWork(f.Title,f.Year,title,year)).ToArray();
+  var hits=results.Where(f=>!f.ShortForm&&SameWork(f.Title,f.Year,title,year)).ToArray();
   if((Gz(src.Site)||Pd(src.Site))&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){
    if(cancel())throw new OperationCanceledException();
    var a=await ReadFilm(f,stop);
-   if(SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
+   if(!a[0].ShortForm&&SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
   }
   return matches.Count==1?matches[0]:null;
  }
@@ -267,7 +267,7 @@ partial class TV {
  }
  Task<bool> Alternatives(Entry original,string title,Entry[] grouped,Func<bool> cancel,Func<List<Entry>,Task<bool>> accept){
   // A Guazi short drama with a placeholder year can share its title with a series.
-  if(ShortDrama(original.Site))return Task.FromResult(false);
+  if(original.ShortForm||ShortDrama(original.Site))return Task.FromResult(false);
   if(Gz(original.Site)&&String.IsNullOrEmpty(original.Year))return Task.FromResult(false);
   var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
    Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))

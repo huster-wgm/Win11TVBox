@@ -49,6 +49,7 @@ partial class TV {
   shelf=null;section=choice;sub=null;parent=null;ShowList(1);
  }
  void ReadSections(Source provider){
+  if(ShortDrama(provider.Site)){sections=sources.Where(x=>ShortDrama(x.Site)).ToList();return;}
   sections=new List<Source>{provider};
   if(Pd(provider.Site)){
    sections.Add(new Source{Name=provider.Name,Site=provider.Site,Section="追剧周表",Category="catalogCategory",Url="week"});

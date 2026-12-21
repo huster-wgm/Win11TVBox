@@ -9,7 +9,7 @@ partial class TV {
 
  static string CatalogHint(Catalog site){
   if(Pd(site))return "懂片帝   ·   检索当天推荐和追剧周表，不发起 AI 会话";
-  if(ShortDrama(site))return "360 短剧   ·   AI 剧替代片库，合集按整部播放";
+  if(ShortDrama(site))return site.Key=="short-360"?"360 合集   ·   整部播放，其他片库可按集选择":site.Name+"   ·   标有集数的短剧可以选集播放";
   if(Wencai(site))return "文采   ·   追剧影视，选择片名查看分集";
   if(Gimy(site))return "橘猫   ·   剧迷多线，自动选择可用线路";
   if(Gz(site))return "瓜子   ·   官网片库，选择片名查看分集";
@@ -29,8 +29,10 @@ partial class TV {
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
-  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&x.LineGroup==null&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&x.LineGroup==null&&!ShortDrama(x)&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Wencai(site)?"电影":Gimy(site)?"电视剧":Gz(site)?"动漫 · 冒险":Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
+  foreach(var site in plan.Resources.Where(ShortDrama))
+   foreach(var src in ShortSections(site))sources.Insert(index++,src);
   foreach(var site in plan.Resources.Where(x=>x.LineGroup!=null))
    sources.Insert(index++,new Source{Category="catalogLines",Name=site.LineGroup,Site=site,Section=site.Name});
   foreach(var site in plan.Resources.Where(Clips))
@@ -51,7 +53,7 @@ partial class TV {
   int lastPage;
   Int32.TryParse(Read(data,"pagecount"),out lastPage);
   if(site.Key=="热播")lastPage=0; // The alternate feed may have additional pages.
-  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
+  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{ShortForm=ShortDrama(site)||Read(x,"type_name").Contains("短剧"),LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
 
  static List<Entry> ParseEpisodes(Entry film,D detail){
@@ -68,7 +70,7 @@ partial class TV {
    var flag=i<flags.Length?flags[i]:"";
    foreach(var pair in lines[i].Split('#')){
     if(String.IsNullOrWhiteSpace(pair))continue;
-    int cut=pair.IndexOf('$');entries.Add(new Entry{Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
+    int cut=pair.IndexOf('$');entries.Add(new Entry{ShortForm=film.ShortForm||Read(detail,"type_name").Contains("短剧"),Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
    }
   }
   return entries;
@@ -103,6 +105,7 @@ partial class TV {
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
+    if(name=="短剧分集"){await CheckShortSeries();continue;}
     if(name=="短剧片库"){await CheckShortDrama();continue;}
     if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
