@@ -31,7 +31,8 @@ partial class TV {
   if(!search&&/^\d+(\.\d+)?$/.test(parts[0]))parts.shift();
   let date=x.innerText.match(/上映(?:日期)?：(\d{4})/);
   const img=x.querySelector('img'),kind=parts[1]?.split(' ')[0]||'';
-  return {title:parts[0],kind,year:date?date[1]:'',note:parts.find(y=>y.startsWith('更新：'))||'',pic:img?.dataset.src||img?.dataset.original||img?.src||'',path:x.pathname||'',i};
+  const link=search?img?.closest('a[href]'):x;
+  return {title:parts[0],kind,year:date?date[1]:'',note:parts.find(y=>y.startsWith('更新：'))||'',pic:img?.dataset.src||img?.dataset.original||img?.src||'',path:link?.origin===location.origin?link.pathname:'',i};
  });
  const next=[...document.querySelectorAll('.main *')].find(x=>!x.children.length&&x.textContent.trim()==='下一页'&&x.offsetWidth);
  const more=!!next&&!/disabled/.test(next.className)&&!next.disabled;
@@ -68,10 +69,24 @@ partial class TV {
   }
   return new D();
  }
+ // One short-lived in-private search page. Copies in the result cache share NativeRow.
+ int gzGeneration,gzReuseCount;
+ SiteParser gzReady;
+ HashSet<D> gzRows;
+ System.Windows.Threading.DispatcherTimer gzExpiry;
+ void ClearGzSearch(){
+  gzGeneration++;
+  if(gzExpiry!=null)gzExpiry.Stop();
+  if(gzReady!=null)gzReady.Close();
+  gzReady=null;gzRows=null;gzExpiry=null;
+ }
  async Task<List<Entry>> GzPage(Source src,int page,CancellationToken stop){
   string path=GzAddress(src),cache=path+"#"+page;
+  bool search=src.Category=="catalogSearch";
   var previous=RecallWeb(src.Site,cache);
   if(previous!=null)return previous;
+  if(search)ClearGzSearch();
+  int generation=gzGeneration;
   var parser=new SiteParser(this);
   try{
    var data=await GzLoad(parser,path,page,stop);
@@ -79,24 +94,45 @@ partial class TV {
    foreach(var row in Items(data,"list")){
     string name=Read(row,"title"),kind=Read(row,"kind"),year=Read(row,"year"),url=Read(row,"path"),pic=Read(row,"pic");
     if(name==""||name.Length>180)continue;
-    if(src.Category=="catalogSearch"){
+    if(!Regex.IsMatch(url,@"\A/videoDetail/\d{1,12}\z")){
+     if(!search)continue;
      row["query"]=path;row["page"]=page;
      url="gz:"+name+"\n"+kind+"\n"+year+"\n"+Read(row,"i");
-    }else if(!Regex.IsMatch(url,@"\A/videoDetail/\d{1,12}\z"))continue;
+    }
     list.Add(new Entry{Site=src.Site,FilmId=url,NativeRow=row,Title=name,Label=src.Name,Year=year=="1970"?"":year,
      Image=pic.StartsWith("https://")&&Media(pic)?pic:null,Detail=kind+"   "+Read(row,"note"),LastPage=Read(data,"more")=="True"?page+1:page});
    }
    if(src.Category=="catalog")foreach(var type in gzGroups.Skip(1))
     list.Add(new Entry{Site=src.Site,Title=type.Split('|')[0],TypeId=type,Label="分类",Detail="瓜子"});
-   return SaveWeb(src.Site,cache,list);
-  }finally{parser.Close();}
+   stop.ThrowIfCancellationRequested();
+   var saved=SaveWeb(src.Site,cache,list);
+   if(search&&generation==gzGeneration&&!parser.closed&&list.Any(x=>x.FilmId.StartsWith("gz:"))){
+    gzRows=new HashSet<D>(list.Select(x=>x.NativeRow));
+    gzExpiry=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(25)};
+    gzExpiry.Tick+=(s,e)=>{if(s==gzExpiry)ClearGzSearch();};
+    gzExpiry.Start();gzReady=parser;parser=null;
+   }
+   return saved;
+  }finally{if(parser!=null)parser.Close();}
+ }
+ static async Task<bool> GzSelect(SiteParser parser,Entry film,CancellationToken stop){
+  var row=film.NativeRow;
+  var args=new JavaScriptSerializer().Serialize(new {title=film.Title,kind=Read(row,"kind"),year=Read(row,"year"),url=GzRoot+Read(row,"query")});
+  stop.ThrowIfCancellationRequested();
+  return await parser.web.ExecuteScriptAsync(gzRead+@"const target="+args+@";
+   const expected=new URL(target.url);
+   if(location.origin!==expected.origin||location.pathname!==expected.pathname||
+      new URLSearchParams(location.search).get('key')!==expected.searchParams.get('key'))return false;
+   const hits=list.filter(x=>x.title===target.title&&x.kind===target.kind&&x.year===target.year);
+   if(hits.length!==1)return false;
+   cards.filter(x=>x.offsetWidth)[hits[0].i].querySelector('img').click();return true;})()")=="true";
  }
  async Task<List<Entry>> GzEpisodes(Entry film,CancellationToken stop){
   stop.ThrowIfCancellationRequested();
   string cache="episodes:"+film.FilmId;
   var previous=RecallWeb(film.Site,cache);
   if(previous!=null)return previous;
-  var parser=new SiteParser(this);
+  SiteParser parser=null;
   try{
    string path=film.FilmId;
    if(path.StartsWith("gz:")){
@@ -104,16 +140,25 @@ partial class TV {
     if(original==null)throw new IOException("请刷新瓜子搜索结果。");
     string query=Read(original,"query");
     if(!query.StartsWith("/searchPage?key="))throw new IOException("瓜子搜索参数错误");
-    var data=await GzLoad(parser,query,Convert.ToInt32(original["page"]),stop);
-    var matches=Items(data,"list").Where(x=>Read(x,"title")==film.Title&&Read(x,"year")==Read(original,"year")&&Read(x,"kind")==Read(original,"kind")).ToList();
-    if(matches.Count!=1)throw new IOException("瓜子同名匹配不唯一，请重新搜索。");
-    var args=new JavaScriptSerializer().Serialize(new {title=film.Title,kind=Read(original,"kind"),year=Read(original,"year")});
-    if(await parser.web.ExecuteScriptAsync(gzRead+@"const target="+args+@";
-     const card=list.find(x=>x.title===target.title&&x.kind===target.kind&&x.year===target.year);
-     if(!card)return false;cards.filter(x=>x.offsetWidth)[card.i].querySelector('img').click();return true;})()")!="true")throw new IOException("瓜子详情未找到");
+    if(gzReady!=null&&gzRows.Contains(original)){
+     parser=gzReady;gzReady=null;ClearGzSearch();
+     bool selected=false;
+     try{
+      var click=GzSelect(parser,film,stop);
+      selected=await Task.WhenAny(click,Task.Delay(1200,stop))==click&&await click;
+     }catch(OperationCanceledException){throw;}catch(Exception){ }
+     stop.ThrowIfCancellationRequested();
+     if(selected)gzReuseCount++;
+     else{parser.Close();parser=null;}
+    }
+    if(parser==null){
+     parser=new SiteParser(this);
+     await GzLoad(parser,query,Convert.ToInt32(original["page"]),stop);
+     if(!await GzSelect(parser,film,stop))throw new IOException("瓜子详情未找到或同名匹配不唯一，请重新搜索。");
+    }
    }else{
     if(!Regex.IsMatch(path,@"\A/videoDetail/\d{1,12}\z"))throw new IOException("无效瓜子影片");
-    await parser.Start(GzRoot);parser.web.CoreWebView2.Navigate(GzRoot+path);
+    parser=new SiteParser(this);await parser.Start(GzRoot);parser.web.CoreWebView2.Navigate(GzRoot+path);
    }
    for(int n=0;n<80;n++){
     await Task.Delay(160,stop);
@@ -135,7 +180,7 @@ partial class TV {
      Label="瓜子官网",Detail=film.Title,PlayId=single?path:path+"?episode="+i}).ToList());
    }
    throw new IOException("瓜子官网未返回匹配的分集。");
-  }finally{parser.Close();}
+  }finally{if(parser!=null)parser.Close();}
  }
  async Task CheckGzRoute(){
   var original=sources;var saved=list;var prior=sub;
@@ -189,8 +234,10 @@ partial class TV {
   var results=await NativePage(new Source{Category="catalogSearch",Site=src.Site,Name=src.Name,Url="仙逆"},1);
   Log("瓜子搜索 "+results.Count+" 项 "+timer.ElapsedMilliseconds+"ms");
   var film=results.Single(x=>x.Title=="仙逆"&&x.Year=="2023");
+  int before=gzReuseCount;
   timer.Restart();
   list=await ReadFilm(film);
+  Log("瓜子选片 "+(before!=gzReuseCount?"复用搜索页":film.FilmId.StartsWith("gz:")?"重新加载":"直达详情"));
   Log("瓜子官网 "+film.Title+" "+list.Count+" 集 "+timer.ElapsedMilliseconds+"ms");
   if(list.Count<100)throw new IOException("分集不完整");
   await Watch(list[1],true);

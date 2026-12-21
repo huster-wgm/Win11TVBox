@@ -122,6 +122,18 @@ partial class TV {
     if(name=="文采网页"){await CheckWencai();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
     if(name=="瓜子换源"){await CheckGzRoute();continue;}
+    if(name=="搜索测速"){
+     ChangeTab(true);recent.Clear();parent=null;page=1;loading=true;list=new List<Entry>();
+     sub=new Source{Category="all",Name="吞噬星空",Url="吞噬星空"};
+     var watch=Stopwatch.StartNew();
+     var pending=SearchAll(sub,1,++version);
+     while(!pending.IsCompleted&&list.Count==0)await Task.WhenAny(pending,Task.Delay(20));
+     Log("全源首批 "+watch.ElapsedMilliseconds+"ms "+list.Count+" 项");
+     await pending;
+     Log("全源结束 "+watch.ElapsedMilliseconds+"ms "+list.Count+" 项 "+sub.SearchSummary);
+     if(list.Count==0)throw new System.IO.IOException("未返回搜索结果");
+     continue;
+    }
     if(name=="瓜子网页"){await CheckGz();continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
