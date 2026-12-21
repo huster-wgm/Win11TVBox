@@ -5,7 +5,7 @@ import os, zipfile, subprocess, hashlib, shutil
 root=Path.home()/'.local/share/wintvbox'
 sdk=root/'sdk'
 sdk.mkdir(parents=True,exist_ok=True)
-packages={'emulator':'emulator','platform-tools':'platform-tools','build-tools;34.0.0':'build-tools/34.0.0','platforms;android-30':'platforms/android-30','system-images;android-30;google_apis;x86_64':'system-images/android-30/google_apis/x86_64'}
+packages={'emulator':'emulator','platform-tools':'platform-tools','build-tools;34.0.0':'build-tools/34.0.0','platforms;android-30':'platforms/android-30','system-images;android-35;google_apis;x86_64':'system-images/android-35/google_apis/x86_64'}
 def install(item):
  name,archive=item
  dest=sdk/packages[name]

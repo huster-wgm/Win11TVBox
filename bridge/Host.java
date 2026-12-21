@@ -10,7 +10,22 @@ import java.util.*;
 import org.json.*;
 public final class Host extends Activity {
  private volatile boolean done;
- private Spider spider; private Spider control;
+ private ClassLoader loader;
+ private PluginProxy proxy;
+ private final Map<String,Spider> plugins=new HashMap<>();
+ private final Map<String,String> options=new HashMap<>();
+ private static String implementation(String key){
+  switch(key){
+   case "厂长":return "NewCzGuard";
+   case "瓜子":return "AppgzGuard";
+   case "光影":return "T4Guard";
+   case "韩剧":return "HanquanGuard";
+   case "文采":return "JpysGuard";
+   case "糯米":return "NmyswvGuard";
+   case "立播":return "LibvioGuard";
+   default:throw new IllegalArgumentException("未支持的插件");
+  }
+ }
  private void startPlugin() throws Exception {
   File file=new File(getFilesDir(),"source.jar");
   try(InputStream in=getAssets().open("source.jar")) {
@@ -18,26 +33,35 @@ public final class Host extends Activity {
   }
   file.setReadOnly();
   String cache=getCodeCacheDir().getPath();
-  ClassLoader loader=new DexClassLoader(file.getPath(),cache,cache,getClassLoader());
+  ClassLoader fresh=new DexClassLoader(file.getPath(),cache,cache,getClassLoader());
   Context app=getApplicationContext();
   try(android.database.sqlite.SQLiteDatabase db=app.openOrCreateDatabase("tv",Context.MODE_PRIVATE,null)){
    db.execSQL("CREATE TABLE IF NOT EXISTS Config (type INTEGER PRIMARY KEY,url TEXT,time INTEGER)");
    db.execSQL("INSERT OR REPLACE INTO Config(type,url,time) VALUES (0,?,?)",new Object[]{"https://www.xn--sss604efuw.cc/tv",System.currentTimeMillis()});
   }
-  loader.loadClass("com.github.catvod.spider.Init").getMethod("init",Context.class).invoke(null,app);
-  Spider instance=(Spider)loader.loadClass("com.github.catvod.spider.NewCzGuard").getDeclaredConstructor().newInstance();
-  instance.siteKey="厂长";
-  instance.init(app,"");
-  spider=instance;
+  proxy=new PluginProxy(fresh);proxy.start();
+  fresh.loadClass("com.github.catvod.spider.Init").getMethod("init",Context.class).invoke(null,app);
+  loader=fresh;
+ }
+ private Spider select(JSONObject job)throws Exception{
+  if(loader==null)startPlugin();
+  String key=job.optString("key",job.optBoolean("control")?"立播":"厂长");
+  String ext=job.optString("ext",key.equals("立播")?"{\"siteUrl\":\"https://www.libvio.pw/\"}":"");
+  if(plugins.containsKey(key)&&ext.equals(options.get(key)))return plugins.get(key);
+  Spider instance=(Spider)loader.loadClass("com.github.catvod.spider."+implementation(key)).getDeclaredConstructor().newInstance();
+  instance.siteKey=key;
+  instance.init(getApplicationContext(),ext);
+  Spider previous=plugins.put(key,instance);
+  options.put(key,ext);
+  if(previous!=null)previous.destroy();
+  return instance;
  }
  private String call(JSONObject job)throws Exception{
-  if(spider==null)startPlugin();
-  Spider target=spider;
-  if(job.optBoolean("control")){if(control==null){control=(Spider)spider.getClass().getClassLoader().loadClass("com.github.catvod.spider.LibvioGuard").getDeclaredConstructor().newInstance();control.siteKey="立播";control.init(getApplicationContext(),new JSONObject().put("siteUrl","https://www.libvio.pw/").toString());}target=control;}
+  Spider target=select(job);
   String id=job.optString("id"),pg=job.optString("page","1");
   switch(job.getString("op")){
    case "status":{JSONObject status=new JSONObject();for(String host:new String[]{"www.4kcz.com","www.cz4k.com","czzy.top"}){java.net.HttpURLConnection c=(java.net.HttpURLConnection)new java.net.URL("https://"+host+"/movie/3825.html").openConnection();c.setConnectTimeout(4500);c.setReadTimeout(4500);try{status.put(host,c.getResponseCode());}catch(Exception ex){status.put(host,ex.getClass().getSimpleName());}finally{c.disconnect();}}return status.toString();}
-   case "init":return new JSONObject().put("className",spider.getClass().getName()).put("arch",System.getProperty("os.arch")).toString();
+   case "init":return new JSONObject().put("className",target.getClass().getName()).put("arch",System.getProperty("os.arch")).toString();
    case "home":return target.homeContent(true);
    case "recommend":return target.homeVideoContent();
    case "category":return target.categoryContent(id,pg,false,new HashMap<>());
@@ -67,5 +91,5 @@ public final class Host extends Activity {
    }
   },"WinTVBox").start();
  }
- protected void onDestroy(){done=true;super.onDestroy();}
+ protected void onDestroy(){done=true;if(proxy!=null)proxy.stop();super.onDestroy();}
 }

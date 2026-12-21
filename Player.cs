@@ -29,7 +29,7 @@ partial class TV {
   WindowState state;
   T Get<T>(string id)where T:class{return (T)win.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
-   tv=owner;queue=owner.list.Where(x=>x.Label==ep.Label&&(x.CzPlay!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
+   tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
    win.Resources=owner.w.Resources;
@@ -108,11 +108,11 @@ partial class TV {
    var ep=queue[current];int run=++generation;Stop();
    rate=0;pos=length=width=height=0;clock.Text="正在加载…";resolution.Text="";speed.Content="1.0 ×";
    win.Title=ep.Detail+"   "+ep.Title+"    ·    WinTVBox";skip.IsEnabled=false;
-   string url=ep.CzPlay!=null?await CzStream(ep):await tv.StreamFor(ep);
+   string url=ep.PlayId!=null?await PluginStream(ep):await tv.StreamFor(ep);
    if(closed||generation!=run)return;
    string name="WinTVBox-"+Guid.NewGuid().ToString("N");
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string args="--no-config --load-scripts=no --no-ytdl --no-osc --no-input-default-bindings --no-input-vo-keyboard --no-input-cursor --no-load-unsafe-playlists --autoload-files=no --idle=yes --network-timeout=15 "+(ep.CzPlay==null?"--referrer=https://www.libvio.pw/ ":ep.Ref!=null?"--referrer="+ep.Ref+" ":"")+"--wid="+panel.Handle.ToInt64()+" --input-ipc-server=\\\\.\\pipe\\"+name+" --volume="+(int)volume.Value+(test?" --mute=yes ":" ")+"-- \""+url+"\"";
+   string args="--no-config --load-scripts=no --no-ytdl --no-osc --no-input-default-bindings --no-input-vo-keyboard --no-input-cursor --no-load-unsafe-playlists --autoload-files=no --idle=yes --network-timeout=15 "+(ep.PlayId==null?"--referrer=https://www.libvio.pw/ ":ep.Ref!=null?"--referrer="+ep.Ref+" ":"")+(ep.UA==null?"":"--user-agent=\""+ep.UA+"\" ")+"--wid="+panel.Handle.ToInt64()+" --input-ipc-server=\\\\.\\pipe\\"+name+" --volume="+(int)volume.Value+(test?" --mute=yes ":" ")+"-- \""+url+"\"";
    mpv=Process.Start(new ProcessStartInfo(Path.Combine(root,"mpv.exe"),args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root});
    var client=pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.Asynchronous);
    await Task.Run(()=>client.Connect(10000));if(closed||run!=generation)return;
@@ -124,17 +124,33 @@ partial class TV {
    await playback;skip.IsEnabled=current+1<queue.Length;
    if(test){
     Log("mpv "+ep.Label+" "+width+"x"+height+" "+Stamp(length)+" position="+pos);
-    Send("set_property","pause",true);await Task.Delay(600);if(!paused)throw new Exception("pause failed");
-    Send("seek",25,"absolute");await Task.Delay(2200);if(Math.Abs(pos-25)>3)throw new Exception("seek failed "+pos);
+    Send("set_property","pause",true);
+    await WaitFor(()=>paused,4000,"pause");
+    Send("seek",25,"absolute");
+    await WaitFor(()=>Math.Abs(pos-25)<3,18000,"seek");
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();
-    var before=pos;Send("set_property","pause",false);await Task.Delay(2000);if(paused||pos<=before)throw new Exception("resume failed");
+    var before=pos;Send("set_property","pause",false);
+    await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
     Log("PASS pause, seek, fullscreen, resume "+pos);
    }else tv.status.Text="正在播放   "+ep.Detail+"   "+ep.Title;
+  }
+  async Task WaitFor(Func<bool> ok,int timeout,string action){
+   var timer=Stopwatch.StartNew();
+   while(!ok()){
+    if(closed||timer.ElapsedMilliseconds>timeout)throw new Exception(action+" failed at "+pos);
+    await Task.Delay(150);
+   }
+  }
+  public async Task VerifyNext(){
+   if(current+1>=queue.Length)return;
+   current++;
+   await Start(true);
+   Log("PASS next "+queue[current].Title);
   }
   public void Close(){if(!closed)win.Close();}
  }
  async Task Watch(Entry ep,bool test){
   var deck=new Deck(this,ep,test);
-  try{await deck.Start(test);}catch(OperationCanceledException){if(test)throw;}catch{deck.Close();throw;}finally{if(test)deck.Close();}
+  try{await deck.Start(test);if(test&&ep.Site!=null&&ep.Site.Name=="糯米")await deck.VerifyNext();}catch(OperationCanceledException){if(test)throw;}catch{deck.Close();throw;}finally{if(test)deck.Close();}
  }
 }

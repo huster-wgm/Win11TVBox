@@ -12,7 +12,7 @@ if hashlib.sha256(plugin.read_bytes()).hexdigest()!='d42b5410353f3543c75ff5cbe71
 def run(*args):subprocess.run(args,check=True)
 with tempfile.TemporaryDirectory(dir=root) as tmp:
  os.chdir(tmp)
- run('javac','-encoding','UTF-8','--release','8','-cp',jar,'-d','classes',*here.glob('*.java'))
+ run('javac','-encoding','UTF-8','--release','8','-cp',str(jar)+os.pathsep+str(root/'deps'/'nanohttpd-2.3.1.jar'),'-d','classes',*here.glob('*.java'))
  run('d8','--lib',jar,'--min-api','28','--output','.',*Path('classes').rglob('*.class'),*(root/'deps').glob('*.jar'))
  run('aapt2','link','--manifest',here/'AndroidManifest.xml','-I',jar,'-o','unsigned.apk')
  with zipfile.ZipFile('unsigned.apk','a') as apk:

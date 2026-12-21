@@ -3,8 +3,8 @@ from pathlib import Path
 root=Path.home()/'.local/share/wintvbox'
 sdk=root/'sdk'
 avd=root/'avd'
-name='WinTVBox30'
-serial='emulator-5586'
+name='WinTVBox35'
+serial='emulator-5584'
 package='local.wintvbox.bridge'
 os.environ.update(ANDROID_HOME=str(sdk),ANDROID_SDK_ROOT=str(sdk),ANDROID_AVD_HOME=str(avd),ANDROID_USER_HOME=str(root/'android'),ANDROID_EMULATOR_HOME=str(root/'android'))
 def adb(*args,stdin=None,check=True,timeout=15):
@@ -18,9 +18,9 @@ def boot():
   if not os.access('/dev/kvm',os.W_OK):raise RuntimeError('当前 WSL 进程没有 KVM 权限')
   folder=avd/(name+'.avd')
   folder.mkdir(parents=True,exist_ok=True)
-  (avd/(name+'.ini')).write_text('avd.ini.encoding=UTF-8\npath='+str(folder)+'\ntarget=android-30\n')
-  (folder/'config.ini').write_text('''AvdId=WinTVBox30
-avd.ini.displayname=WinTVBox30
+  (avd/(name+'.ini')).write_text('avd.ini.encoding=UTF-8\npath='+str(folder)+'\ntarget=android-35\n')
+  (folder/'config.ini').write_text('''AvdId=WinTVBox35
+avd.ini.displayname=WinTVBox35
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
@@ -32,26 +32,28 @@ hw.keyboard=yes
 hw.gpu.enabled=yes
 hw.gpu.mode=swiftshader_indirect
 disk.dataPartition.size=3G
-image.sysdir.1=system-images/android-30/google_apis/x86_64/
+image.sysdir.1=system-images/android-35/google_apis/x86_64/
 tag.id=google_apis
 tag.display=Google APIs
 ''')
-  with open(root/'emulator.log','wb') as log:
-   p=subprocess.Popen([sdk/'emulator/emulator','-avd',name,'-port','5586','-accel','on','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-camera-back','none','-camera-front','none','-no-metrics'],stdout=log,stderr=log,stdin=subprocess.DEVNULL,start_new_session=True)
+  with open(root/'emulator35.log','wb') as log:
+   p=subprocess.Popen([sdk/'emulator/emulator','-avd',name,'-port','5584','-accel','on','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-camera-back','none','-camera-front','none','-no-metrics'],stdout=log,stderr=log,stdin=subprocess.DEVNULL,start_new_session=True)
    for _ in range(150):
     time.sleep(1)
-    if p.poll()!=None:raise RuntimeError('Android 后台启动失败，请检查 emulator.log')
+    if p.poll()!=None:raise RuntimeError('Android 后台启动失败，请检查 emulator35.log')
     if adb('shell','getprop','sys.boot_completed',check=False)=='1':break
    else:raise RuntimeError('Android 启动超时')
  if name not in adb('emu','avd','name'):raise RuntimeError('指定端口已被其他模拟器占用')
  if 'arm64-v8a' not in adb('shell','getprop','ro.product.cpu.abilist'):raise RuntimeError('当前镜像不支持 ARM64')
- stamp=root/'installed'
+ stamp=root/'installed35'
  digest=hashlib.sha256((root/'host.apk').read_bytes()).hexdigest()
  if not stamp.exists() or stamp.read_text()!=digest or not adb('shell','pm','path',package,check=False):
   result=adb('install','-r',str(root/'host.apk'),timeout=45)
   if 'Success' not in result:raise RuntimeError(result)
   stamp.write_text(digest)
  if not adb('shell','pidof',package,check=False):
+  # Never replay a stale job after a plugin process exits.
+  adb('shell','run-as',package,'rm','-f','files/request.json','files/in.tmp',check=False)
   adb('shell','am','start','-W','-n',package+'/.Host')
 def request(job):
  boot()
@@ -61,12 +63,22 @@ def request(job):
  adb('shell','-T',"run-as "+package+" sh -c 'mkdir -p files && cat >files/in.tmp && mv files/in.tmp files/request.json'",stdin=json.dumps(job).encode())
  for i in range(150):
   time.sleep(.25)
-  if i%8==0 and not adb('shell','pidof',package,check=False):raise RuntimeError('Android 厂长插件进程已退出')
+
   text=adb('exec-out','run-as',package,'cat',path,check=False)
   if text.startswith('{'):
    adb('shell','run-as',package,'rm','-f',path)
    return json.loads(text)
- raise RuntimeError('厂长插件请求超时')
+  if i%6==0 and not adb('shell','pidof',package,check=False):
+   # A native worker may exit after atomically publishing a valid reply.
+   text=adb('exec-out','run-as',package,'cat',path,check=False)
+   if text.startswith('{'):
+    adb('shell','run-as',package,'rm','-f',path)
+    return json.loads(text)
+   if not job.get('_retry'):
+    time.sleep(.4)
+    return request(dict(job,_retry=True))
+   raise RuntimeError('Android 插件进程已退出')
+ raise RuntimeError('插件请求超时')
 if __name__=='__main__':
  try:
   with (root/'runtime.lock').open('a') as lock:

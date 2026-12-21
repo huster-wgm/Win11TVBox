@@ -24,7 +24,7 @@
 <Grid DockPanel.Dock="Top" Margin="0,0,0,18"><DockPanel Margin="0,0,300,0"><Button Name="back" Visibility="Collapsed" Content="‹ 返回" Margin="0,0,10,0"/><TextBlock TextTrimming="CharacterEllipsis" Name="heading" FontWeight="Bold" FontSize="25" VerticalAlignment="Center">饭太硬</TextBlock></DockPanel>
 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><TextBlock Foreground="#9DADC4" VerticalAlignment="Center" Margin="0,0,10,0">筛选</TextBlock><Border Background="#1C2739" CornerRadius="8" Padding="12,9"><TextBox Name="query" Width="130" Background="Transparent" Foreground="White" CaretBrush="White" BorderThickness="0"/></Border><Button Name="search" Content="搜 B 站" Margin="6,0,0,0"/></StackPanel></Grid>
 <StackPanel DockPanel.Dock="Bottom">
-<Grid Margin="0,12,0,0"><TextBlock VerticalAlignment="Center" Name="count" Foreground="#A6B7D1"/>
+<Grid Margin="0,12,0,0"><Button Name="categories" Visibility="Collapsed" HorizontalAlignment="Left" Content="分类  ▾" Padding="12,7"/><TextBlock VerticalAlignment="Center" Name="count" Foreground="#A6B7D1"/>
 <Button HorizontalAlignment="Right" Visibility="Collapsed" Name="official" Content="官网搜索"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Name="pager"><Button Name="prev" Content="上一页"/><TextBlock Name="page" VerticalAlignment="Center" Margin="14,0"/><Button Name="next" Content="下一页"/></StackPanel></Grid>
 <TextBlock Foreground="#71DEC5" Name="status" TextWrapping="Wrap" Margin="0,12,0,0" FontSize="13"/>
 </StackPanel>
