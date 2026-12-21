@@ -46,6 +46,7 @@ partial class TV {
   }
   return rows.AsEnumerable().Reverse().ToList();
  }
+ static readonly string[] ballHosts={"sphscdnct.inter.71edge.com","pullal-ibo.njyg56.com","rrty-sound.hunbiad.cn","hello.ooo0ooo.top","www.rtmpcdn.com"};
  static List<string> BallLinks(D data){
   var links=new List<string>();
   if(Read(data,"shareStatus")!="0")return links;
@@ -58,9 +59,24 @@ partial class TV {
    if(!target.StartsWith("https://",StringComparison.Ordinal))target=Uri.UnescapeDataString(target);
    Uri u;
    if(!Uri.TryCreate(target,UriKind.Absolute,out u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo!=""||!u.AbsolutePath.EndsWith(".m3u8")||!Media(target))continue;
-   if(u.Host=="sphscdnct.inter.71edge.com"||u.Host=="hello.ooo0ooo.top"||u.Host=="www.rtmpcdn.com")links.Add(target);
+   if(ballHosts.Contains(u.Host)&&u.Fragment=="")links.Add(target);
   }
-  return links.Distinct().OrderBy(x=>new Uri(x).Host=="sphscdnct.inter.71edge.com"?0:1).ToList();
+  return links.Distinct().OrderBy(x=>Array.IndexOf(ballHosts,new Uri(x).Host)).ToList();
+ }
+ static List<string> BallOrder(List<string> links,string previous){
+  // A refreshed query can still point to the same failing feed. Prefer another host and path.
+  var last=previous==null?null:new Uri(previous);
+  var seen=new HashSet<string>();
+  var ranked=new List<Tuple<int,string>>();
+  foreach(var url in links){
+   var u=new Uri(url);
+   bool same=last!=null&&u.Host==last.Host;
+   int rank=same&&u.AbsolutePath==last.AbsolutePath?5:
+    u.Host=="hello.ooo0ooo.top"||u.Host=="www.rtmpcdn.com"?4:
+    same?2:seen.Add(u.Host)?0:1;
+   ranked.Add(Tuple.Create(rank,url));
+  }
+  return ranked.OrderBy(x=>x.Item1).Select(x=>x.Item2).ToList();
  }
  static async Task<List<string>> BallStreams(Entry room){
   if(!Regex.IsMatch(room.Id,@"\A\d{1,12}\z"))throw new IOException("赛事编号无效");
@@ -69,7 +85,7 @@ partial class TV {
   // The public feed wraps its base64 JSON in a six-character prefix and a two-character suffix.
   return BallLinks(Json(Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(6,payload.Length-8)))));
  }
- async Task CheckBall(){
+ async Task CheckBall(bool testSwitch){
   var open=new D{{"url","https://play.88player.top/m3u8.html?url=https://www.rtmpcdn.com/live.m3u8"},{"shareLock",0}};
   var sample=new D{{"shareStatus",0},{"links",new[]{open}}};
   if(BallLinks(sample).Count!=1)throw new Exception("公开线路未识别");
@@ -79,6 +95,14 @@ partial class TV {
   if(BallLinks(sample).Any())throw new Exception("非公开线路未排除");
   open["shareLock"]=0;open["url"]="https://play.88player.top/m3u8.html?url=https://www.rtmpcdn.com.invalid/test.m3u8";
   if(BallLinks(sample).Any())throw new Exception("意外域名未排除");
+  var first="https://rrty-sound.hunbiad.cn/a.m3u8";
+  var backup="https://pullal-ibo.njyg56.com/b.m3u8";
+  var other="https://rrty-sound.hunbiad.cn/second.m3u8";
+  var sampleLinks=new List<string>{first+"?refresh=1",other,backup};
+  if(!BallOrder(sampleLinks,first).SequenceEqual(new[]{backup,other,sampleLinks[0]})||
+     !BallOrder(sampleLinks,null).SequenceEqual(new[]{sampleLinks[0],backup,other}))
+   throw new Exception("相同路径刷新参数或同站备线排序异常");
+  Log("PASS 赛事公开线路、域名限制与跨站优先顺序");
   ChangeTab(false);
   nav.SelectedItem=sources.Single(x=>x.Room==BallLabel);
   await WaitRoomList();
@@ -89,6 +113,13 @@ partial class TV {
   query.Clear();Filter();
   await Task.Delay(400);
   Capture(w,"ball.png");
+  if(testSwitch){
+   var selected=list.FirstOrDefault(x=>x.ChannelGroup=="英超")??list.First();
+   var deck=new Deck(this,selected,true);
+   try{await deck.Start(true);await deck.CheckMatchSwitch(selected);}
+   finally{deck.Close();}
+   return;
+  }
   await WatchRooms(BallLabel,list.OrderByDescending(e=>e.ChannelGroup=="西甲").ToList());
  }
 }

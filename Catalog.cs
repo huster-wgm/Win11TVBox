@@ -106,7 +106,7 @@ partial class TV {
     if(name=="短剧片库"){await CheckShortDrama();continue;}
     if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
-    if(name=="体育直播"){await CheckBall();continue;}
+    if(name=="体育直播"||name=="赛事换线"){await CheckBall(name=="赛事换线");continue;}
     if(name=="片帝冷启"){await CheckPdCold();continue;}
     if(name=="片帝换源"){await CheckPdRoute();continue;}
     if(name=="片帝日历"||name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}

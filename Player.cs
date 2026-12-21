@@ -325,12 +325,24 @@ partial class TV {
    }
    await PlayPlatform(room,recovering);
   }
+  public async Task CheckMatchSwitch(Entry match){
+   if(!testingDeck||!live||match.Room!=BallLabel||lastRoomStream==null)throw new Exception("未播放赛事");
+   var host=new Uri(lastRoomStream).Host;
+   await Recover(true);
+   if(current<0||queue[current]!=match||engine==null||width<=0||new Uri(lastRoomStream).Host==host)
+    throw new Exception("未切换到同场的不同信号站点");
+   double start=pos;
+   await WaitFor(()=>pos>start+4,13000,"换线后继续播放");
+   AssertEmbedded();
+   Log("PASS 同场赛事模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
+  }
   async Task PlayPlatform(Entry room,bool recovering){
    var links=room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
    if(closed)throw new OperationCanceledException();
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
-   foreach(var link in links.OrderBy(url=>recovering&&url==lastRoomStream).Take(tv.autoSwitch?4:1)){
+   var ordered=room.Room==BallLabel?BallOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
+   foreach(var link in ordered.Take(tv.autoSwitch?4:1)){
     try{
      if(testingDeck)Log(room.Room+" 直播线路 "+new Uri(link).Host);
      await LoadTrack(room,link);
