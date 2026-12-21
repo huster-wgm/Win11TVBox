@@ -106,14 +106,19 @@ partial class TV {
  void SearchTabs(StackPanel strip){
   var modes=new List<string>{null};
   if(hasCz)modes.Add(CzSection);
+  if(CanSearchDrive)modes.Add(DriveSection);
   if(cloudSites.Length>0)modes.Add("cloud");
   if(ManualSite(UcSection)!=null)modes.Add(UcSection);
   if(ManualSite(ZPanSection)!=null)modes.Add(ZPanSection);
   foreach(string mode in modes){
-   var choice=new Button{Content=mode==null?"影视":mode==CzSection?IndexCaption():mode==UcSection?UcLabel:mode==ZPanSection?ZPanLabel:"网盘与磁力",
+   var choice=new Button{Content=mode==null?"影视":mode==CzSection?IndexCaption():mode==DriveSection?"我的云盘":mode==UcSection?UcLabel:mode==ZPanSection?ZPanLabel:"网盘与磁力",
     Background=sub.Section==mode?selected:clear,Margin=new Thickness(0,0,6,0)};
+   if(modes.Count>5&&rows.ActualWidth<700){
+    choice.Padding=new Thickness(5,7,5,7);choice.Margin=new Thickness(0,0,2,0);choice.FontSize=13;
+   }
    if(ManualMode(mode))choice.ToolTip="手动通过明文 HTTP 向 "+ManualSite(mode).Name+" 发送片名。仅查看和复制分享链接。";
    if(mode==CzSection)choice.ToolTip=CzHint;
+   if(mode==DriveSection)choice.ToolTip="使用当前片名在已选 Windows 目录及其子目录中搜索";
    choice.Click+=(s,e)=>{
     if(sub.Section==mode)return;
     if(sub.Section==null)sub.IndexVideos=list;

@@ -26,7 +26,7 @@ partial class TV {
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
   foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
-  if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted"});
+  if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted",DriveSearch=plan.DriveSearch});
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
   foreach(var site in plan.Resources.Where(IsDiscovery))sources.InsertRange(1,DiscoverSections(site).OrderBy(x=>x.Section=="热门电影"?0:x.Section=="热门剧集"?1:x.Section=="综艺"?2:3));
  }

@@ -75,6 +75,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
+  public bool DriveSearch;
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites,string wogg=null){
@@ -195,7 +196,8 @@ partial class TV {
    }
    else if(type=="3"&&(api=="csp_MyDriveGuard"||api=="csp_MyDrive")){
     plan.Mounted++;
-    reason="Windows 目录模式 · 已同步或挂载的网盘 · 不读取插件凭据";
+    plan.DriveSearch|=Read(site,"searchable","1")!="0";
+    reason="Windows 目录模式 · 已同步或挂载的网盘"+(plan.DriveSearch?" · 可在本机检索":" · 仅浏览");
    }
    else if(type=="3"&&(api=="csp_NewCzGuard"||api=="csp_NewCz")&&Read(site,"searchable","1")!="0"&&ConfigName(address)=="饭太硬"){
     plan.Indexes++;

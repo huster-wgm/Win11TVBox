@@ -46,6 +46,11 @@ partial class TV {
  [System.Runtime.InteropServices.DllImport("shlwapi.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
  static extern int StrCmpLogicalW(string a,string b);
  static readonly IComparer<string> driveOrder=Comparer<string>.Create(StrCmpLogicalW);
+ static Entry DriveVideo(FileInfo f){
+  var size=f.Length/1048576d;
+  return new Entry{Title=f.Name,Label="云盘视频",LocalFile=f.FullName,
+   Detail=f.Extension.Substring(1).ToUpperInvariant()+"   ·   "+(size<1024?size.ToString("0.#")+" MB":(size/1024).ToString("0.##")+" GB")};
+ }
  static List<Entry> DriveFiles(string folder){
   var result=new List<Entry>();
   foreach(var f in new DirectoryInfo(folder).EnumerateFileSystemInfos()){
@@ -53,9 +58,7 @@ partial class TV {
    if(f is DirectoryInfo){
     result.Add(new Entry{Title=f.Name,Label="文件夹",Detail="浏览子目录",FolderPath=f.FullName});
    }else if(videoTypes.Contains(f.Extension)){
-    var size=((FileInfo)f).Length/1048576d;
-    result.Add(new Entry{Title=f.Name,Label="云盘视频",LocalFile=f.FullName,
-     Detail=f.Extension.Substring(1).ToUpperInvariant()+"   ·   "+(size<1024?size.ToString("0.#")+" MB":(size/1024).ToString("0.##")+" GB")});
+    result.Add(DriveVideo((FileInfo)f));
    }
   }
   return result.OrderBy(x=>x.FolderPath==null).ThenBy(x=>x.Title,driveOrder).ToList();
@@ -70,7 +73,7 @@ partial class TV {
    var entries=await Task.Run(()=>DriveFiles(folder));
    if(version!=id)return;
    list=entries;
-   status.Text=list.Count==0?"当前目录没有视频或子目录":"本机目录   ·   仅筛选当前目录   ·   播放在线文件可能触发网盘下载";
+   status.Text=list.Count==0?"当前目录没有视频或子目录":"本机目录   ·   "+(CanSearchDrive?"回车搜索所选目录及子目录":"仅筛选当前目录")+"   ·   播放在线文件可能触发网盘下载";
   }catch(Exception){if(version==id)status.Text="无法读取目录，请检查网盘连接和访问权限，或更换目录。";}
   finally{if(version==id){loading=false;Filter();}}
  }
@@ -113,7 +116,10 @@ partial class TV {
    Play(list.Single());await WaitShelf();
    if(!InDrive||driveFolder!=child||list.Count!=3||list[0].LocalFile!=file||list[1].Title!="样片 2.y4m")throw new Exception("目录或文件类型错误");
    query.Text="不存在";
-   if(rows.Items.Count!=0||Find<Button>("search").IsEnabled)throw new Exception("未隔离云盘检索");
+   if(rows.Items.Count!=0||!Find<Button>("search").IsEnabled)throw new Exception("未启用本机搜索");
+   section.DriveSearch=false;
+   try{Filter();if(Find<Button>("search").IsEnabled)throw new Exception("禁用检索时仍可搜索");}
+   finally{section.DriveSearch=true;Filter();}
    query.Text="样片 01";rows.UpdateLayout();
    var selected=rows.Items.Cast<Entry>().Single();rows.SelectedItem=selected;
    await Watch(selected,true);
@@ -121,6 +127,7 @@ partial class TV {
    Back();await WaitShelf();
    if(driveFolder!=root||list.Single().FolderPath!=child)throw new Exception("上级目录错误");
    Log("PASS 我的云盘 Windows 目录、筛选隔离、主窗口实播和返回");
+   await CheckDriveSearch(root,file,second,tenth);
   }finally{
    driveRoot=savedRoot;driveFolder=savedFolder;
    for(int i=0;i<20;i++){
