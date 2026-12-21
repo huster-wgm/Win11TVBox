@@ -113,8 +113,8 @@ partial class TV {
     };
     window.trackState=()=>({visible,text:visible?canvas.shown:''});
    })();";
-  async Task StartSystemVideo(Entry ep,string url,int run){
-   if(!Media(url))throw new IOException("系统视频地址无效");
+  async Task StartSystemVideo(Entry ep,string url,int run,string agent,string referer){
+   if(!Media(url)&&!(testingDeck&&tv.headerFixture!=null&&url==tv.headerFixture))throw new IOException("系统视频地址无效");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
    var player=preview=new SiteParser(tv,Get<Grid>("mediaHost"));
    await player.Start(SystemOrigin);
@@ -123,15 +123,38 @@ partial class TV {
    core.Settings.AreDefaultContextMenusEnabled=false;
    core.Settings.AreBrowserAcceleratorKeysEnabled=false;
    core.Settings.AreDevToolsEnabled=false;
-   // Bili API media requests carry the same site referrer as the full player, never on redirects to other URLs.
-   if(ep.Cid!=null||ep.EP!=null){
-    var media=new Uri(url);
+   // Apply only the supported media headers to this URL, including later range requests.
+   var headers=new PlaybackHeaders();
+   var media=new Uri(url);
+   Uri expected=media;bool reported=false;
+   core.WebResourceResponseReceived+=(sender,e)=>{
+    if(player.closed||generation!=run||closed)return;
+    Uri target;
+    if(!Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out target)||target!=expected)return;
+    int code=e.Response.StatusCode;
+    if(testingDeck&&!reported){
+     reported=true;
+     var type=e.Response.Headers.Contains("Content-Type")?e.Response.Headers.GetHeader("Content-Type").Split(';')[0]:"";
+     Log("系统视频响应 "+target.IdnHost+" "+code+" "+(Regex.IsMatch(type,@"^[a-zA-Z0-9.+/-]{1,70}$")?type:""));
+    }
+    if(code>=300&&code<400&&e.Response.Headers.Contains("Location")){
+     Uri next;
+     if(Uri.TryCreate(target,e.Response.Headers.GetHeader("Location"),out next)&&Media(next.AbsoluteUri)){
+      expected=next;reported=false;
+      if(testingDeck)Log("系统视频重定向 "+next.Scheme+" "+next.IdnHost+" HLS="+Hls(next.AbsoluteUri));
+     }
+    }
+    if(code>=400&&code<=599)streamError=StreamFailure(code);
+   };
+   headers.Set("User-Agent",agent);headers.Set("Referer",referer);
+   if(headers.Agent!=null||headers.Referer!=null){
     core.AddWebResourceRequestedFilter("*",Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Media);
     core.WebResourceRequested+=(sender,args)=>{
      if(player.closed||generation!=run)return;
      Uri target;
-     if(Uri.TryCreate(args.Request.Uri,UriKind.Absolute,out target)&&target==media)
-      args.Request.Headers.SetHeader("Referer","https://www.bilibili.com/");
+     if(!Uri.TryCreate(args.Request.Uri,UriKind.Absolute,out target)||target!=media)return;
+     if(headers.Agent!=null)args.Request.Headers.SetHeader("User-Agent",headers.Agent);
+     if(headers.Referer!=null)args.Request.Headers.SetHeader("Referer",headers.Referer);
     };
    }
    var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -139,16 +162,18 @@ partial class TV {
    core.Navigate("about:blank");
    if(await Task.WhenAny(loaded.Task,Task.Delay(5000))!=loaded.Task||!await loaded.Task)throw new IOException("系统视频组件未加载");
    if(closed||generation!=run)return;
+   bool anonymous=ep.Site!=null&&ep.Site.Key=="糯米";
    await player.web.ExecuteScriptAsync(@"document.body.style='margin:0;background:black';
     const holder=document.createElement('div');holder.id='direct';document.body.appendChild(holder);
     const video=document.createElement('video');video.style='width:100%;height:100%;object-fit:contain';
     video.muted=true;video.autoplay=true;holder.appendChild(video);
     "+SystemComments+@"
+    "+(anonymous?"video.crossOrigin='anonymous';":"")+@"
     video.src="+new JavaScriptSerializer().Serialize(url)+";void 0");
    if(closed||generation!=run)return;
-   Get<TextBlock>("sourceName").Text=Origin(ep)+" · 系统视频";
+   Get<TextBlock>("sourceName").Text="系统视频 · "+Get<TextBlock>("sourceName").Text;
    var ready=opened.Task;
-   var monitor=ReadPreview(player,run,ep,true);
+   var monitor=ReadPreview(player,run,ep,true,!anonymous&&NativeHls(ep));
    await Task.WhenAny(ready,monitor,Task.Delay(15000));
    if(closed||generation!=run)return;
    if(!ready.IsCompleted)throw new IOException("系统视频加载超时，可尝试完整版");
@@ -201,7 +226,7 @@ partial class TV {
   bool simulatePreviewStall;
   TaskCompletionSource<string> blockedPreview;
   int missingSamples,blockedSamples;
-  async Task ReadPreview(SiteParser player,int run,Entry ep,bool direct=false){
+  async Task ReadPreview(SiteParser player,int run,Entry ep,bool direct=false,bool retryAnonymous=false){
    watch.Reset();
    var timer=System.Diagnostics.Stopwatch.StartNew();
    Task pendingRecovery=null;
@@ -302,7 +327,14 @@ partial class TV {
       if((wc||pd)&&!started&&Convert.ToInt32(state["width"])==0){
        await Task.Delay(180);continue;
       }
-      if((bool)state["error"])throw new IOException(direct?"系统视频无法播放此格式或地址，可尝试完整版":"官网未能播放该集");
+      if(direct&&(bool)state["error"]&&!started&&retryAnonymous&&streamError==null){
+       retryAnonymous=false;
+       // A public HLS host may opt in to anonymous cross-origin media loading.
+       if(testingDeck)Log("系统视频尝试匿名跨域 HLS");
+       await player.web.ExecuteScriptAsync("video.crossOrigin='anonymous';video.load();");
+       await Task.Delay(150);continue;
+      }
+      if((bool)state["error"])throw new IOException(direct?(streamError??"系统视频无法播放此格式或地址，可尝试完整版"):"官网未能播放该集");
       if(direct&&!started&&Convert.ToDouble(state["pos"])<=0){await Task.Delay(150);continue;}
       bool differentVideo=wasu&&Math.Abs(Convert.ToDouble(state["length"])-ep.OfficialSeconds)>5;
       if(differentVideo||started&&!live&&Convert.ToDouble(state["length"])<=0&&!(bool)state["end"]){

@@ -490,7 +490,7 @@ partial class TV {
    if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
    else if(ep.LocalFile==null){
     systemVideo=true;
-    await StartSystemVideo(ep,url,run);
+    await StartSystemVideo(ep,url,run,agent,referer);
     if(closed||generation!=run)return;
     if(!live&&!audioOnly)EnableComments(ep);
     if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");

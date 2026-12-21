@@ -57,6 +57,35 @@ partial class TV {
    return raw.Substring(0,split).Trim();
   }
  }
+ string headerFixture;
+ // Generate a silent test stream in the installed runtime. No downloads or third-party tools.
+ async Task<byte[]> HeaderSample(){
+  var page=new SiteParser(this);
+  try{
+   await page.Start(SystemOrigin);
+   await page.web.ExecuteScriptAsync(@"(()=>{
+    const c=document.createElement('canvas');c.width=160;c.height=90;
+    const ctx=c.getContext('2d'),stream=c.captureStream(15);
+    const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+    rec.ondataavailable=e=>{
+     const file=new FileReader();
+     file.onload=()=>window.sample=file.result.split(',')[1];
+     file.readAsDataURL(e.data);
+    };
+    let n=0;rec.start();
+    const tick=setInterval(()=>{
+     ctx.fillStyle='hsl('+(n*9)+' 80% 40%)';ctx.fillRect(0,0,160,90);
+     if(++n===35){clearInterval(tick);rec.stop();}
+    },65);
+   })()");
+   for(int k=0;k<90;k++){
+    await Task.Delay(100);
+    var text=await page.web.ExecuteScriptAsync("window.sample||null");
+    if(text!=null&&text.StartsWith("\""))return Convert.FromBase64String(text.Trim('"'));
+   }
+   throw new IOException("系统视频测试样片未生成");
+  }finally{page.Close();}
+ }
  async Task CheckPlaybackHeaders(){
   const string refUrl="https://example.org/live/";
   var src=new Source{Name="样例",UA="Test/1"};
@@ -85,10 +114,12 @@ partial class TV {
      inline.Any(x=>!x.InlineChannels||x.Channels.Count!=1)||inline[0].Channels[0].ChannelGroup!="央视频道")
    throw new IOException("内嵌直播列表、分组或去重错误");
   var saved=list;var savedQueue=liveQueue;bool previous=autoSwitch;var original=sources;
+  var webm=HasMpv?null:await HeaderSample();
   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
   server.Start();
   try{
-   string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/video.y4m";
+   string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+(webm==null?"/video.y4m":"/video.webm");
+   if(webm!=null)headerFixture=url;
    if(Media(url))throw new IOException("外部本机链接未被拒绝");
    var remote=inline.Select(x=>new Source{Name=x.Name,Url="https://example.org/feed.m3u",UA=x.Channels[0].UA,
     ChannelsUntil=DateTime.UtcNow.AddMinutes(1)}).ToList();
@@ -125,8 +156,11 @@ partial class TV {
       bool ok=match&&request.Contains("\r\nUser-Agent: Player 3.0\r\n");
       failed|=match&&request.Contains("\r\nUser-Agent: Player 2.0\r\n");
       using(var body=new MemoryStream()){
-       if(ok){WriteTestVideo(body);played=true;}
-       var reply=Encoding.ASCII.GetBytes("HTTP/1.1 "+(ok?"200 OK":"403 Forbidden")+"\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
+       if(ok){
+        if(webm==null)WriteTestVideo(body);else body.Write(webm,0,webm.Length);
+        played=true;
+       }
+       var reply=Encoding.ASCII.GetBytes("HTTP/1.1 "+(ok?"200 OK":"403 Forbidden")+"\r\n"+(webm!=null?"Content-Type: video/webm\r\n":"")+"Content-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
        try{
         await stream.WriteAsync(reply,0,reply.Length);
         if(ok)await stream.WriteAsync(body.GetBuffer(),0,(int)body.Length);
@@ -138,6 +172,6 @@ partial class TV {
     if(!failed||!played)throw new IOException("未验证同址不同参数切换");
     Log("PASS 内嵌频道搜索合并、主窗口实际发送两组不同请求头，首线路模拟 403 后跨列表同址切换出画");
    }finally{deck.Close();}
-  }finally{server.Stop();sources=original;list=saved;liveQueue=savedQueue;autoSwitch=previous;}
+  }finally{headerFixture=null;server.Stop();sources=original;list=saved;liveQueue=savedQueue;autoSwitch=previous;}
  }
 }
