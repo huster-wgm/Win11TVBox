@@ -47,6 +47,7 @@ public class Entry {
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
+ internal Entry[] DirectParts;
  public string ShareLink,IndexId;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
  internal string LocalFile,FolderPath;
@@ -265,12 +266,56 @@ partial class TV {
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
  }
  static Entry AddressEntry(string input,bool live){
-  string url=input.Trim();
-  if(url.Length>16384||!Media(url))return null;
+  string text=(input??"").Trim();
+  if(text.Length==0||text.Length>16384)return null;
+  // Only recognized provider URLs may be extracted from mixed clipboard text.
+  string url=text;
+  bool mixed=!Media(url);
+  if(mixed){
+   var links=Regex.Matches(text,@"https?://[^\s<>""'，。；、【】《》]+",RegexOptions.IgnoreCase);
+   if(links.Count!=1)return null;
+   url=links[0].Value.TrimEnd('）',')','。',',',';');
+   if(!Media(url))return null;
+  }
   var uri=new Uri(url);
   if(String.IsNullOrWhiteSpace(uri.Host))return null;
+  if(CanPreviewShare(url)){
+   if(mixed&&uri.Host=="pan.baidu.com"&&uri.Query==""){
+    var code=Regex.Match(text,@"(?:提取码|访问码)\s*[:：]?\s*([0-9a-zA-Z]{4})(?![0-9a-zA-Z])");
+    if(code.Success)url+="?pwd="+code.Groups[1].Value;
+   }
+   return new Entry{ShareLink=url,Title=uri.Host,DirectInput=true,Label="网盘预览"};
+  }
+  if(Regex.IsMatch(uri.Host,@"^(?:pan\.(?:quark\.cn|baidu\.com|xunlei\.com)|(?:drive|fast)\.uc\.cn|(?:www\.)?(?:alipan|aliyundrive)\.com)$")&&uri.AbsolutePath.StartsWith("/s/"))return null;
+  if(uri.Host=="www.bilibili.com"||uri.Host=="m.bilibili.com"||uri.Host=="bilibili.com"){
+   var video=Regex.Match(uri.AbsolutePath,@"^/video/(BV[0-9a-zA-Z]{10})/?$");
+   if(!uri.IsDefaultPort||!video.Success)return null;
+   string part=System.Web.HttpUtility.ParseQueryString(uri.Query)["p"]??"1";
+   if(!Regex.IsMatch(part,@"\A[1-9]\d{0,4}\z"))return null;
+   string bv=video.Groups[1].Value;
+   return new Entry{Title=bv,Label="B 站",BV=bv,Part=part,DirectInput=true,Url="https://www.bilibili.com/video/"+bv+"/?p="+part};
+  }
+  if(mixed)return null;
   return new Entry{Url=uri.AbsoluteUri,Title=uri.Host,Detail=live?"网络直播":"网络媒体",
    Label="打开链接",DirectInput=true,LiveInput=live};
+ }
+ static async Task<Entry> DirectVideo(Entry input){
+  var parts=(await Episodes(input)).ToArray();
+  var first=parts.FirstOrDefault(e=>e.Part==input.Part);
+  if(first==null)throw new IOException("未找到指定的 B 站分集。");
+  foreach(var ep in parts){ep.DirectInput=true;ep.DirectParts=parts;ep.Url=input.Url;}
+  return first;
+ }
+ async Task OpenInput(Entry entry){
+  int id=++playing,v=version;
+  if(entry.ShareLink!=null){await OpenSharePreview(entry);return;}
+  try{
+   if(entry.BV!=null){
+    status.Text="正在读取 B 站分集…";
+    entry=await DirectVideo(entry);
+   }
+   if(id==playing&&v==version&&activeDeck==null&&sharePage==null)await Watch(entry,false);
+  }catch(Exception ex){if(id==playing&&v==version)status.Text=ex.Message;}
  }
  async Task CheckAddressDialog(){
   await Task.Delay(300);
@@ -282,41 +327,67 @@ partial class TV {
    phone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if((string)phone.Content!="收起推送")throw new Exception("手机推送面板未展开");
    phone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-   input.Text="file:///c:/windows";
    var ok=children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>b.IsDefault);
+   var check=children.OfType<CheckBox>().Single();
+   input.Text="链接：https://pan.baidu.com/s/share_demo\r\n提取码：Ab12";
+   var copied=AddressEntry(input.Text,false);
+   if(!input.AcceptsReturn||copied==null||copied.ShareLink!="https://pan.baidu.com/s/share_demo?pwd=Ab12")throw new IOException("未保留多行分享提取码");
+   input.Text="https://pan.quark.cn/s/share_demo";
+   if(!Equals(ok.Content,"官网预览")||check.IsEnabled)throw new IOException("未识别网盘地址");
+   input.Text="https://www.bilibili.com/video/BV1234567890/?p=3";
+   if(!Equals(ok.Content,"播放")||check.IsEnabled||!children.OfType<TextBlock>().Last().Text.Contains("P3"))throw new IOException("未识别 B 站分集");
+   input.Text="https://example.org/test.m3u8";
+   if(!check.IsEnabled||!Equals(ok.Content,"播放"))throw new IOException("未恢复直链模式");
+   input.Text="file:///c:/windows";
    ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(!dialog.IsVisible||!children.OfType<TextBlock>().Last().Text.StartsWith("地址无效"))throw new Exception("没有拒绝本地路径");
    Log("PASS 打开链接窗口及输入校验");
   }finally{dialog.Close();}
  }
- void OpenAddress(string initial){
+ async void OpenAddress(string initial){
   var dialog=new Window{Title="打开链接",Owner=w,Resources=w.Resources,Width=550,SizeToContent=SizeToContent.Height,
    WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,
    Background=w.Background,Foreground=w.Foreground,FontFamily=w.FontFamily,FontSize=14,ShowInTaskbar=false};
   DarkTitle(dialog);
   var content=new StackPanel{Margin=new Thickness(24)};
   dialog.Content=content;
-  content.Children.Add(new TextBlock{Text="粘贴 HTTP 或 HTTPS 媒体直链",FontSize=18});
-  var input=new TextBox{Text=initial,MaxLength=16384,Padding=new Thickness(10),Margin=new Thickness(0,16,0,12),
+  content.Children.Add(new TextBlock{Text="粘贴媒体直链、网盘分享或 B 站视频地址",FontSize=18});
+  var input=new TextBox{Text=initial,MaxLength=16384,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MaxLines=4,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10),Margin=new Thickness(0,16,0,12),
    Foreground=w.Foreground,Background=selected,CaretBrush=w.Foreground,BorderThickness=new Thickness(0)};
   content.Children.Add(input);
   var live=new CheckBox{Content="直播流（无进度条）",Foreground=w.Foreground};
   content.Children.Add(live);
-  var hint=new TextBlock{Text="仅在本机打开，不保存链接，也不发往搜索源。",Margin=new Thickness(0,12,0,16)};
+  var hint=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,16)};
   content.Children.Add(hint);
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
   SetupPhone(dialog,content,actions,input,hint);
   var ok=new Button{Content="播放",Width=100,Background=selected,IsDefault=true};
   var cancel=new Button{Content="取消",Width=100,IsCancel=true,Margin=new Thickness(8,0,0,0)};
   actions.Children.Add(ok);actions.Children.Add(cancel);content.Children.Add(actions);
+  Action describe=()=>{
+   var value=AddressEntry(input.Text,false);
+   bool preview=value!=null&&value.ShareLink!=null;
+   bool bili=value!=null&&value.BV!=null;
+   live.IsEnabled=!preview&&!bili;
+   ok.Content=preview?"官网预览":"播放";
+   hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
+    bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
+    "链接不会发往搜索源。网盘分享和 B 站视频请使用完整 HTTPS 地址。";
+  };
+  input.TextChanged+=(s,e)=>describe();describe();
+  input.PreviewKeyDown+=(s,e)=>{
+   if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.None){
+    e.Handled=true;ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   }
+  };
   Entry entry=null;
   ok.Click+=(s,e)=>{
    entry=AddressEntry(input.Text,live.IsChecked==true);
-   if(entry==null){hint.Text="地址无效，请检查协议、主机名和空格。";input.Focus();return;}
+   if(entry==null){hint.Text="地址无效，请粘贴一条媒体直链、网盘分享或 B 站视频完整链接。";input.Focus();return;}
    dialog.DialogResult=true;
   };
   dialog.Loaded+=(s,e)=>{input.Focus();input.SelectAll();};
-  if(dialog.ShowDialog()==true)Play(entry);
+  if(dialog.ShowDialog()==true)await OpenInput(entry);
  }
  void ChangeTab(bool vod){
   if(sources.Count==0)return;

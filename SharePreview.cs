@@ -97,7 +97,12 @@ partial class TV {
    var button=ShareButton(rows.ItemContainerGenerator.ContainerFromIndex(0));
    if(button==null||!button.IsVisible)throw new IOException("缺少官网预览入口");
    var done=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-   await OpenSharePreview(entry,core=>{
+   var target=online?AddressEntry(await PushFixture(entry.ShareLink),false):entry;
+   if(online){
+    if(target==null||target.ShareLink!=entry.ShareLink)throw new IOException("分享地址传输错误");
+    rows.SelectedItem=entry;
+   }
+   await OpenSharePreview(target,core=>{
     core.IsMuted=true;
     core.NavigationCompleted+=(s,e)=>done.TrySetResult(e.HttpStatusCode);
     if(online)return;
@@ -150,18 +155,19 @@ partial class TV {
     CloseSharePreview();await Task.Delay(200);
     if(sharePage!=null||!Find<Grid>("libraryView").IsVisible)throw new IOException("快速返回失效");
    }
-   Log(online?"PASS 夸克公开分享页主窗口 HTTP 200 和返回，未操作文件或验证播放":"PASS 网盘域名校验、隐私模式、主窗口样片出画、弹窗拦截、返回和快速关闭");
+   Log(online?"PASS 夸克公开分享回环推送、主窗口 HTTP 200 和返回，未操作文件或验证播放":"PASS 网盘域名校验、隐私模式、主窗口样片出画、弹窗拦截、返回和快速关闭");
   }finally{
    CloseSharePreview();sub=oldSub;parent=oldParent;list=saved;loading=oldLoading;
    Find<TextBlock>("heading").Text=originalHeading;Filter();Adjust();
   }
  }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
-  if(sharePage!=null||activeDeck!=null||!CloudResults||parent==null||entry==null||!CanPreviewShare(entry.ShareLink)||!list.Contains(entry))return;
+  if(sharePage!=null||activeDeck!=null||entry==null||!CanPreviewShare(entry.ShareLink))return;
+  if(!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
   var address=new Uri(entry.ShareLink);
   var message=Find<TextBlock>("shareStatus");
   var prev=Find<Button>("sharePrev");
-  rows.SelectedItem=entry;
+  if(!entry.DirectInput)rows.SelectedItem=entry;
   previewEntry=entry;
   var page=sharePage=new WebView2{AllowExternalDrop=false};
   Find<Grid>("libraryView").Visibility=Visibility.Collapsed;

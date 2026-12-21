@@ -80,11 +80,11 @@ partial class TV {
   }
   const string form=@"<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
 <title>WinTVBox 手机推送</title><style>body{color:#ecf1f8;background:#111317;font:16px system-ui;max-width:30rem;margin:10vh auto;padding:1.4rem}
-label{display:block;margin-top:1.4rem}input,button{width:100%;box-sizing:border-box;font:inherit;border-radius:.6rem;padding:.85rem;margin-top:.5rem;color:inherit;background:#212731;border:1px solid #495261}
+label{display:block;margin-top:1.4rem}input,textarea,button{width:100%;box-sizing:border-box;font:inherit;border-radius:.6rem;padding:.85rem;margin-top:.5rem;color:inherit;background:#212731;border:1px solid #495261}
 button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
 <h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
 <form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
-<label>媒体直链<input type=url name=url required maxlength=16384 placeholder='https://'></label><button>发送链接</button></form></html>";
+<label>媒体直链、公开网盘分享或 B 站视频<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
   static void Reply(Stream stream,string status,string body){
    var data=Encoding.UTF8.GetBytes(body);
    var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");
@@ -119,11 +119,12 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    while(n<size){int read=stream.Read(body,n,size-n);if(read==0)return null;n+=read;}
    var values=System.Web.HttpUtility.ParseQueryString(Encoding.UTF8.GetString(body));
    string url=(values["url"]??"").Trim();
-   if(values["code"]!=Pin||AddressEntry(url,false)==null){
-    Reply(stream,"400 Bad Request","接收码或媒体地址无效，请返回重试。");return null;
+   var entry=values["code"]==Pin?AddressEntry(url,false):null;
+   if(entry==null){
+    Reply(stream,"400 Bad Request","接收码或链接无效，请返回重试。");return null;
    }
-   Reply(stream,"200 OK","发送成功。请在电脑上核对地址，再点击播放。");
-   return url;
+   Reply(stream,"200 OK","发送成功。请在电脑上核对地址，再确认播放或预览。");
+   return entry.ShareLink??(entry.BV!=null?entry.Url:url);
   }
  }
  void SetupPhone(Window dialog,StackPanel content,StackPanel actions,TextBox input,TextBlock hint){
@@ -167,9 +168,38 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
     stop();
     if(url==null){hint.Text="接收已结束，请重新开启。";return;}
     input.Text=url;input.Focus();input.SelectAll();
-    hint.Text="已收到链接，请核对地址和直播选项，确认后点击播放。";
+    hint.Text="已收到链接。请核对上方地址，确认后再播放或预览。";
    }catch(Exception){stop();hint.Text="无法在该地址接收，请检查网络或更换地址。";}
   };
+ }
+ static async Task<string> PushFixture(string value){
+  using(var receiver=new PhoneReceiver(IPAddress.Loopback))
+  using(var httpTest=new HttpClient(new HttpClientHandler{UseProxy=false}){Timeout=TimeSpan.FromSeconds(5)})
+  using(var form=new FormUrlEncodedContent(new Dictionary<string,string>{{"url",value},{"code",receiver.Pin}}))
+  using(var sent=await httpTest.PostAsync(receiver.Address+"/send",form)){
+   if(!sent.IsSuccessStatusCode)throw new IOException("推送未接收已识别链接");
+   return await receiver.Result;
+  }
+ }
+ async Task CheckBiliInput(){
+  var saved=list;
+  var source=new Source{Category="search",Url="人教版1年级语文"};
+  source.BiliChoice["duration"]="4";
+  var results=await Catalog(source,1);
+  foreach(var film in results.Take(6)){
+   var url=await PushFixture("【公开课程】 https://www.bilibili.com/video/"+film.BV+"/?p=2&from=test");
+   var input=AddressEntry(url,false);
+   if(input==null||input.BV!=film.BV||input.Part!="2"||input.Url.Contains("from="))throw new IOException("未保留视频和分集");
+   Entry part;
+   try{part=await DirectVideo(input);}catch(Exception){continue;}
+   if(part.DirectParts[1]!=part||part.Part!="2")throw new IOException("没有选中指定的分集");
+   try{await Watch(part,true);}
+   catch(Exception ex){Log("B 站推送试播 "+ex.Message);continue;}
+   if(list!=saved||activeDeck!=null)throw new IOException("推送后未恢复列表");
+   Log("PASS B 站多分集链接回环推送，第 2 集原窗口实播，队列 "+part.DirectParts.Length+" 项，原列表已保留");
+   return;
+  }
+  throw new IOException("未验证 B 站链接第二集");
  }
  static async Task CheckPhone(){
   using(var httpTest=new HttpClient(new HttpClientHandler{UseProxy=false}){Timeout=TimeSpan.FromSeconds(4)})
@@ -189,6 +219,13 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    var endpoint=new IPEndPoint(IPAddress.Loopback,new Uri(receiver.Address).Port);
    if(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Contains(endpoint))throw new Exception("接收后仍在监听");
   }
+  string shared=await PushFixture("链接：https://pan.baidu.com/s/share_demo\n提取码：Ab12");
+  var cloud=AddressEntry(shared,true);
+  if(shared!="https://pan.baidu.com/s/share_demo?pwd=Ab12"||cloud.ShareLink!=shared||cloud.Url!=null||cloud.LiveInput||
+     AddressEntry("https://pan.baidu.com/s/a https://pan.quark.cn/s/b",false)!=null||
+     AddressEntry("https://pan.quark.cn/s/id?redirect=other",false)!=null||
+     AddressEntry("https://www.bilibili.com/video/BV1234567890?p=0",false)!=null)throw new IOException("分享推送校验失败");
+  Log("PASS 网盘分享、提取码、重复地址和非法参数校验");
   using(var timed=new PhoneReceiver(IPAddress.Loopback,100)){
    if(await timed.Result!=null)throw new Exception("自动关闭失败");
   }

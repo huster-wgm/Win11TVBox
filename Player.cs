@@ -45,7 +45,7 @@ partial class TV {
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(Lessons(ep.Site)||Music(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
-   if(ep.DirectInput)queue=pool=new[]{ep};
+   if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=owner.w;
    view=(DockPanel)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
@@ -410,7 +410,7 @@ partial class TV {
    if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
     AssertEmbedded();
-    if((ep.Cid!=null||ep.EP!=null)&&queue.Length!=tv.list.Count)throw new Exception("B 站队列未包含全部分集");
+    if((ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");
     if(Music(ep.Site)){
      if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
      Capture(win,"music-player.png");

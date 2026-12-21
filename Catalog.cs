@@ -113,6 +113,7 @@ partial class TV {
     if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
+    if(name=="分集推送"){await CheckBiliInput();continue;}
     if(name=="推送"){await CheckPhone();continue;}
     if(name=="直链"){
      if(AddressEntry("file:///c:/windows",false)!=null||AddressEntry("http://localhost/a",false)!=null||
