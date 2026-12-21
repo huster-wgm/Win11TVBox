@@ -50,6 +50,10 @@ partial class TV {
  }
  void ReadSections(Source provider){
   sections=new List<Source>{provider};
+  if(Pd(provider.Site)){
+   sections.Add(new Source{Name=provider.Name,Site=provider.Site,Section="追剧周表",Category="catalogCategory",Url="week"});
+   return;
+  }
   if(provider.Site!=null&&provider.Site.Key=="糯米"){
    // Older home snapshots only contain the five top-level sections.
    sections.AddRange(NuomiTypes.Select(x=>new Source{Name=provider.Name,Site=provider.Site,

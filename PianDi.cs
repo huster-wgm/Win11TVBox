@@ -35,38 +35,127 @@ partial class TV {
   if(more)rows.at(-1).scrollIntoView();
   return {films,done:document.body.innerText.includes('已加载今日推荐')};
  })()";
- async Task<List<Entry>> PdLoad(Catalog site,CancellationToken stop){
+ const string pdWeek=@"(()=>{
+  "+pdStay+@"
+  if(location.pathname==='/'&&document.querySelector('a.home-feed-card-link')){
+   if(!window.pdPending){window.pdPending=true;setTimeout(()=>location.assign('/updates'),180);}
+   return null;
+  }
+  if(location.pathname!='/updates')return null;
+  const days=[...document.querySelectorAll('button.watch-calendar-page-day')];
+  if(days.length!==7)return null;
+  const n=window.pdDay||0;
+  if(days[n].getAttribute('aria-selected')!=='true'){days[n].click();return null;}
+  const rows=[...document.querySelectorAll('a.watch-calendar-page-item-link')];
+  const total=days[n].innerText.match(/(\d+)\s*部/);
+  if(!total)return null;
+  if(rows.length<Number(total[1])){
+   const more=[...document.querySelectorAll('button')].find(x=>x.innerText.startsWith('加载更多'));
+   if(more&&!more.disabled)more.click();
+   return null;
+  }
+  if(rows.length!==Number(total[1]))return null;
+  const films=rows.map(x=>({path:x.pathname,title:x.querySelector('h3')?.textContent.trim()||'',
+   pic:x.querySelector('img')?.src||'',note:x.querySelector('.calendar-card-update')?.textContent.trim()||'',
+   meta:x.querySelector('.calendar-card-meta')?.innerText.replace(/\s+/g,' ')||''}));
+  const done=n===6;
+  if(!done){window.pdDay=n+1;days[n+1].click();}
+  return {films,done};
+ })()";
+ static List<Entry> PdRows(Catalog site,IEnumerable<D> input){
+  var rows=new List<Entry>();var seen=new HashSet<string>();
+  foreach(var row in input){
+   string path=Read(row,"path"),title=Read(row,"title"),meta=Read(row,"meta"),pic=Read(row,"pic");
+   if(!PdPath(path)||title==""||title.Length>200||!seen.Add(path))continue;
+   rows.Add(new Entry{Title=title,Site=site,Label=site.Name,FilmId=path,Year=YearOf(Read(row,"year",meta)),
+    Image=Media(pic)&&pic.StartsWith("https://")&&pic.Length<2048?pic:null,Detail=(Read(row,"note")+"  "+meta).Trim()});
+  }
+  return rows;
+ }
+ static string PdCache(bool week){return week?"piandi-week.json":"piandi-today.json";}
+ static List<Entry> PdSaved(Catalog site,bool week){
+  string text=CachedText(PdCache(week),60);
+  if(text!=null)try{
+   var doc=Json(text);
+   if(Read(doc,"date")==DateTime.UtcNow.AddHours(8).ToString("yyyyMMdd")){
+    var rows=PdRows(site,Items(doc,"films"));
+    if(rows.Count>0)return rows;
+   }
+  }catch(ArgumentException){}catch(InvalidOperationException){}
+  return null;
+ }
+ async Task<List<Entry>> PdLoad(Catalog site,bool week,CancellationToken stop){
+  var saved=pdCold?null:PdSaved(site,week);
+  if(saved!=null)return saved;
   var parser=new SiteParser(this);
   try{
    await parser.Start(PdRoot);stop.ThrowIfCancellationRequested();
-   parser.web.CoreWebView2.Navigate(PdRoot+"/");
-   D data=null;int last=0,idle=0;
-   for(int n=0;n<48;n++){
-    await Task.Delay(210,stop);
-    var json=await PdScript(parser,pdCards,stop);
+   parser.web.CoreWebView2.Navigate(PdRoot+(week?"/updates":"/"));
+   var films=new List<D>();int idle=0,days=0;bool complete=false;
+   for(int n=0;n<(week?270:48);n++){
+    await Task.Delay(week?55:210,stop);
+    var json=await PdScript(parser,week?pdWeek:pdCards,stop);
     if(json=="null")continue;
     var current=Json(json);
-    int count=Items(current,"films").Count();
-    if(count>last){last=count;idle=0;data=current;}
-    if(Read(current,"done")=="True"||++idle>9||count>300)break;
+    var batch=Items(current,"films").ToList();
+    if(week){days++;films.AddRange(batch);}
+    else if(batch.Count>films.Count){films=batch;idle=0;}
+    else if(++idle>9)break;
+    if(Read(current,"done")=="True"){complete=!week||days==7;break;}
+    if(films.Count>1500)break;
    }
-   if(data==null)throw new IOException("片帝推荐暂无响应");
-   var rows=new List<Entry>();var seen=new HashSet<string>();
-   foreach(var row in Items(data,"films")){
-    string path=Read(row,"path"),title=Read(row,"title"),meta=Read(row,"meta"),pic=Read(row,"pic");
-    if(!PdPath(path)||!seen.Add(path)||title==""||title.Length>200)continue;
-    rows.Add(new Entry{Title=title,Site=site,Label=site.Name,FilmId=path,Year=YearOf(meta),
-     Image=Media(pic)&&pic.StartsWith("https://")&&pic.Length<2048?pic:null,Detail=(Read(row,"note")+"  "+meta).Trim()});
+   var rows=PdRows(site,films);
+   if(week&&!complete)throw new IOException("片帝周表未加载完整，请稍后重试");
+   if(rows.Count==0)throw new IOException(week?"片帝周表暂无响应":"片帝推荐暂无响应");
+   if(complete&&rows.Count<=1500){
+    var clean=rows.Select(x=>new{path=x.FilmId,title=x.Title,pic=x.Image??"",note=x.Detail,year=x.Year});
+    string text=new JavaScriptSerializer().Serialize(new{date=DateTime.UtcNow.AddHours(8).ToString("yyyyMMdd"),films=clean});
+    if(text.Length<1500000)SaveText(PdCache(week),text);
    }
-   if(rows.Count==0)throw new IOException("片帝未返回有效推荐片目");
-   return SaveWeb(site,"recommendations",rows);
+   return rows;
   }finally{parser.Close();}
  }
- async Task<List<Entry>> PdPage(Source src,int page,CancellationToken stop){
+ // A shared public calendar contains no search terms. One bounded refresh serves concurrent queries.
+ Task<List<Entry>> pdRefresh;
+ Catalog pdRefreshSite;
+ async Task<List<Entry>> PdCalendar(Catalog site){
+  try{
+   using(var limit=new CancellationTokenSource(22000))
+    return await PdLoad(site,true,limit.Token);
+  }catch(Exception){return null;}
+ }
+ async Task<List<Entry>> PdWeekRows(Catalog site,CancellationToken stop){
+  if(pdRefreshSite!=site||pdRefresh==null||pdRefresh.IsCompleted){
+   pdRefreshSite=site;pdRefresh=PdCalendar(site);
+  }
+  var work=pdRefresh;
+  if(!work.IsCompleted&&stop.CanBeCanceled){
+   var canceled=new TaskCompletionSource<bool>();
+   using(stop.Register(()=>canceled.TrySetResult(true)))await Task.WhenAny(work,canceled.Task);
+  }
   stop.ThrowIfCancellationRequested();
-  var all=RecallWeb(src.Site,"recommendations")??await PdLoad(src.Site,stop);
+  var rows=await work;
+  if(rows==null)throw new IOException("追剧周表暂不可用，请稍后刷新");
+  return rows.Select(x=>x.CopyWebRow()).ToList();
+ }
+ async Task<List<Entry>> PdPage(Source src,int page,CancellationToken stop,Action<List<Entry>> preview=null){
+  stop.ThrowIfCancellationRequested();
   bool search=src.Category=="catalogSearch";
-  if(search)all=all.Where(x=>Canon(x.Title).Contains(Canon(src.Url))).ToList();
+  List<Entry> all;
+  if(search){
+   var today=PdLoad(src.Site,false,stop);var week=PdWeekRows(src.Site,stop);
+   string term=Canon(src.Url);
+   if(preview!=null&&page==1&&await Task.WhenAny(today,week)==today&&!week.IsCompleted&&today.Status==TaskStatus.RanToCompletion){
+    var early=today.Result.Where(x=>Canon(x.Title).Contains(term)).Take(30).ToList();
+    if(early.Count>0&&!stop.IsCancellationRequested)preview(early);
+   }
+   try{await Task.WhenAll(today,week);}catch{
+    stop.ThrowIfCancellationRequested();
+    if(today.IsFaulted&&week.IsFaulted)throw;
+   }
+   all=new[]{today,week}.Where(t=>t.Status==TaskStatus.RanToCompletion).SelectMany(t=>t.Result)
+    .Where(x=>Canon(x.Title).Contains(term)).GroupBy(x=>x.FilmId).Select(g=>g.First()).ToList();
+  }else all=src.Category=="catalogCategory"?await PdWeekRows(src.Site,stop):await PdLoad(src.Site,false,stop);
   const int size=30;
   var rows=all.Skip((page-1)*size).Take(size).ToList();
   foreach(var item in rows)item.LastPage=(all.Count+size-1)/size;
@@ -186,7 +275,53 @@ partial class TV {
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
  }
+ bool pdCold;
+ async Task CheckPdCold(){
+  var site=sources.Single(x=>Pd(x.Site)).Site;
+  var timer=Stopwatch.StartNew();
+  pdCold=true;
+  try{
+   Entry early=null;
+   var found=await PdPage(new Source{Site=site,Category="catalogSearch",Url="仙逆"},1,CancellationToken.None,rows=>{
+    early=rows.FirstOrDefault(x=>x.Title=="仙逆");
+    Log("推荐先行返回 "+timer.ElapsedMilliseconds+"ms");
+   });
+   if(early==null||!found.Contains(early)||found.Select(x=>x.FilmId).Distinct().Count()!=found.Count||PdSaved(site,true)==null)
+    throw new IOException("片帝分阶段检索或去重未通过");
+   Log("PASS 片帝无缓存检索，完成 "+timer.ElapsedMilliseconds+"ms");
+  }finally{pdCold=false;}
+ }
  async Task CheckPianDi(){
+  if(Environment.GetCommandLineArgs().Contains("片帝日历")){
+   var site=sources.Single(x=>Pd(x.Site)).Site;
+   var watch=Stopwatch.StartNew();
+   var week=await PdLoad(site,true,CancellationToken.None);
+   Log("周表 "+week.Count+" 部 "+watch.ElapsedMilliseconds+"ms 缓存 "+(PdSaved(site,true)!=null));
+   var today=await PdLoad(site,false,CancellationToken.None);
+   var extra=week.Where(f=>!today.Any(e=>e.Title==f.Title)).ToList();
+   Log("推荐 "+today.Count+" 周表新增 "+extra.Count+" "+String.Join("、",extra.Take(8).Select(x=>x.Title)));
+   if(PdSaved(site,true)==null||extra.Count==0)throw new IOException("周表未完整缓存");
+   ChangeTab(true);nav.SelectedItem=sources.Single(x=>x.Site==site);await WaitShelf();
+   SelectSection(sections.Single(x=>x.Url=="week"));await WaitShelf();
+   if(list.First().FilmId!=week.First().FilmId||!HasNextPage(list,1))throw new IOException("周表分类错误");
+   await Task.Delay(1100);Capture(w,"pdweek.png");
+   TurnPage(1);await WaitShelf();
+   if(page!=2||list.First().FilmId!=week[30].FilmId)throw new IOException("周表翻页异常");
+   Log("PASS 周表分类、翻页");
+   var target=extra.First();
+   watch.Restart();
+   var found=await NativePage(new Source{Site=site,Category="catalogSearch",Url=target.Title},1);
+   var hit=found.Single(x=>x.FilmId==target.FilmId);
+   Log("检索 "+hit.Title+" "+watch.ElapsedMilliseconds+"ms");
+   sub=new Source{Category="all",Name=hit.Title,Url=hit.Title};parent=null;loading=true;page=1;
+   await SearchAll(sub,1,++version);
+   if(!list.SelectMany(x=>x.Versions??new[]{x}).Any(x=>x.Site==site&&x.FilmId==hit.FilmId))throw new IOException("周表未加入统一搜索");
+   Log("PASS 周表统一搜索 "+status.Text);
+   list=await ReadFilm(hit);Log("周表 "+hit.Title+" "+list.Count+" 集");
+   await Watch(list.First(),true);
+   Log("PASS 周表新增片目原窗实播");
+   return;
+  }
   var src=sources.Single(x=>Pd(x.Site));
   if(PdPath("/player/av_../../bad")||PdPath("/player/av_hello?url=elsewhere"))throw new IOException("片帝地址校验失败");
   var timer=Stopwatch.StartNew();
