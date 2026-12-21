@@ -75,7 +75,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public int Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
+  public int FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites){
   var plan=new ImportPlan();
@@ -88,6 +88,16 @@ partial class TV {
    if(name=="")name=key;
    var api=Read(site,"api").Trim();
    string type=Read(site,"type"),rule,reason=null;
+   if(type=="3"&&name!=""){
+    var links=DeclaredFeeds(address,api,site).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
+    if(links.Length>0){
+     int before=plan.Feeds.Count;
+     var info=links.Select(link=>RegisterFeed(plan,used,urls,site,name,FeedFormat(link),link)).ToArray();
+     if(plan.Feeds.Count>before)plan.FeedRows++;
+     plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
+     continue;
+    }
+   }
    if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
     reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);
    else if(type=="3"&&(api=="csp_DouDouGuard"||api=="csp_DouDou")){
@@ -160,17 +170,9 @@ partial class TV {
    }
    else if(reason!=null)plan.Mapped++;
    else if(type=="0"||type=="1"||type=="4"){
-    string link=AbsoluteUrl(address,api);
-    if(link==""||api.StartsWith("csp_")||name=="")reason="地址或名称无效";
-    else if(!urls.Add(link))reason="重复接口，已合并";
-    else{
-     string label=name;
-     for(int n=2;!used.Add(label);n++)label=name+" ("+n+")";
-     var item=new Catalog{Key=FileKey(type+"|"+link),Name=label,Api=link,Format=type,
-      Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
-     plan.Feeds.Add(item);
-     reason=(type=="0"?"XML":type=="1"?"JSON":"T4")+" 接口 · "+(item.Searchable?"参与搜索":"仅浏览");
-    }
+    int before=plan.Feeds.Count;
+    reason=RegisterFeed(plan,used,urls,site,name,type,api.StartsWith("csp_")?"":AbsoluteUrl(address,api));
+    if(plan.Feeds.Count>before)plan.FeedRows++;
    }else{
     plan.Unsupported++;
     reason=api.StartsWith("csp_")?"需要插件 · "+api:type=="3"?"需要脚本引擎":"未支持的类型 "+type;
