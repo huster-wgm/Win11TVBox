@@ -112,8 +112,8 @@ partial class TV {
    };
    strip.Children.Add(route);return;
   }
-  if(parent!=null||categories.Count==0||!OnPlugin||sub!=null&&sub.Category!="pluginCategory"){
-   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null&&sub.Url!=null?"搜索结果":OnPlugin?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+  if(parent!=null||categories.Count==0||!OnCatalog||sub!=null&&sub.Category!="catalogCategory"){
+   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null&&sub.Url!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
   double space=rows.ActualWidth-210;
@@ -145,7 +145,7 @@ partial class TV {
    candidates=list.Where(x=>x.Label==line).ToList();
   }else line=null;
   if(sub==null&&parent==null)categories=list.Where(x=>x.TypeId!=null).ToList();
-  bool shortcuts=OnPlugin&&parent==null&&categories.Count>0&&(sub==null||sub.Category=="pluginCategory");
+  bool shortcuts=OnCatalog&&parent==null&&categories.Count>0&&(sub==null||sub.Category=="catalogCategory");
   if(shortcuts&&list.Any(x=>x.FilmId!=null))candidates=list.Where(x=>x.TypeId==null).ToList();
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();

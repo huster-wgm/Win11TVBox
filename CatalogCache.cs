@@ -45,11 +45,11 @@ partial class TV {
   try{SaveText("rabbit.txt",Encoding.UTF8.GetString(await Get(url)));}
   catch(Exception){ /* optional provider; keep built-in categories */ }
  }
- static string HomeKey(Plugin site){
+ static string HomeKey(Catalog site){
   // Keys come from the built-in provider list, never from a remote path.
-  return (site.Native?"native-v1-home-":"home-")+site.Key+".json";
+  return "native-v1-home-"+site.Key+".json";
  }
- static List<Entry> CachedHome(Plugin site){
+ static List<Entry> CachedHome(Catalog site){
   var text=CachedText(HomeKey(site),1440);
   if(text==null)return null;
   try{
@@ -59,14 +59,14 @@ partial class TV {
    return items.Count>0?items:null;
   }catch(Exception){return null;}
  }
- static void RememberHome(Plugin site,List<Entry> data){
+ static void RememberHome(Catalog site,List<Entry> data){
   if(data.Count==0)return;
   var rows=data.Take(160).Select(e=>new{title=e.Title,label=e.Label,detail=e.Detail,image=e.Image,film=e.FilmId,type=e.TypeId,year=e.Year}).ToArray();
   SaveText(HomeKey(site),new JavaScriptSerializer().Serialize(new{items=rows}));
  }
  async Task UpdateHome(Source src,int id){
   try{
-   var updated=await PluginLoad(src,1);
+   var updated=await NativePage(src,1);
    if(updated.Count==0||id!=version||parent!=null)return;
    RememberHome(src.Site,updated);
    // Never move a poster out from under a click. Use this snapshot next time.

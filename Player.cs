@@ -192,11 +192,11 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   string url=ep.PlayId!=null?await PluginStream(ep):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
+   string url=ep.PlayId!=null?DirectStream(ep):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
    if(closed||generation!=run)return;
    string name="WinTVBox-"+Guid.NewGuid().ToString("N");
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string args="--no-config --load-scripts=no --no-ytdl --no-osc --no-input-default-bindings --no-input-vo-keyboard --no-input-cursor --no-load-unsafe-playlists --autoload-files=no --idle=yes --network-timeout=15 "+(ep.LibPath!=null?"--referrer=https://www.libvio.pw/ ":ep.EP!=null||ep.Cid!=null?"--referrer=https://www.bilibili.com/ ":ep.Ref!=null?"--referrer="+ep.Ref+" ":"")+(ep.UA==null?"":"--user-agent=\""+ep.UA+"\" ")+"--wid="+panel.Handle.ToInt64()+" --input-ipc-server=\\\\.\\pipe\\"+name+" --volume="+(int)volume.Value+(test||muted?" --mute=yes ":" ");
+   string args="--no-config --load-scripts=no --no-ytdl --no-osc --no-input-default-bindings --no-input-vo-keyboard --no-input-cursor --no-load-unsafe-playlists --autoload-files=no --idle=yes --network-timeout=15 "+(ep.LibPath!=null?"--referrer=https://www.libvio.pw/ ":ep.EP!=null||ep.Cid!=null?"--referrer=https://www.bilibili.com/ ":"")+(ep.UA==null?"":"--user-agent=\""+ep.UA+"\" ")+"--wid="+panel.Handle.ToInt64()+" --input-ipc-server=\\\\.\\pipe\\"+name+" --volume="+(int)volume.Value+(test||muted?" --mute=yes ":" ");
    mpv=Process.Start(new ProcessStartInfo(Path.Combine(root,"mpv.exe"),args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root});
    var client=pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.Asynchronous);
    await Task.Run(()=>client.Connect(10000));if(closed||run!=generation)return;
@@ -205,12 +205,6 @@ partial class TV {
    Send("request_log_messages","warn");
    if(rate!=0)Send("set_property","speed",rates[rate]);
    int id=0;foreach(var key in new[]{"duration","width","height","pause","mute","time-pos"})Send("observe_property",++id,key);
-   if(ep.AcceptAll||ep.Icy){
-    var headers=new System.Collections.Generic.List<string>();
-    if(ep.AcceptAll)headers.Add("Accept: */*");
-    if(ep.Icy)headers.Add("Icy-MetaData: 1");
-    Send("set_property","http-header-fields",headers);
-   }
    Send("loadfile",url,"replace");
    var playback=opened.Task;
    if(await Task.WhenAny(playback,reading,Task.Delay(tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
@@ -241,16 +235,10 @@ partial class TV {
     await Task.Delay(150);
    }
   }
-  public async Task VerifyNext(){
-   if(current+1>=queue.Length)return;
-   current++;
-   await Start(true);
-   Log("PASS next "+queue[current].Title);
-  }
   public void Close(){if(!closed)win.Close();}
  }
  async Task Watch(Entry ep,bool test){
   var deck=new Deck(this,ep,test);
-  try{await deck.Start(test);if(test&&ep.Site!=null&&ep.Site.Name=="糯米")await deck.VerifyNext();}catch(OperationCanceledException){if(test)throw;}catch{deck.Close();throw;}finally{if(test)deck.Close();}
+  try{await deck.Start(test);}catch(OperationCanceledException){if(test)throw;}catch{deck.Close();throw;}finally{if(test)deck.Close();}
  }
 }

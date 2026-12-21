@@ -1,0 +1,92 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using D=System.Collections.Generic.Dictionary<string,object>;
+partial class TV {
+ bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
+
+ static string CatalogHint(Catalog site){
+  return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
+ }
+ void AddCatalogs(){
+  int index=0;
+  foreach(string key in new[]{"光影","热播","奶酪","韩迷"}){
+   var site=new Catalog{Key=key,Name=key};
+   sources.Insert(index++,new Source{Site=site,Name=key,Category="catalog"});
+  }
+ }
+ static List<Entry> CatalogFilms(Catalog site,D data){
+  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
+ }
+
+ static List<Entry> ParseEpisodes(Entry film,D detail){
+  if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可供 mpv 播放的分集。");
+  var title=Read(detail,"vod_name").Trim();
+  var year=YearOf(Read(detail,"vod_year"));
+  if(title=="")title=film.Title;
+  if(year=="")year=film.Year;
+  var split=new[]{"$$$"};
+  var flags=Read(detail,"vod_play_from").Split(split,StringSplitOptions.None);
+  var lines=Read(detail,"vod_play_url").Split(split,StringSplitOptions.None);
+  var entries=new List<Entry>();
+  for(int i=0;i<lines.Length;i++){
+   var flag=i<flags.Length?flags[i]:"";
+   foreach(var pair in lines[i].Split('#')){
+    if(String.IsNullOrWhiteSpace(pair))continue;
+    int cut=pair.IndexOf('$');entries.Add(new Entry{Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
+   }
+  }
+  return entries;
+ }
+
+ static string DirectStream(Entry ep){
+  if(!Hls(ep.PlayId))throw new Exception("不是 HLS 地址");
+  return new Uri(ep.PlayId).AbsoluteUri;
+ }
+ async Task VerifySources(string[] names){
+  await Config();
+  if(names.Length==0)names=sources.Where(x=>x.Site!=null).Select(x=>x.Site.Name).ToArray();
+  foreach(var request in names){
+   var fields=request.Split(new[]{'='},2);string name=fields[0];
+   try{
+    if(name=="双向换源"){await CheckPair();continue;}
+    if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="直播"){
+     list=await Load(sources.First(x=>x.Category==null),1);
+     await Watch(list.First(),true);continue;
+    }
+    var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
+    Log(name+" Windows C#");
+    if(fields.Length==2){
+     var timer=Stopwatch.StartNew();
+     var hits=await NativePage(new Source{Site=src.Site,Category="catalogSearch",Url=fields[1]},1);
+     Log(name+" 搜索 "+timer.ElapsedMilliseconds+"ms");timer.Restart();
+     var selected=hits.FirstOrDefault(x=>Canon(x.Title)==Canon(fields[1]))??hits.FirstOrDefault();
+     if(selected==null)throw new Exception("未检索到影片");
+     list=await ReadFilm(selected);Log("分集 "+timer.ElapsedMilliseconds+"ms");
+     Log(name+" 搜索 "+hits.Count+" 项   "+selected.Title+"  分集 "+list.Count);
+     bool ok=false;
+     foreach(var item in list.GroupBy(x=>x.Label).Select(x=>x.First()).Take(4)){
+      try{await Watch(item,true);ok=true;Log("PASS "+name+" "+selected.Title+" "+item.Title+" "+item.Label);}
+      catch(Exception err){Log(name+" "+item.Label+" "+err.Message);}
+     }
+     if(!ok)throw new Exception("没有通过实播的线路");
+     continue;
+    }
+    var home=await NativePage(src,1);
+    var films=home.Where(x=>x.FilmId!=null).ToList();
+    Log(name+" categories="+home.Count(x=>x.TypeId!=null)+" recommendations="+films.Count);
+    if(films.Count==0&&home.Count>0)films=await NativePage(new Source{Site=src.Site,Category="catalogCategory",Url=home[0].TypeId},1);
+    if(films.Count==0)films=await NativePage(new Source{Site=src.Site,Category="catalogSearch",Url="信号"},1);
+    var film=films.First();
+    list=await NativeEpisodes(film);
+    Log(name+" "+film.Title+" items="+list.Count);
+    var ep=list.First();
+    await Watch(ep,true);
+    Log("PASS "+name+" "+film.Title+" "+ep.Title);
+   }catch(Exception ex){Log("FAIL "+name+" "+ex.Message);}
+  }
+ }
+}

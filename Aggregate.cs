@@ -51,10 +51,9 @@ partial class TV {
   const string movie="^(正片|HD|HD中字|HD国语|HD高清|高清|全集|集1|1080P|蓝光)$";
   return a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
- static bool IsLegacy(string key){return key=="瓜子"||key=="文采"||key=="厂长";}
  IEnumerable<Source> Providers(string term,bool bili){
-  foreach(var s in sources.Where(x=>x.Site!=null&&(x.Site.Verified||bili&&IsLegacy(x.Site.Key))).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
-   yield return new Source{Category="pluginSearch",Site=s.Site,Url=term,Name=s.Site.Name};
+  foreach(var s in sources.Where(x=>x.Site!=null).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
+   yield return new Source{Category="catalogSearch",Site=s.Site,Url=term,Name=s.Site.Name};
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
   if(bili)yield return new Source{Category="search",Name="B 站",Url=term};
  }
@@ -90,33 +89,10 @@ partial class TV {
    list=GroupFilms(providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList(),src.Url);
    Filter(true);
   };
-  var plugins=providers.Where(x=>x.Site!=null&&!x.Site.Native).ToDictionary(x=>x.Site.Key);
-  Func<Task> android=async ()=>{
-   if(plugins.Count==0)return;
-   var jobs=plugins.Values.Select(x=>new{key=x.Site.Key,ext=x.Site.Ext,op="search",id=x.Url,page=p.ToString()}).ToArray();
-   try{
-    await HostRequest("全源搜索",new{op="stream",jobs},reply=>{
-     Source provider;object raw;
-     if(stale()||!plugins.TryGetValue(Read(reply,"key"),out provider))return;
-     reply.TryGetValue("data",out raw);
-     var data=raw as Dictionary<string,object>;
-     try{publish(provider,data==null?null:PluginFilms(provider.Site,data));}catch(Exception){publish(provider,null);}
-    });
-   }catch(Exception){}
-  };
   Func<Source,Task> other=async provider=>{
    try{publish(provider,await Load(provider,p));}catch(Exception){publish(provider,null);}
   };
-  var tasks=new List<Task>{android()};
-  tasks.AddRange(providers.Where(x=>x.Site==null||x.Site.Native).Select(other));
-  var all=Task.WhenAll(tasks);
-  await Task.WhenAny(all,Task.Delay(12000));
-  if(!stale()&&plugins.Count>0&&!plugins.Values.Any(x=>completed.Contains(x.Name))&&!tasks[0].IsCompleted){
-   // A cold emulator can take longer than the normal network deadline.
-   // Leave the native results interactive while its first search is running.
-   loading=false;Filter(true);status.Text="Windows 结果已返回，等待 Android 插件启动…";
-   await tasks[0];
-  }
+  await Task.WhenAny(Task.WhenAll(providers.Select(other)),Task.Delay(12000));
   if(stale())return;
   ended=true;loading=false;
   Find<Button>("next").IsEnabled=list.Count>0;
@@ -129,7 +105,7 @@ partial class TV {
   Filter(true);
  }
  async Task<List<Entry>> ReadFilm(Entry film){
-  var data=film.Site!=null?await PluginEpisodes(film):await LibPage(film.LibPath,film);
+  var data=film.Site!=null?await NativeEpisodes(film):await LibPage(film.LibPath,film);
   if(data.Count==0)throw new Exception("没有可用分集");
   foreach(var g in data.GroupBy(e=>e.Label)){
    int n=g.Count();
@@ -192,30 +168,26 @@ partial class TV {
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
  }
- async Task CheckNewSources(){
+ async Task CheckPair(){
+  const string title="爱情来了2026";
   var original=sources;
   try{
-   var search=Providers("新聊斋",true).Select(x=>x.Name).ToList();
-   var fallback=Providers("新聊斋",false).Select(x=>x.Name).ToList();
-   Log("统一搜索 "+String.Join("、",search));
-   Log("自动换源 "+String.Join("、",fallback));
-   foreach(var name in new[]{"奶酪","荐片","皮蛋","花生"})
-    if(!search.Contains(name)||!fallback.Contains(name))throw new Exception("缺少来源 "+name);
-   // Isolate the two providers so an existing alternative cannot mask a failed integration.
-   sources=original.Where(x=>x.Site!=null&&(x.Site.Key=="瓜子"||x.Site.Key=="皮蛋")).ToList();
-   var src=new Source{Category="all",Name="新聊斋",Url="新聊斋"};
-   sub=src;loading=true;
-   await SearchAll(src,1,++version);
-   var results=list.SelectMany(x=>x.Versions??new[]{x}).ToList();
-   if(!results.Any(e=>Origin(e)=="皮蛋"&&e.Title=="新聊斋"))throw new Exception("聚合搜索缺少皮蛋");
-   list=await ReadFilm(results.First(e=>Origin(e)=="瓜子"&&e.Title=="新聊斋"));
-   var deck=new Deck(this,list.First(),true);
-   try{
-    await deck.Start(true,true);
-    if(deck.Actual!="皮蛋")throw new Exception("未切至皮蛋，当前来源 "+deck.Actual);
-    Log("PASS 新聊斋 瓜子 -> 皮蛋");
-   }finally{deck.Close();}
-  }finally{sources=original;sub=null;}
+   foreach(var target in new[]{"奶酪","韩迷"}){
+    sources=original.Where(s=>s.Site!=null&&(s.Site.Key=="奶酪"||s.Site.Key=="韩迷")).ToList();
+    var from=Providers(title,false).Single(s=>s.Name!=target);
+    var entries=await Equivalent(from,title,"2026",()=>false);
+    if(entries==null)throw new Exception(from.Name+" 无匹配节目");
+    list=entries;
+    var start=list.First(e=>EpisodeKey(e.Title)==EpisodeKey("01"));
+    start.PlayId="forced-failure";
+    var deck=new Deck(this,start,true);
+    try{
+     await deck.Start(true,true);
+     if(deck.Actual!=target)throw new Exception("实际来源 "+deck.Actual);
+     Log("PASS "+title+" 第1集 "+from.Name+" -> "+target);
+    }finally{deck.Close();}
+   }
+  }finally{sources=original;}
  }
  async Task CheckRoutes(){
   if(EpisodeKey("01")!=EpisodeKey("第1集")||EpisodeKey("02")==EpisodeKey("1")||MatchEpisode(new Entry{Series="信号",Year="2016",Title="1"},new Entry{Series="信号",Year="2026",Title="1"}))throw new Exception("分集匹配错误");
@@ -228,7 +200,7 @@ partial class TV {
   await SearchAll(src,1,++version);await Task.Delay(1000);Capture(w,"search.png");
   var results =list.SelectMany(f=>f.Versions??new[]{f}).ToList();
   Log("聚合 "+results.Count+" -> "+list.Count+" "+String.Join("、",results.Select(Origin).Distinct()));
-  var film=results.First(e=>Origin(e)=="瓜子"&&e.Title=="吞噬星空");
+  var film=results.First(e=>Origin(e)=="光影"&&e.Title=="吞噬星空");
   list=await ReadFilm(film);
   var start=list.First();
   int calls=0;
@@ -237,8 +209,9 @@ partial class TV {
   }catch(Exception ex){if(ex.Message!="forced")throw;}
   if(calls!=1)throw new Exception("禁用换源无效");
   Log("PASS 已禁止错集、年份冲突和关闭自动换源时的重试");
+  start.PlayId="forced-failure"; // Exercise fallback before opening mpv.
   var deck=new Deck(this,start,true);
-  try{await deck.Start(true,true);Log("实际来源 "+deck.Actual);if(deck.Actual=="瓜子")throw new Exception("原来源可用，未触发换源");Log("PASS 同名同集自动换源");}
+  try{await deck.Start(true,true);Log("实际来源 "+deck.Actual);if(deck.Actual=="光影")throw new Exception("原来源可用，未触发换源");Log("PASS 同名同集自动换源");}
   finally{deck.Close();}
  }
 }

@@ -66,7 +66,7 @@ partial class TV {
  Source sub;List<Entry> parent;string oldFilter;
  void Adjust(){
   Find<Button>("back").Visibility=(sub!=null||parent!=null)?Visibility.Visible:Visibility.Collapsed;
-  Find<StackPanel>("pager").Visibility=parent==null&&(!OnPlugin||sub!=null)&&(!OnLib||(sub==null&&((Source)nav.SelectedItem).Url!="0"))&&(sub!=null||((nav.SelectedItem as Source)!=null&&((Source)nav.SelectedItem).Category!=null&&((Source)nav.SelectedItem).Category!="bv"))?Visibility.Visible:Visibility.Collapsed;
+  Find<StackPanel>("pager").Visibility=parent==null&&(!OnCatalog||sub!=null)&&(!OnLib||(sub==null&&((Source)nav.SelectedItem).Url!="0"))&&(sub!=null||((nav.SelectedItem as Source)!=null&&((Source)nav.SelectedItem).Category!=null&&((Source)nav.SelectedItem).Category!="bv"))?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){
   if(parent==null){sub=null;ShowList(1);return;}
