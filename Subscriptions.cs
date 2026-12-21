@@ -166,7 +166,7 @@ partial class TV {
    else if(type=="3"&&(api=="csp_FirstAidGuard"||api=="csp_FirstAid")){
     if(used.Add("急救教学"))plan.Resources.Add(new Catalog{Key="sz-aid",Name="急救教学",Searchable=false,Changeable=false});
     plan.Alternatives++;
-    reason="公开替代片库 · 深圳市卫健委 · 非原插件";
+    reason="公开替代片库 · 有来医生及深圳市卫健委 · 非原插件";
    }
    else if(reason!=null)plan.Mapped++;
    else if(type=="0"||type=="1"||type=="4"){

@@ -42,6 +42,7 @@ partial class TV {
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
+   if(Lessons(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
@@ -278,6 +279,7 @@ partial class TV {
    {
     AssertEmbedded();
     ShowQueue();await Task.Delay(180);
+    if(Lessons(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("课程筛选和队列不一致");
     if(ep.LocalFile!=null&&episodes.Items.Count!=tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null))
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");

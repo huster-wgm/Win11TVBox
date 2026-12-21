@@ -14,7 +14,8 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 - 对带有 HTTP(S) 接口的 type 0、1、4 站点，分别按 XML、JSON、T4 协议加载。支持相对地址、相同接口去重、同名入口区分、分类、检索、选集和直链播放。T4 仅支持返回可直接播放 URL 的基础协议，依赖专用鉴权、二次解析或脚本的线路可能不可用。
 - 标准站点遵循 searchable 和 changeable 开关。批量请求最多六个并发，新查询会取消上次的标准接口请求。
-- type 3 匹配内置原生规则。设置中标明未匹配的插件和脚本。
+- type 3 优先识别明确声明的 MacCMS 接口，再匹配内置规则。支持直接接口地址、CSP 的 ext 文本、JSON 对象或数组、Base64 编码的 JSON 对象或地址。可识别 api、url、urls、host、site 字段中的标准路径，例如 `/api.php/provide/vod/`、`/api.php/provide/vod/at/xml/`、`/inc/apijson.php`。每个条目最多取 8 个标准接口，按地址去重并区分同名来源，分集编号仅在对应来源内使用。普通网页、远程脚本和不含标准地址的插件名不会自动推断为片库。
+- 运行 `--test 扩展接口` 用构造的配置和两个在线片库检查扩展字段、相对地址、搜索和换源开关、同片聚合和主窗口实播。该测试独立于默认订阅。
 - 可用 `--test 批量 配置` 生成订阅清单，并用独立样例检查 XML、重复接口、检索、换源开关及实播。`--test 接口换源` 在验证开关后仅为测试开启第二个样例接口的换源权限，模拟首条地址失效，再实播第二个接口的同一集。
 
 ### 我的云盘
@@ -33,7 +34,7 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 ### 急救教学
 
-遇到 `csp_FirstAid` 或 `csp_FirstAidGuard` 时，点播侧栏会显示「急救教学」。原订阅缺少可核实的课程地址，使用[深圳市卫健委的教学视频](https://wjw.sz.gov.cn/ztzl/jjzskds/gzjjzs/jxsp/)和[宣传视频](https://wjw.sz.gov.cn/ztzl/jjzskds/gzjjzs/xcsp/)作为公开替代。点击列表中的视频即可在主窗口播放，同页节目进入播放列表。课程不参与影视搜索和自动换源。运行 `--test 急救教学` 可检查分类、翻页并各试播一条。
+遇到 `csp_FirstAid` 或 `csp_FirstAidGuard` 时，点播侧栏会显示「急救教学」。参考 [MarcoMovie 的 FirstAid 适配](https://github.com/Pilipala9919/MarcoMovie/blob/36217989b80e7b3398a03cfcc95b1c288cd3604e/flutter/lib/core/csp_bridge.dart)，读取[有来医生急救指南](https://m.youlai.cn/jijiu/)，同时提供[深圳市卫健委的教学视频](https://wjw.sz.gov.cn/ztzl/jjzskds/gzjjzs/jxsp/)和[宣传视频](https://wjw.sz.gov.cn/ztzl/jjzskds/gzjjzs/xcsp/)作为公开替代。点击列表中的视频即可在主窗口播放，当前页筛选后的节目进入播放列表。仅在本机筛选课程。课程不参与影视搜索和自动换源。运行 `--test 急救教学` 可检查分类、翻页并各试播一条。
 
 配置检测将这项替代片库单列。饭太硬的「请勿信视频中任何广告」只作为提示展示。原生映射数按订阅条目统计，包含指向内置公开片库的映射，不能据此推断原插件已运行或内容完全相同。
 
