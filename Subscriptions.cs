@@ -19,7 +19,7 @@ partial class TV {
   var conf=Json(LastConfig(configUrl)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
   var actual=Scan(configUrl,rows);
-  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 未适配 "+actual.Unsupported);
+  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 未适配 "+actual.Unsupported);
   foreach(var text in actual.Details)Log(text);
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
@@ -75,11 +75,12 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public int Mapped,Unsupported,Alternatives,Notices,Indexes;
+  public int Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites){
   var plan=new ImportPlan();
   var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
+  if(sites.Any(x=>Read(x,"type")=="3"&&(Read(x,"api")=="csp_MyDrive"||Read(x,"api")=="csp_MyDriveGuard")))used.Add("我的云盘");
   var urls=new HashSet<string>();
   foreach(var site in sites){
    var key=Read(site,"key").Trim();
@@ -140,7 +141,11 @@ partial class TV {
      reason="有声小说 · 听友 FM · 仅浏览和收听";
     }else reason="重复片源，已合并";
    }
-   if(type=="3"&&(api=="csp_NewCzGuard"||api=="csp_NewCz")&&Read(site,"searchable","1")!="0"&&ConfigName(address)=="饭太硬"){
+   if(type=="3"&&(api=="csp_MyDriveGuard"||api=="csp_MyDrive")){
+    plan.Mounted++;
+    reason="Windows 目录模式 · 已同步或挂载的网盘 · 不读取插件凭据";
+   }
+   else if(type=="3"&&(api=="csp_NewCzGuard"||api=="csp_NewCz")&&Read(site,"searchable","1")!="0"&&ConfigName(address)=="饭太硬"){
     plan.Indexes++;
     reason="仅检索 · 厂长片目 · 由其他来源播放";
    }

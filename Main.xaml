@@ -180,7 +180,7 @@
   <Grid Margin="18,0,12,0">
    <ListBox Name="rows" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
    <StackPanel Name="empty" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" Margin="0,0,0,70">
-    <TextBlock Text="&#xE8B2;" FontFamily="Segoe Fluent Icons" FontSize="36" HorizontalAlignment="Center" Foreground="#737F91"/>
+    <TextBlock Name="emptyIcon" Text="&#xE8B2;" FontFamily="Segoe Fluent Icons" FontSize="36" HorizontalAlignment="Center" Foreground="#737F91"/>
     <TextBlock Name="emptyText" TextAlignment="Center" TextWrapping="Wrap" Margin="0,16" Foreground="#B9C3D1"/>
     <Button Name="retry" Content="重新加载" Background="#283443" HorizontalAlignment="Center"/>
    </StackPanel>

@@ -1,0 +1,129 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using Forms=System.Windows.Forms;
+
+partial class TV {
+ const string DriveStore="mounted-folder.txt";
+ string driveRoot=CachedText(DriveStore,5256000)??"";
+ string driveFolder;
+ bool InDrive{get{return section!=null&&section.Category=="mounted"&&sub==null&&parent==null;}}
+ static readonly HashSet<string> videoTypes=new HashSet<string>(
+  ".mp4 .mkv .avi .ts .m2ts .mov .webm .wmv .flv .m4v .mpg .mpeg .y4m".Split(' '),StringComparer.OrdinalIgnoreCase);
+ sealed class PickerOwner:Forms.IWin32Window{
+  public IntPtr Handle{get;set;}
+ }
+ void PickDrive(){
+  using(var picker=new Forms.FolderBrowserDialog{Description="选择已同步或挂载的网盘视频目录，路径仅保存在本机",ShowNewFolderButton=false}){
+   if(picker.ShowDialog(new PickerOwner{Handle=new WindowInteropHelper(w).Handle})==Forms.DialogResult.OK)
+    SetDrive(picker.SelectedPath);
+  }
+ }
+ void SetDrive(string path){
+  if(!SaveText(DriveStore,path)){status.Text="无法保存目录设置";return;}
+  driveRoot=driveFolder=path;ShowList(1);
+ }
+ void DriveButtons(StackPanel strip){
+  if(driveRoot==""){
+   strip.Children.Add(new TextBlock{Text="Windows 目录模式",VerticalAlignment=VerticalAlignment.Center,Foreground=System.Windows.Media.Brushes.LightGray});
+   return;
+  }
+  var choose=new Button{Content="更换目录",Background=selected,Margin=new Thickness(0,0,8,0)};
+  choose.Click+=(s,e)=>PickDrive();strip.Children.Add(choose);
+  var refresh=new Button{Content="刷新目录"};
+  refresh.Click+=(s,e)=>ShowList(1);strip.Children.Add(refresh);
+  var forget=new Button{Content="断开目录",ToolTip="仅忘记本机路径，不删除文件"};
+  forget.Click+=(s,e)=>SetDrive("");strip.Children.Add(forget);
+  strip.Children.Add(new TextBlock{Text=driveFolder,ToolTip=driveFolder,TextTrimming=TextTrimming.CharacterEllipsis,
+   MaxWidth=Math.Max(80,rows.ActualWidth-400),Margin=new Thickness(12,0,0,0),Foreground=System.Windows.Media.Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+ }
+ [System.Runtime.InteropServices.DllImport("shlwapi.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
+ static extern int StrCmpLogicalW(string a,string b);
+ static readonly IComparer<string> driveOrder=Comparer<string>.Create(StrCmpLogicalW);
+ static List<Entry> DriveFiles(string folder){
+  var result=new List<Entry>();
+  foreach(var f in new DirectoryInfo(folder).EnumerateFileSystemInfos()){
+   if((f.Attributes&(FileAttributes.Hidden|FileAttributes.System))!=0)continue;
+   if(f is DirectoryInfo){
+    result.Add(new Entry{Title=f.Name,Label="文件夹",Detail="浏览子目录",FolderPath=f.FullName});
+   }else if(videoTypes.Contains(f.Extension)){
+    var size=((FileInfo)f).Length/1048576d;
+    result.Add(new Entry{Title=f.Name,Label="云盘视频",LocalFile=f.FullName,
+     Detail=f.Extension.Substring(1).ToUpperInvariant()+"   ·   "+(size<1024?size.ToString("0.#")+" MB":(size/1024).ToString("0.##")+" GB")});
+   }
+  }
+  return result.OrderBy(x=>x.FolderPath==null).ThenBy(x=>x.Title,driveOrder).ToList();
+ }
+ async Task ShowDrive(int id){
+  string folder=driveFolder;
+  if(String.IsNullOrEmpty(folder)){
+   status.Text="选择 Windows 已同步或挂载的网盘目录，文件名仅在本机筛选。";loading=false;Filter();return;
+  }
+  status.Text="正在读取 Windows 目录…";
+  try{
+   var entries=await Task.Run(()=>DriveFiles(folder));
+   if(version!=id)return;
+   list=entries;
+   status.Text=list.Count==0?"当前目录没有视频或子目录":"本机目录   ·   仅筛选当前目录   ·   播放在线文件可能触发网盘下载";
+  }catch(Exception){if(version==id)status.Text="无法读取目录，请检查网盘连接和访问权限，或更换目录。";}
+  finally{if(version==id){loading=false;Filter();}}
+ }
+ void DriveUp(){
+  if(driveFolder==driveRoot)return;
+  string prefix=driveRoot.TrimEnd('\\')+"\\";
+  var up=Path.GetDirectoryName(driveFolder);
+  driveFolder=up!=null&&up.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)?up:driveRoot;
+  ShowList(1);
+ }
+ static void WriteTestVideo(string file){
+  using(var output=new BinaryWriter(new FileStream(file,FileMode.CreateNew,FileAccess.Write))){
+   output.Write(Encoding.ASCII.GetBytes("YUV4MPEG2 W160 H90 F10:1 Ip A1:1 C420jpeg\n"));
+   var frame=Enumerable.Repeat((byte)128,160*90*3/2).ToArray();
+   for(int i=0;i<320;i++){
+    output.Write(Encoding.ASCII.GetBytes("FRAME\n"));
+    for(int x=0;x<160*90;x++)frame[x]=(byte)(30+(x%160+i)%190);
+    output.Write(frame);
+   }
+  }
+ }
+ async Task CheckDrive(){
+  var root=Path.Combine(Path.GetTempPath(),"WinTVBox-"+Guid.NewGuid().ToString("N"));
+  string child=Path.Combine(root,"测试目录"),file=Path.Combine(child,"样片 01.y4m"),other=Path.Combine(child,"忽略.txt");
+  string second=Path.Combine(child,"样片 2.y4m"),tenth=Path.Combine(child,"样片 10.y4m");
+  string savedRoot=driveRoot,savedFolder=driveFolder;
+  Directory.CreateDirectory(child);
+  try{
+   WriteTestVideo(file);File.Copy(file,tenth);File.Copy(file,second);File.WriteAllText(other,"test");
+   driveRoot=driveFolder="";
+   ChangeTab(true);
+   nav.SelectedItem=nav.Items.Cast<Source>().Single(s=>s.Category=="mounted");
+   if(list.Count!=0||Find<Button>("search").IsEnabled)throw new Exception("初始目录应为空");
+   await Task.Delay(200);rows.UpdateLayout();Capture(w,"drive.png");
+   driveRoot=driveFolder=root;ShowList(1);
+   await WaitShelf();
+   Play(list.Single());await WaitShelf();
+   if(!InDrive||driveFolder!=child||list.Count!=3||list[0].LocalFile!=file||list[1].Title!="样片 2.y4m")throw new Exception("目录或文件类型错误");
+   query.Text="不存在";
+   if(rows.Items.Count!=0||Find<Button>("search").IsEnabled)throw new Exception("未隔离云盘检索");
+   query.Text="样片 01";rows.UpdateLayout();
+   var selected=rows.Items.Cast<Entry>().Single();rows.SelectedItem=selected;
+   await Watch(selected,true);
+   if(!InDrive||activeDeck!=null||query.Text!="样片 01"||rows.SelectedItem!=selected)throw new Exception("播放后目录丢失");
+   Back();await WaitShelf();
+   if(driveFolder!=root||list.Single().FolderPath!=child)throw new Exception("上级目录错误");
+   Log("PASS 我的云盘 Windows 目录、筛选隔离、主窗口实播和返回");
+  }finally{
+   driveRoot=savedRoot;driveFolder=savedFolder;
+   for(int i=0;i<20;i++){
+    try{File.Delete(file);File.Delete(second);File.Delete(tenth);File.Delete(other);Directory.Delete(child);Directory.Delete(root);break;}
+    catch(IOException){if(i==19)throw;System.Threading.Thread.Sleep(50);}
+   }
+  }
+ }
+}

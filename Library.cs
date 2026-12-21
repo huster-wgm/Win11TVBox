@@ -40,6 +40,7 @@ partial class TV {
   if(provider!=null&&provider.Room!=null){provider.RoomGroup=0;provider.RoomQuery=null;}
   sections.Clear();
   if(provider==null)return;
+  if(provider.Category=="mounted")driveFolder=driveRoot;
   if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
   ShowList(1);
  }
@@ -59,14 +60,14 @@ partial class TV {
   w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height);
   rows.SizeChanged+=(s,e)=>{SizeArt();Shortcuts();};
   Find<Button>("view").Click+=(s,e)=>{if(IsLive)compactLive=!compactLive;else compact=!compact;Filter();};
-  Find<Button>("retry").Click+=(s,e)=>{if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
+  Find<Button>("retry").Click+=(s,e)=>{if(InDrive&&driveRoot=="")PickDrive();else if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
   w.PreviewKeyDown+=(s,e)=>{
    if(activeDeck!=null){activeDeck.HandleKey(e);return;}
    if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){query.Focus();query.SelectAll();e.Handled=true;}
    if((e.Key==Key.System&&e.SystemKey==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt)||e.Key==Key.Escape){
     if(query.Text!="")query.Clear();
     else if(InRooms&&section.RoomQuery!=null){section.RoomQuery=null;ShowList(1);}
-    else if(sub!=null||parent!=null)Back();
+    else if(InDrive||sub!=null||parent!=null)Back();
     e.Handled=true;
    }
   };
@@ -94,6 +95,7 @@ partial class TV {
  }
  void Shortcuts(){
   var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
+  if(InDrive){DriveButtons(strip);return;}
   if(InRooms){RoomTabs(strip);return;}
   if(IsLive){
    var groups=list.Select(x=>x.ChannelGroup).Distinct().ToList();
@@ -191,8 +193,8 @@ partial class TV {
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
-  bool canSearch=InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?"资源搜索片名":InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  bool canSearch=InDrive?false:InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  string hint = InDrive?"筛选当前目录":InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?"资源搜索片名":InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
@@ -227,6 +229,8 @@ partial class TV {
   else rows.SelectedIndex=-1;
   Find<TextBlock>("count").Text=loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
+  Find<TextBlock>("emptyIcon").Text=InDrive?"\uE8B7":"\uE8B2";
+  Find<Button>("retry").Content=InDrive&&driveRoot==""?"选择视频目录":"重新加载";
   Find<Button>("retry").Visibility=!loading&&term==""?Visibility.Visible:Visibility.Collapsed;
   Find<TextBlock>("emptyText").Text=loading?"正在加载…":term!=""?(canSearch?"当前列表无匹配，按回车搜索片名":"当前列表无匹配"):status.Text;
  }
@@ -249,6 +253,18 @@ partial class TV {
   SelectSection(last);
   if(section!=last||!Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>(string)x.Content==last.Section&&x.Background==selected))throw new Exception("未显示末尾分类");
   foreach(var item in providers.Where(x=>x.Site==null)){
+   if(item.Category=="mounted"){
+    var saved=driveRoot;
+    try{
+     driveRoot="";nav.SelectedItem=item;
+     var choose=Find<Button>("retry");
+     if(!InDrive||Find<TextBlock>("heading").Text!=item.Caption||Find<StackPanel>("pager").Visibility==Visibility.Visible||
+        choose.Visibility!=Visibility.Visible||!Equals(choose.Content,"选择视频目录")||Find<Button>("search").IsEnabled)
+      throw new Exception("云盘目录导航错误");
+     Log("PASS 我的云盘空目录选择入口及搜索隔离");
+    }finally{driveRoot=saved;}
+    continue;
+   }
    nav.SelectedItem=item;
    Log(item.Caption+" "+String.Join("、",sections.Select(x=>x.Section)));
    if(sections.Count!=sources.Count(x=>x.Name==item.Name))throw new Exception("分类遗漏");

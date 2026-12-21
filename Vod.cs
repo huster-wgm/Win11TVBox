@@ -63,12 +63,13 @@ partial class TV {
  }
  Source sub;List<Entry> parent;string oldFilter;
  void Adjust(){
-  Find<Button>("back").Visibility=(sub!=null||parent!=null)?Visibility.Visible:Visibility.Collapsed;
+  Find<Button>("back").Visibility=(sub!=null||parent!=null||InDrive&&driveFolder!=driveRoot)?Visibility.Visible:Visibility.Collapsed;
   var current=sub??section;
-  bool paged=!InIndex&&current!=null&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
+  bool paged=!InDrive&&!InIndex&&current!=null&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
   Find<StackPanel>("pager").Visibility=parent==null&&paged?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){
+  if(InDrive){DriveUp();return;}
   if(parent==null){if(RestoreShelf())return;sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
   Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=CloudResults?"选择节目查看资源链接":"选择节目查看分集";

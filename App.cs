@@ -40,8 +40,9 @@ public class Entry {
  public string Room;
  public bool DirectInput,LiveInput;
  public string ShareLink,IndexId;
+ internal string LocalFile,FolderPath;
  public bool Single;
- public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
+ public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
@@ -178,6 +179,7 @@ partial class TV {
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
+  if(InDrive){await ShowDrive(id);return;}
   if(InIndex){await SearchIndex(src.Url,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
@@ -198,6 +200,7 @@ partial class TV {
  }
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
+  if(InDrive&&e.FolderPath!=null){driveFolder=e.FolderPath;ShowList(1);return;}
   if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}
   if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
@@ -306,8 +309,9 @@ partial class TV {
   bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
   bool probeAudio=args.Length==1&&args[0]=="--probe-listen";
   bool probeLessons=args.Length==1&&args[0]=="--probe-lessons";
+  bool probeDrive=args.Length==1&&args[0]=="--probe-drive";
   bool probeIndex=args.Length==1&&args[0]=="--probe-cz";
-  bool probeShelf=probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probeShelf=probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -325,7 +329,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

@@ -42,6 +42,7 @@ partial class TV {
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
+   if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=owner.w;
@@ -184,7 +185,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -260,7 +261,7 @@ partial class TV {
     if(test)Log("听友 FM 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
-   string url=roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   string url=ep.LocalFile!=null?ep.LocalFile:roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
@@ -277,6 +278,8 @@ partial class TV {
    {
     AssertEmbedded();
     ShowQueue();await Task.Delay(180);
+    if(ep.LocalFile!=null&&episodes.Items.Count!=tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null))
+     throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
     Log((bookPlayer!=null?"听书 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);

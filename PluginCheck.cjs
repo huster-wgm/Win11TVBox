@@ -77,14 +77,16 @@ async function checkSports(host,categories){
 }
 async function probe(s){
  if(Number(s.type)===3&&s.api==='csp_XPathGuard'&&s.key==='cc'&&s.name==='请勿信视频中任何广告'&&!('ext' in s))return '订阅提示 · 不参与播放';
+ const drive=['csp_MyDrive','csp_MyDriveGuard'].includes(s.api);
  const lesson=['csp_FirstAid','csp_FirstAidGuard'].includes(s.api);
- if(Number(s.type)===3&&(lesson||['csp_DouDou','csp_DouDouGuard'].includes(s.api))){
+ if(Number(s.type)===3&&(drive||lesson||['csp_DouDou','csp_DouDouGuard'].includes(s.api))){
   return new Promise(resolve=>{
-   const child=spawn(client,[lesson?'--probe-lessons':'--probe-shelf'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,[drive?'--probe-drive':lesson?'--probe-lessons':'--probe-shelf'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),180000);
-   child.on('error',()=>resolve(lesson?'教学检查未启动':'片单检查未启动'));
+   child.on('error',()=>resolve(drive?'目录检查未启动':lesson?'教学检查未启动':'片单检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
+    if(drive)return resolve(code===0?'Windows 目录模式 · 本机样片筛选及主窗口实播通过，未验证网盘登录或云端同步':'Windows 目录模式检查失败');
     if(lesson)return resolve(code===0?'公开替代 · 深圳市卫健委教学及宣传视频，分类、翻页、主窗口实播和返回通过':'公开替代片库检查未通过，查看 check.log');
     resolve(code===0?'豆瓣片单 · 分类、翻页、星际穿越全源搜索、主窗口实播和返回通过':'片单检索或实播未通过，查看 check.log');
    });
