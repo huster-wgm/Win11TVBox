@@ -23,6 +23,18 @@ partial class TV {
   [DllImport(dll)] static extern int mpv_request_log_messages(IntPtr ctx,string level);
   [DllImport(dll)] static extern IntPtr mpv_wait_event(IntPtr ctx,double timeout);
   [DllImport(dll)] static extern IntPtr mpv_error_string(int code);
+  [DllImport(dll)] static extern IntPtr mpv_get_property_string(IntPtr ctx,string name);
+  [DllImport(dll)] static extern void mpv_free(IntPtr value);
+  public string ReadProperty(string name){
+   if(handle==IntPtr.Zero)return "";
+   var p=mpv_get_property_string(handle,name);
+   if(p==IntPtr.Zero)return "";
+   try{
+    int n=0;while(n<16384&&Marshal.ReadByte(p,n)!=0)n++;
+    var bytes=new byte[n];Marshal.Copy(p,bytes,0,n);
+    return Encoding.UTF8.GetString(bytes);
+   }finally{mpv_free(p);}
+  }
   static void Check(int code,string action){
    if(code<0)throw new InvalidOperationException(action+" · "+Marshal.PtrToStringAnsi(mpv_error_string(code)));
   }
@@ -66,7 +78,7 @@ partial class TV {
      args[i]=Marshal.AllocHGlobal(data.Length);
      Marshal.Copy(data,0,args[i],data.Length);
     }
-    Check(mpv_command_async(handle,(string)command[0]=="loadfile"?1UL:0UL,args),"播放指令");
+    Check(mpv_command_async(handle,(string)command[0]=="loadfile"?1UL:(string)command[0]=="sub-add"?2UL:0UL,args),"播放指令");
    }finally{foreach(var p in args)if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);}
   }
   // Copy event data before the next wait. Never block the window's message pump.
@@ -78,7 +90,7 @@ partial class TV {
     case 1:throw new InvalidOperationException("播放内核已退出");
     case 2:
      value=Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(e.Data,2*IntPtr.Size));return "log";
-    case 5:if(e.Token==1)Check(e.Error,"打开媒体");break;
+    case 5:if(e.Token==2)return e.Error<0?"comments-error":"comments-ready";if(e.Token==1)Check(e.Error,"打开媒体");break;
     case 7:
      int reason=Marshal.ReadInt32(e.Data);
      if(reason==4)return "error";

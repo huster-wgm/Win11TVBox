@@ -49,7 +49,7 @@ partial class TV {
  static async Task<List<Entry>> Episodes(Entry e){
   if(e.Season!=null){
    var season=await Request("pgc/view/web/season?season_id="+Uri.EscapeDataString(e.Season),"result");
-   return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Number=Read(x,"title"),Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
+   return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Number=Read(x,"title"),Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),Cid=Read(x,"cid"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
   }
   var video=await Request("x/web-interface/view?bvid="+e.BV,"data");
   return Items(video,"pages").Select(x=>new Entry{Label="分集",Number="P"+Read(x,"page"),Title="P"+Read(x,"page")+"   "+Read(x,"part"),Detail=e.Title,BV=e.BV,Cid=Read(x,"cid"),Part=Read(x,"page"),UA=desktop}).ToList();

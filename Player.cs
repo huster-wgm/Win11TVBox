@@ -72,6 +72,7 @@ partial class TV {
    play.Click+=(s,e)=>Send("cycle","pause");mute.Click+=(s,e)=>Send("cycle","mute");
    volume.ValueChanged+=(s,e)=>{Send("set","volume",volume.Value);if(muted&&!test)Send("set","mute",false);};
    speed.Click+=(s,e)=>{rate=(rate+1)%rates.Length;Send("set","speed",rates[rate]);speed.Content=rates[rate]+" ×";};
+   comments=Get<Button>("comments");comments.Click+=(s,e)=>ToggleComments();
    full.Click+=(s,e)=>Toggle();
    skip.Click+=async(s,e)=>await Switch(current+1);
    seek.PreviewMouseLeftButtonDown+=(s,e)=>drag=true;
@@ -98,6 +99,7 @@ partial class TV {
     case Key.Right:if(!live)Send("seek",10,"relative");break;
     case Key.Up:if(drawer.IsVisible)return;volume.Value+=5;break;
     case Key.Down:if(drawer.IsVisible)return;volume.Value-=5;break;
+    case Key.D:ToggleComments();break;
     case Key.M:Send("cycle","mute");break;
     case Key.L:ShowQueue();break;
     case Key.F:Toggle();break;
@@ -131,6 +133,7 @@ partial class TV {
    }
   }
   void Stop(){
+   ClearComments();
    if(opened!=null)opened.TrySetCanceled();
    if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
    if(bookPlayer!=null){bookPlayer.Close();bookPlayer=null;audioCommands.Clear();}
@@ -177,6 +180,12 @@ partial class TV {
       pendingRecovery=Recover(false,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
      }
      await Task.Delay(32);continue;
+    }
+    if(name=="comments-error"){CommentsUnavailable("无法加载弹幕轨道");continue;}
+    if(name=="comments-ready"){
+     if(wantComments)CommentState("弹幕 开","隐藏弹幕");
+     else Send("set","sub-visibility",false);
+     continue;
     }
     if(name=="log"){
      int code=HttpFailure(val as string);
@@ -390,6 +399,7 @@ partial class TV {
    var playback=opened.Task;
    if(await Task.WhenAny(playback,reading,Task.Delay(ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??(audioOnly?"音频加载超时，请重试":"无法加载视频，请尝试其他线路"));}
    await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
+   EnableComments(ep);
   }
   async Task VerifyControls(Entry ep){
    if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
@@ -436,7 +446,11 @@ partial class TV {
   public async Task VerifyBiliNext(){
    if(!testingDeck||queue.Length<2||queue[0].Cid==queue[1].Cid)throw new Exception("缺少第二集");
    int before=generation;
+   ToggleComments();
+   var previousRequest=pendingComments;
    await Switch(1);
+   if(commentId!=queue[1].Cid||previousRequest!=null&&previousRequest==pendingComments)throw new Exception("切集后仍使用上一集弹幕");
+   Log("PASS 切集后绑定新弹幕 ID");
    if(current!=1||generation!=before+1||engine==null||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
    double start=pos;
    await WaitFor(()=>pos>start+.8,8000,"第二集播放");

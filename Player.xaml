@@ -19,6 +19,7 @@
   <Button Name="returnToLibrary" DockPanel.Dock="Left" Margin="10,6,14,6" ToolTip="返回原列表 (Esc)">
    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE72B;" VerticalAlignment="Center" Margin="0,0,9,0"/><TextBlock Text="返回"/></StackPanel>
   </Button>
+  <Button Name="comments" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="#9DD4FF" Margin="0,6,12,6" Content="弹幕 关"/>
   <TextBlock Name="sourceName" DockPanel.Dock="Right" Margin="16,0,24,0" Foreground="#9DD4FF" VerticalAlignment="Center"/>
   <TextBlock Name="nowPlaying" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
  </DockPanel>
