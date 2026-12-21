@@ -246,6 +246,73 @@ partial class TV {
    }
   }";
  }
+ static bool PdMedia(string url){
+  if(String.IsNullOrEmpty(url)||url.Length>4096||!Media(url))return false;
+  var u=new Uri(url);
+  return u.Scheme=="https"&&u.IsDefaultPort&&u.Fragment==""&&Regex.IsMatch(u.IdnHost,@"\Alf26-csp-sign\.bytetos\.com\z");
+ }
+ partial class Deck {
+  bool choosingPd;
+  async Task PlayPd(Entry ep){
+   choosingPd=true;
+   string url=null;
+   try{
+    await LoadTrack(ep);
+    if(closed||preview==null||preview.closed)return;
+    var page=preview;
+    // Read the selected player's current media only. Keep the existing page for unsupported streams.
+    var serializer=new JavaScriptSerializer();
+    var js=@"(()=>{
+     const v=document.querySelector('.art-video-player video');
+     const selected=document.querySelector('[data-directory-episode].movie-button-primary');
+     const label="+serializer.Serialize(ep.Title)+@";
+     if(!v||!v.videoWidth||v.readyState<2||v.mediaKeys||v.srcObject||
+        location.origin!=="+serializer.Serialize(PdRoot)+@"||location.pathname!=="+serializer.Serialize(ep.PlayId.Split('#')[0])+@"||
+        document.body.innerText.includes('试看中')||(label!=='正片'&&(selected?.title||selected?.innerText.trim())!==label))return '';
+     return v.currentSrc;
+    })()";
+    try{
+     var read=page.web.ExecuteScriptAsync(js);
+     if(await Task.WhenAny(read,Task.Delay(1000))==read)url=serializer.Deserialize<string>(await read);
+    }catch(Exception){url=null;}
+    if(closed||preview!=page||page.closed)return;
+    if(!PdMedia(url)){
+     page.web.CoreWebView2.IsMuted=testingDeck;
+     if(testingDeck)Log("片帝沿用官网播放");
+     return;
+    }
+   }finally{choosingPd=false;}
+   if(closed)return;
+   try{
+    await LoadTrack(ep,url);
+    if(testingDeck&&!closed)Log("PASS 片帝官网选集 "+ep.Title+" 后原生解码");
+    return;
+   }catch(Exception){
+    if(closed)return;
+    if(testingDeck)Log("片帝原生未出画，返回官网播放器");
+   }
+   await LoadTrack(ep);
+  }
+ }
+ async Task CheckPdNative(){
+  if(!PdMedia("https://lf26-csp-sign.bytetos.com/media")||PdMedia("http://lf26-csp-sign.bytetos.com/")||PdMedia("https://lf26-csp-sign.bytetos.com.example.org/v")||PdMedia("https://localhost/hls")||PdMedia("https://x@lf26-csp-sign.bytetos.com/a"))
+   throw new IOException("片帝媒体域名检查失败");
+  var saved=list;
+  try{
+   var src=Providers("仙逆",false).Single(x=>Pd(x.Site));
+   var episodes=await Equivalent(src,"仙逆","2023",()=>false);
+   if(episodes==null)throw new IOException("未匹配片帝 2023 年版仙逆");
+   list=episodes;
+   var deck=new Deck(this,list.First(x=>EpisodeKey(x.Title)=="集2"),true);
+   try{await deck.Start(true);deck.AssertPdNative();}finally{deck.Close();}
+  }finally{list=saved;}
+ }
+ partial class Deck {
+  public void AssertPdNative(){
+   if(engine==null||preview!=null||width<=0||!Pd(queue[current].Site))throw new IOException("片帝未使用原生解码");
+   AssertEmbedded();
+  }
+ }
  async Task CheckPdRoute(){
   var original=sources;var saved=list;var prior=sub;
   var oldParent=parent;var oldVersions=versions;

@@ -115,6 +115,7 @@ partial class TV {
     if(name=="赛事日程"){await CheckSchedule();continue;}
     if(name=="体育直播"||name=="赛事换线"){await CheckBall(name=="赛事换线");continue;}
     if(name=="片帝冷启"){await CheckPdCold();continue;}
+    if(name=="片帝原生"){await CheckPdNative();continue;}
     if(name=="片帝换源"){await CheckPdRoute();continue;}
     if(name=="片帝日历"||name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}
     if(name=="文采换源"){await CheckWcRoute();continue;}
@@ -145,6 +146,7 @@ partial class TV {
     if(name=="弹幕导入"){await CheckImportedComments();continue;}
     if(name=="弹幕"){await CheckComments();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
+    if(name=="官网停滞"){await CheckWebStall();continue;}
     if(name=="停滞换源"){await CheckStall();continue;}
     if(name=="分批检索"){await CheckLateResults();continue;}
     if(name=="并行换源"){await CheckProbes();continue;}

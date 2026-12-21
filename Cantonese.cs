@@ -111,12 +111,16 @@ partial class TV {
      if(title!=ep.Title)throw new IOException("片帝当前选集不匹配");
      Log("PASS 片帝播放器选集标记 "+title);
     }
-    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video, .art-video-player video, .xgplayer video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
+    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video, .art-video-player video, .xgplayer video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中'),v.currentSrc.startsWith('https:')?'https':v.currentSrc.startsWith('blob:')?'blob':'other',!!v.mediaKeys];})()");
     if((wc||pd)&&await player.web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('.art-video-player video,.xgplayer video').getBoundingClientRect();return Math.abs(r.x)<2&&Math.abs(r.y)<2&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2})()")!="true")throw new IOException("官网画面未铺满 "+bounds);
     Log((pd?"片帝":wc?"文采":gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
    }
   }
+  bool simulatePreviewStall;
   async Task ReadPreview(SiteParser player,int run,Entry ep){
+   watch.Reset();
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   Task pendingRecovery=null;
    bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
    var serializer=new JavaScriptSerializer();
    string selectEpisode=pd?PdSelect(ep):"";
@@ -203,9 +207,10 @@ partial class TV {
       if(!started||waitingForVideo){
        started=true;waitingForVideo=false;
        Send("set","volume",volume.Value);Send("set","mute",muted);Send("set","speed",rates[rate]);
-       player.web.CoreWebView2.IsMuted=testingDeck;
+       player.web.CoreWebView2.IsMuted=testingDeck||choosingPd;
       }
-      pos=Convert.ToDouble(state["pos"]);length=Convert.ToDouble(state["length"]);
+      if(!testingDeck||!simulatePreviewStall)pos=Convert.ToDouble(state["pos"]);
+      length=Convert.ToDouble(state["length"]);
       width=Convert.ToInt32(state["width"]);height=Convert.ToInt32(state["height"]);
       paused=(bool)state["paused"];muted=(bool)state["muted"];
       play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
@@ -221,6 +226,7 @@ partial class TV {
        resolution.Text=width+" × "+height;
        if(width>0&&!paused&&!firstPosition.HasValue)firstPosition=pos;
        if(pos>firstPosition+.5&&width>0&&!paused&&(bool)state["fit"])opened.TrySetResult(true);
+       pendingRecovery=CheckStallSample(pendingRecovery,run,timer.ElapsedMilliseconds,testingDeck&&simulatePreviewStall);
       }
      }
      await Task.Delay(180);
@@ -231,6 +237,22 @@ partial class TV {
     player.Close();clock.Text="播放中断";
    }
    if((gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover();
+  }
+  public async Task VerifyWebStall(){
+   if(!testingDeck||preview==null||!CanRecover()||pos<20||paused)throw new IOException("官网停滞测试起点错误");
+   var first=queue[current];double before=pos;
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   simulatePreviewStall=true;
+   try{
+    await WaitFor(()=>changing||recoveries>0,30000,"官网停滞检测");
+    if(timer.ElapsedMilliseconds<21500)throw new IOException("官网过早换源");
+    Log("PASS 官网模拟进度停滞 "+timer.ElapsedMilliseconds+"ms 后触发换源");
+    await WaitFor(()=>!changing&&engine!=null&&preview==null&&Math.Abs(pos-before)<3,40000,"官网换至原生播放并恢复进度");
+    if(!MatchEpisode(first,queue[current]))throw new IOException("切换到了其他分集");
+    double resumed=pos;await WaitFor(()=>pos>resumed+.8,6500,"换源后继续播放");
+    AssertEmbedded();
+    Log("PASS "+Origin(first)+" -> "+Actual+" "+first.Title+" "+Stamp(before)+" -> "+Stamp(pos));
+   }finally{simulatePreviewStall=false;}
   }
  }
  async Task CheckMdd(){

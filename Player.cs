@@ -123,10 +123,10 @@ partial class TV {
    else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=style;win.ResizeMode=resize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
   void Send(params object[] cmd){
+   if((string)cmd[0]=="seek"||cmd.Length>1&&Equals(cmd[1],"pause"))watch.Reset();
    if(preview!=null){if(!preview.closed)previewCommands.Add(cmd);return;}
    if(bookPlayer!=null){if(!bookPlayer.closed)audioCommands.Add(cmd);return;}
    if(engine==null)return;
-   if((string)cmd[0]=="seek"||cmd.Length>1&&Equals(cmd[1],"pause"))watch.Reset();
    try{engine.Send(cmd);}
    catch(InvalidOperationException ex){
     if((string)cmd[0]=="loadfile")throw;
@@ -166,6 +166,13 @@ partial class TV {
    return state.Tick(now,position,!paused&&!drag&&opened.Task.Status==TaskStatus.RanToCompletion&&
     (live||length>position+3)&&CanRecover(),live);
   }
+  Task CheckStallSample(Task pending,int run,long elapsed,bool simulate=false){
+   if(testingDeck&&!simulate||pending!=null&&!pending.IsCompleted||!CheckProgress(watch,elapsed,pos))return pending;
+   // Keep reading the current player until a replacement starts. It may resume on its own.
+   double stalledAt=pos;
+   clock.Text="播放停滞，正在换源…";
+   return Recover(simulate,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
+  }
   async Task ReadEvents(MediaEngine player,int run){
    watch.Reset();
    var time=Stopwatch.StartNew();
@@ -174,12 +181,7 @@ partial class TV {
     object val;
     var name=player.Poll(out val);
     if(name==null){
-     if(!testingDeck&&(pendingRecovery==null||pendingRecovery.IsCompleted)&&CheckProgress(watch,time.ElapsedMilliseconds,pos)){
-      // Keep draining the current decoder until a replacement actually starts.
-      double stalledAt=pos;
-      clock.Text="播放停滞，正在换源…";
-      pendingRecovery=Recover(false,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
-     }
+     pendingRecovery=CheckStallSample(pendingRecovery,run,time.ElapsedMilliseconds);
      await Task.Delay(32);continue;
     }
     if(name=="comments-ready"||name=="comments-error"){
@@ -271,6 +273,7 @@ partial class TV {
        try{await LoadTrack(e,url);}
        catch{generation++;Stop();throw;}
       });
+      else if(Pd(e.Site))await PlayPd(e);
       else if(t4)await PlayT4(e,recovering&&e==initial,restored);
       else if(e.Room==null)await LoadTrack(e);
       else await PlayRoom(e,recovering);
@@ -390,7 +393,7 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   if(Pd(ep.Site)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
+   if((Pd(ep.Site)&&resolvedUrl==null)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)||Music(ep.Site)){
     bookPlayer=new SiteParser(tv);
     string name=Music(ep.Site)?"一听音乐网":"听友 FM";
@@ -414,6 +417,7 @@ partial class TV {
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
    string agent=headers.Agent;
+   if(Pd(ep.Site)){agent=desktop;referer=PdRoot+"/";Get<TextBlock>("sourceName").Text="片帝  ·  原生播放";}
    if(ep.RelayUrl!=null){
     if(resolvedUrl==ep.RelayUrl)referer=null;
     else{
@@ -426,7 +430,7 @@ partial class TV {
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   int timeout=Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
+   int timeout=Pd(ep.Site)?8500:Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
    var finished=await Task.WhenAny(playback,reading,Task.Delay(timeout));
    if(closed||run!=generation)return;
    // The event reader and its completion source can finish on the same dispatcher turn.
