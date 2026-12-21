@@ -62,7 +62,7 @@ def request(job):
  path='files/'+token+'.json'
  adb('shell','-T',"run-as "+package+" sh -c 'mkdir -p files && cat >files/in.tmp && mv files/in.tmp files/request.json'",stdin=json.dumps(job).encode())
  for i in range(150):
-  time.sleep(.25)
+  time.sleep(.065 if i<5 else .22)
 
   text=adb('exec-out','run-as',package,'cat',path,check=False)
   if text.startswith('{'):
@@ -76,14 +76,38 @@ def request(job):
     return json.loads(text)
    if not job.get('_retry'):
     time.sleep(.4)
-    return request(dict(job,_retry=True))
+    job['_retry']=True
+    return request(job)
    raise RuntimeError('Android 插件进程已退出')
  raise RuntimeError('插件请求超时')
+def stream(token):
+ # Ignore incomplete UTF-8/JSON at the end of a concurrent append.
+ path='files/'+token+'.stream'
+ received=0
+ deadline=time.monotonic()+11
+ try:
+  while time.monotonic()<deadline:
+   rows=adb('exec-out','run-as',package,'cat',path,check=False).splitlines()
+   for line in rows[received:]:
+    if not line.startswith('{'):break
+    try:obj=json.loads(line)
+    except ValueError:break
+    if obj.get('done'):return
+    print(json.dumps(obj,ensure_ascii=False),flush=True)
+    received+=1
+   time.sleep(.15)
+ finally:adb('shell','run-as',package,'rm','-f',path,check=False)
 if __name__=='__main__':
  try:
   with (root/'runtime.lock').open('a') as lock:
    fcntl.flock(lock,fcntl.LOCK_EX)
    if sys.argv[1:]==['stop']:
     if name in adb('emu','avd','name',check=False):adb('emu','kill')
-   else:print(json.dumps(request(json.load(sys.stdin))))
+   else:
+    job=json.load(sys.stdin)
+    reply=request(job)
+    if job.get('op')=='stream' and reply.get('data',{}).get('accepted'):
+     fcntl.flock(lock,fcntl.LOCK_UN)
+     stream(job['token'])
+    else:print(json.dumps(reply))
  except Exception as e:print(json.dumps({'error':str(e)}))

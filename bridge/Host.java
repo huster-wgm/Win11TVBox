@@ -74,7 +74,7 @@ public final class Host extends Activity {
   fresh.loadClass("com.github.catvod.spider.Init").getMethod("init",Context.class).invoke(null,app);
   loader=fresh;
  }
- private Spider select(JSONObject job)throws Exception{
+ private synchronized Spider select(JSONObject job)throws Exception{
   if(loader==null)startPlugin();
   String key=job.optString("key",job.optBoolean("control")?"立播":"厂长");
   String ext=job.optString("ext",key.equals("立播")?"{\"siteUrl\":\"https://www.libvio.pw/\"}":"");
@@ -88,6 +88,44 @@ public final class Host extends Activity {
   return instance;
  }
  private final java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(5);
+ // Publish completed sources independently. The ordinary command loop stays
+ // available for detail/play while other providers are still searching.
+ private final java.util.concurrent.ExecutorService searches=java.util.concurrent.Executors.newFixedThreadPool(2);
+ private void stream(JSONObject job) {
+  String token=job.optString("token");
+  File dest=new File(getFilesDir(),token+".stream");
+  java.util.List<java.util.concurrent.Future<String>> pending=new ArrayList<>();
+  try(FileOutputStream out=new FileOutputStream(dest)){
+   JSONArray jobs=job.getJSONArray("jobs");
+   if(jobs.length()>16)throw new IOException("查询来源过多");
+   long deadline=System.nanoTime()+8000000000L;
+   java.util.concurrent.CompletionService<String> queue=new java.util.concurrent.ExecutorCompletionService<>(workers);
+   for(int i=0;i<jobs.length();i++){
+    JSONObject item=jobs.getJSONObject(i);
+    if(!"search".equals(item.optString("op")))continue;
+    pending.add(queue.submit(()->{
+     JSONObject result=new JSONObject().put("key",item.getString("key"));
+     try{
+      Spider target=select(item);
+      String data;
+      synchronized(target){
+       if(System.nanoTime()>=deadline||Thread.currentThread().isInterrupted())return result.toString();
+       data=invoke(target,item);
+      }
+      if(data!=null&&!data.trim().isEmpty())result.put("data",new JSONObject(data));
+     }catch(Exception ignored){}
+     return result.toString();
+    }));
+   }
+   for(int i=0;i<pending.size();i++){
+    java.util.concurrent.Future<String> next=queue.poll(Math.max(0,deadline-System.nanoTime()),java.util.concurrent.TimeUnit.NANOSECONDS);
+    if(next==null)break;
+    try{out.write((next.get()+"\n").getBytes("UTF-8"));}catch(java.util.concurrent.ExecutionException ignored){}
+   }
+   out.write("{\"done\":true}\n".getBytes("UTF-8"));
+  }catch(Exception e){android.util.Log.w("WinTVBox","Search stopped: "+e.getClass().getSimpleName());}
+  finally{for(java.util.concurrent.Future<String> f:pending)if(!f.isDone())f.cancel(true);}
+ }
  private String batch(JSONObject job)throws Exception{
   JSONArray jobs=job.getJSONArray("jobs");
   if(jobs.length()>5)throw new IllegalArgumentException("批量上限为五个来源");
@@ -113,6 +151,9 @@ public final class Host extends Activity {
   return out.toString();
  }
  private String call(JSONObject job)throws Exception{
+  if("stream".equals(job.optString("op"))){
+   searches.execute(()->stream(job));return "{\"accepted\":true}";
+  }
   if("searchBatch".equals(job.optString("op"))||"batch".equals(job.optString("op")))return batch(job);
   Spider target=select(job);
   synchronized(target){return invoke(target,job);}
@@ -136,10 +177,12 @@ public final class Host extends Activity {
  protected void onCreate(Bundle saved){
   super.onCreate(saved);
   new Thread(()->{
+   File[] stale=getFilesDir().listFiles((dir,n)->n.matches("[a-f0-9]{32}[.]stream"));
+   if(stale!=null)for(File f:stale)if(f.lastModified()<System.currentTimeMillis()-60000)f.delete();
    File dir=getFilesDir(),req=new File(dir,"request.json"),out=new File(dir,"result.tmp");
    while(!done){
     try{
-     if(!req.exists()){Thread.sleep(150);continue;}
+     if(!req.exists()){Thread.sleep(45);continue;}
      JSONObject job=new JSONObject(new String(Files.readAllBytes(req.toPath()),"UTF-8"));
      req.delete();
      String token=job.getString("token");
@@ -153,5 +196,5 @@ public final class Host extends Activity {
    }
   },"WinTVBox").start();
  }
- protected void onDestroy(){done=true;workers.shutdownNow();if(proxy!=null)proxy.stop();super.onDestroy();}
+ protected void onDestroy(){done=true;searches.shutdownNow();workers.shutdownNow();if(proxy!=null)proxy.stop();super.onDestroy();}
 }

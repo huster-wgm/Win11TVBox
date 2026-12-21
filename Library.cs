@@ -125,7 +125,18 @@ partial class TV {
    if(space<0){strip.Children.Remove(button);break;}
   }
  }
- void Filter(){
+ static ScrollViewer ResultsScroll(DependencyObject node){
+  if(node is ScrollViewer)return (ScrollViewer)node;
+  for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
+   var found=ResultsScroll(VisualTreeHelper.GetChild(node,i));
+   if(found!=null)return found;
+  }
+  return null;
+ }
+ void Filter(bool preserve=false){
+  var scroll=preserve?ResultsScroll(rows):null;
+  double offset=scroll==null?0:scroll.VerticalOffset;
+  var selectedRow=preserve?rows.SelectedItem:null;
   var src=nav.SelectedItem as Source;
   var term=query.Text.Trim();
   var candidates=IsLive&&channelGroup!=null?list.Where(x=>x.ChannelGroup==channelGroup).ToList():list;
@@ -163,8 +174,10 @@ partial class TV {
    Find<TextBlock>("page").Text=(livePage+1)+" / "+pages;
    rows.ItemsSource=filtered.Skip(livePage*batch).Take(batch).ToList();
   }else rows.ItemsSource=filtered;
-  if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
-  rows.SelectedIndex=-1;
+  if(scroll!=null&&offset>0)scroll.ScrollToVerticalOffset(offset);
+  else if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
+  if(selectedRow!=null&&rows.Items.Contains(selectedRow))rows.SelectedItem=selectedRow;
+  else rows.SelectedIndex=-1;
   Find<TextBlock>("count").Text=loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
   Find<Button>("retry").Visibility=!loading&&term==""?Visibility.Visible:Visibility.Collapsed;

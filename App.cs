@@ -62,11 +62,12 @@ partial class TV {
   Uri u;return Uri.TryCreate(s,UriKind.Absolute,out u)&&(u.Scheme=="http"||u.Scheme=="https")&&!u.IsLoopback&&u.UserInfo==""&&!Regex.IsMatch(s,@"[\s""\\\x00-\x1f]");
  }
  List<Source> sources=new List<Source>(); int siteCount;
- async Task Config(){
-  var data=await Get("https://www.xn--sss604efuw.cc/tv","curl/8.12.1");
-  var s=Encoding.ASCII.GetString(data);
-  var json=s.TrimStart().StartsWith("{")?Encoding.UTF8.GetString(data):Encoding.UTF8.GetString(Convert.FromBase64String(s.Substring(s.LastIndexOf("**",StringComparison.Ordinal)+2)));
-  var obj=Json(Regex.Replace(json,@"(?m)^\s*//.*$",""));
+ async Task Config(bool force=false){
+  string json=force?null:CachedText("sources.json",1440);
+  D obj=null;
+  if(json!=null)try{obj=Json(json);}catch(Exception){}
+  if(obj==null||!obj.ContainsKey("sites")||!obj.ContainsKey("lives"))obj=Json(await FetchConfig());
+  else if(CachedText("sources.json",30)==null)RenewConfig();
   var sites=((System.Collections.IEnumerable)obj["sites"]).Cast<D>().ToList();siteCount=sites.Count;
   sources.Clear();
   foreach(D live in (System.Collections.IEnumerable)obj["lives"]){
@@ -78,7 +79,10 @@ partial class TV {
    // Interpret only the category fields in this provider's rule. Never run remote scripts.
    string names="儿歌&故事&国学&启蒙",ids="2&3&4&25";
    try{
-    var rule=Encoding.UTF8.GetString(await Get(Direct(Read(rabbit,"ext"))));
+    var rule=force?null:CachedText("rabbit.txt",1440);
+    if(rule==null){
+     FetchCategories(Direct(Read(rabbit,"ext")));rule="";
+    }
     var n=Regex.Match(rule,@"class_name:\s*'([^']+)'");var i=Regex.Match(rule,@"class_url:\s*'([\d&]+)'");
     if(n.Success&&i.Success&&n.Groups[1].Value.Split('&').Length==i.Groups[1].Value.Split('&').Length){names=n.Groups[1].Value;ids=i.Groups[1].Value;}
    }catch(HttpRequestException){}catch(TaskCanceledException){}
@@ -132,9 +136,11 @@ partial class TV {
  }
  Window w;ListBox nav,rows; TextBox query; TextBlock status; int page=1,version,playing;List<Entry> list=new List<Entry>();
  T Find<T>(string n)where T:class{return (T)w.FindName(n);}
- async Task Refresh(){
+ bool bypassHome;
+ async Task Refresh(bool force=false){
+  recent.Clear();bypassHome=force;
   ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取饭太硬配置…";
-  try{await Config();ChangeTab(true);}
+  try{await Config(force);ChangeTab(true);}
   catch(Exception ex){loading=false;status.Text="配置加载失败，请重试。"+ex.Message;Filter();}
   finally{Find<Button>("reload").IsEnabled=true;}
  }
@@ -145,8 +151,19 @@ partial class TV {
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
-  status.Text=OnPlugin?"正在请求"+src.Site.Name+"原版插件，首次启动 Android 约需一分钟…":"正在获取列表…";
-  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;Find<Button>("next").IsEnabled=data.Count>0;
+  bool homePage=src.Category=="plugin";
+  if(homePage&&!bypassHome){
+   var snapshot=CachedHome(src.Site);
+   if(snapshot!=null){
+    loading=false;list=snapshot;
+    if(CachedText(HomeKey(src.Site),10)!=null){status.Text="本地片单   ·   点击「刷新片源」可立即更新";Filter();return;}
+    status.Text="本地片单   ·   正在后台更新";Filter();
+    await UpdateHome(src,id);return;
+   }
+  }
+  bypassHome=false;
+  status.Text=OnPlugin?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
+  try{var data=await Load(src,p);if(version!=id)return;if(homePage)RememberHome(src.Site,data);loading=false;list=data;Find<Button>("next").IsEnabled=data.Count>0;
    status.Text=OnPlugin?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":PluginHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"饭太硬  /  立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"饭太硬分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
@@ -175,7 +192,7 @@ partial class TV {
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}parent=null;sub=new Source{Name=term,Url=term,Category="all"};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all"};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -186,7 +203,7 @@ partial class TV {
    menu.IsOpen=true;
   };
   Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>{sub=null;parent=null;ShowList(1);};query.TextChanged+=(s,e)=>{livePage=0;Filter();};
-  Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh();
+  Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh(true);
   Find<Button>("prev").Click+=(s,e)=>TurnPage(-1);Find<Button>("next").Click+=(s,e)=>TurnPage(1);
   rows.PreviewMouseLeftButtonUp+=(s,e)=>{var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
   rows.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Play(rows.SelectedItem as Entry);};

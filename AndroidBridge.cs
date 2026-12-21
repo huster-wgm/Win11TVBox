@@ -35,13 +35,29 @@ partial class TV {
  static Task<D> AndroidCall(Plugin site,string op,string id="",int page=1,string flag=""){
   return HostRequest(site.Name,new{key=site.Key,ext=site.Ext,op,id,page=page.ToString(),flag});
  }
- static async Task<D> HostRequest(string name,object job){
+ static Task<string> launch;
+ static Task<string> LaunchArgs(){
+  if(launch==null||launch.IsFaulted)launch=Task.Run(()=>KvmLaunch.Arguments);
+  return launch;
+ }
+ static async Task<string> ReadReplies(StreamReader reader,Action<D> receive){
+  if(receive==null)return await reader.ReadToEndAsync();
+  string line;
+  while((line=await reader.ReadLineAsync())!=null){
+   if(!line.StartsWith("{"))continue;
+   var item=Json(line);
+   if(item.ContainsKey("error"))return line;
+   receive(item);
+  }
+  return "{\"data\":{}}";
+ }
+ static async Task<D> HostRequest(string name,object job,Action<D> receive=null){
   string msg=new JavaScriptSerializer().Serialize(job);
-  var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"wsl.exe"),KvmLaunch.Arguments){
+  var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"wsl.exe"),await LaunchArgs()){
    WorkingDirectory=root,CreateNoWindow=true,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
   using(var proc=Process.Start(start)){
-   byte[] payload=Encoding.UTF8.GetBytes(msg);proc.StandardInput.BaseStream.Write(payload,0,payload.Length);proc.StandardInput.Close();
-   var output=proc.StandardOutput.ReadToEndAsync();var err=proc.StandardError.ReadToEndAsync();
+   byte[] payload=Encoding.UTF8.GetBytes(msg);await proc.StandardInput.BaseStream.WriteAsync(payload,0,payload.Length);proc.StandardInput.Close();
+   var output=ReadReplies(proc.StandardOutput,receive);var err=proc.StandardError.ReadToEndAsync();
    if(!await Task.Run(()=>proc.WaitForExit(230000))){proc.Kill();throw new Exception("Android 请求超时");}
    var text=(await output).Trim();var reason=await err;
    if(!text.StartsWith("{"))throw new Exception("Android 宿主未就绪。"+reason.Substring(0,Math.Min(120,reason.Length)));

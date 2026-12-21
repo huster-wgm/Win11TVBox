@@ -58,51 +58,75 @@ partial class TV {
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
   if(bili)yield return new Source{Category="search",Name="B 站",Url=term};
  }
+ class SearchPage{
+  public DateTime Expires;
+  public List<Entry> Films;
+  public string Summary;
+ }
+ readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
  async Task SearchAll(Source src,int p,int id){
-  var all=new List<Entry>();var failed=new List<string>();
+  string key=p+"|"+src.Url;
+  SearchPage cached;
+  if(recent.TryGetValue(key,out cached)&&cached.Expires>DateTime.UtcNow){
+   list=cached.Films;loading=false;status.Text=cached.Summary+"    ·    本地缓存";
+   Find<Button>("next").IsEnabled=list.Count>0;Filter();return;
+  }
   var providers=Providers(src.Url,true).ToList();
-  var seen=new HashSet<string>();int completed=0;
-  Action<Source,List<Entry>> merge=(provider,data)=>{
-   if(data==null){failed.Add(provider.Name);return;}
-   foreach(var film in data){
-    if(!seen.Add(provider.Name+"|"+(film.FilmId??film.LibPath??film.BV??film.Title)))continue;
-    film.Detail=provider.Name+"  ·  "+film.Detail.Trim();all.Add(film);
-   }
+  var results=new Dictionary<string,List<Entry>>();
+  var completed=new HashSet<string>();
+  bool ended=false;
+  Func<bool> stale=()=>ended||id!=version||parent!=null;
+  status.Text="正在检索 "+providers.Count+" 个来源…";
+  Action<Source,List<Entry>> publish=(provider,films)=>{
+   if(stale()||!completed.Add(provider.Name))return;
+   status.Text="全源搜索  "+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   if(films==null)return;
+   var seen=new HashSet<string>();
+   var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
+   foreach(var f in rows)f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
+   results[provider.Name]=rows;
+   if(rows.Count==0)return;
+   // Keep provider preference independent of network completion order.
+   list=GroupFilms(providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList(),src.Url);
+   Filter(true);
   };
-  // Keep each batch small so that opening a result can preempt later batches.
-  var plugins=providers.Where(x=>x.Site!=null).ToList();
-  for(int i=0;i<plugins.Count;i+=5){
-   if(id!=version||parent!=null)return;
-   var batch=plugins.Skip(i).Take(5).ToList();
-   status.Text="全源搜索  "+completed+" / "+providers.Count+"    "+String.Join("、",batch.Select(x=>x.Name));
-   Dictionary<string,object> result=null;
+  var plugins=providers.Where(x=>x.Site!=null).ToDictionary(x=>x.Site.Key);
+  Func<Task> android=async ()=>{
+   if(plugins.Count==0)return;
+   var jobs=plugins.Values.Select(x=>new{key=x.Site.Key,ext=x.Site.Ext,op="search",id=x.Url,page=p.ToString()}).ToArray();
    try{
-    var jobs=batch.Select(x=>new{key=x.Site.Key,ext=x.Site.Ext,op="search",id=x.Url,page=p.ToString()}).ToArray();
-    result=await HostRequest("全源搜索",new{op="searchBatch",jobs});
+    await HostRequest("全源搜索",new{op="stream",jobs},reply=>{
+     Source provider;object raw;
+     if(stale()||!plugins.TryGetValue(Read(reply,"key"),out provider))return;
+     reply.TryGetValue("data",out raw);
+     var data=raw as Dictionary<string,object>;
+     try{publish(provider,data==null?null:PluginFilms(provider.Site,data));}catch(Exception){publish(provider,null);}
+    });
    }catch(Exception){}
-   if(id!=version||parent!=null)return;
-   foreach(var provider in batch){
-    object obj=null;
-    if(result!=null)result.TryGetValue(provider.Site.Key,out obj);
-    var data=obj as Dictionary<string,object>;
-    try{merge(provider,data==null?null:PluginFilms(provider.Site,data));}catch(Exception){failed.Add(provider.Name);}
-    completed++;
-   }
-   list=GroupFilms(all,src.Url);Filter();
+  };
+  Func<Source,Task> other=async provider=>{
+   try{publish(provider,await Load(provider,p));}catch(Exception){publish(provider,null);}
+  };
+  var tasks=new List<Task>{android()};
+  tasks.AddRange(providers.Where(x=>x.Site==null).Select(other));
+  var all=Task.WhenAll(tasks);
+  await Task.WhenAny(all,Task.Delay(12000));
+  if(!stale()&&plugins.Count>0&&!plugins.Values.Any(x=>completed.Contains(x.Name))&&!tasks[0].IsCompleted){
+   // A cold emulator can take longer than the normal network deadline.
+   // Leave the native results interactive while its first search is running.
+   loading=false;Filter(true);status.Text="Windows 结果已返回，等待 Android 插件启动…";
+   await tasks[0];
   }
-  foreach(var provider in providers.Where(x=>x.Site==null)){
-   if(id!=version||parent!=null)return;
-   status.Text="全源搜索  "+completed+" / "+providers.Count+"    "+provider.Name;
-   List<Entry> data=null;
-   try{data=await Load(provider,p);}catch(Exception){}
-   if(id!=version||parent!=null)return;
-   merge(provider,data);completed++;list=GroupFilms(all,src.Url);Filter();
-  }
-  if(id!=version||parent!=null)return;
-  loading=false;
+  if(stale())return;
+  ended=true;loading=false;
   Find<Button>("next").IsEnabled=list.Count>0;
-  status.Text=(list.Count==0?"未找到匹配的节目":"共 "+list.Count+" 条结果")+"    ·    已检索 "+completed+" 个来源"+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
-  Filter();
+  var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
+  status.Text=(list.Count==0?"未找到匹配的节目":"共 "+list.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
+  if(list.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
+   if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
+   recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(3),Films=list,Summary=status.Text};
+  }
+  Filter(true);
  }
  async Task<List<Entry>> ReadFilm(Entry film){
   var data=film.Site!=null?await PluginEpisodes(film):await LibPage(film.LibPath,film);
