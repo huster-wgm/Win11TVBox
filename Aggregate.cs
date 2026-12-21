@@ -105,7 +105,7 @@ partial class TV {
       publish(provider,prior);return;
      }
      var task=provider.Site!=null&&provider.Site.PanRoot!=null?PanPage(provider,p,batch.Token):
-      provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
+      Jianpian(provider.Site)?JpPage(provider,p,batch.Token):provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
      publish(provider,await task);
     }catch(Exception){publish(provider,null);}
    };

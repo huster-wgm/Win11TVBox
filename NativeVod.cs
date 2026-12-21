@@ -22,6 +22,7 @@ partial class TV {
   try{return await Feed(line,query,stop);}catch(Exception ex){stop.ThrowIfCancellationRequested();if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
  async Task<List<Entry>> NativePage(Source src,int page,CancellationToken stop=default(CancellationToken)){
+  if(Jianpian(src.Site))return await JpPage(src,page,stop);
   if(IsMdd(src.Site))return await MddPage(src,page);
   if(Listening(src.Site))return await ListenPage(src,page);
   if(IsWebVod(src.Site))return await WebPage(src,page);
@@ -78,6 +79,7 @@ partial class TV {
   return Media(url)&&new Uri(url).AbsolutePath.EndsWith(".m3u8",StringComparison.OrdinalIgnoreCase);
  }
  async Task<List<Entry>> NativeEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
+  if(Jianpian(film.Site))return await JpEpisodes(film,stop);
   if(IsMdd(film.Site))return await MddEpisodes(film);
   if(Listening(film.Site))return await ListenEpisodes(film);
   if(IsWebVod(film.Site))return await WebEpisodes(film);

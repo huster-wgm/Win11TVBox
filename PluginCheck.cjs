@@ -105,8 +105,8 @@ async function probe(s){
    });
   });
  }
- if(s.api==='csp_BttwooGuard'||s.api==='csp_Dm84Guard'){
-  const id=s.api==='csp_BttwooGuard'?'bttwoo':'dm84';
+ if(s.api==='csp_BttwooGuard'||s.api==='csp_Dm84Guard'||['csp_JPJ','csp_JPJGuard'].includes(s.api)){
+  const id=s.api==='csp_BttwooGuard'?'bttwoo':s.api==='csp_Dm84Guard'?'dm84':'jianpian';
   return new Promise(resolve=>{
    const child=spawn(client,['--probe-webvod',id],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),118000);

@@ -145,6 +145,13 @@ partial class TV {
      reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜，已合并";
    }
+   else if(type=="3"&&(api=="csp_JPJGuard"||api=="csp_JPJ")&&ConfigName(address)=="饭太硬"){
+    if(used.Add("荐片")){
+     var jp=new Catalog{Key=JpKey,Name="荐片",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     plan.Resources.Add(jp);
+     reason="荐片 · 原生 HLS 多线"+(jp.Searchable?(jp.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
+    }else reason="重复片源，已合并";
+   }
    else if(type=="3"&&(api=="csp_BttwooGuard"||api=="csp_Dm84Guard")&&ConfigName(address)=="饭太硬"){
     bool bt=api=="csp_BttwooGuard";
     string label=bt?"比特":"巴士动漫";

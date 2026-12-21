@@ -151,8 +151,8 @@ partial class TV {
   }finally{parser.Close();}
  }
  async Task ProbeWebVod(string key){
-  var site=sources.Single(x=>IsWebVod(x.Site)&&x.Site.Key==key).Site;
-  var hits=await WebPage(new Source{Site=site,Category="catalogSearch",Url="仙逆"},1);
+  var site=sources.Single(x=>(IsWebVod(x.Site)||Jianpian(x.Site))&&x.Site.Key==key).Site;
+  var hits=await NativePage(new Source{Site=site,Category="catalogSearch",Url="仙逆"},1);
   list=await ReadFilm(hits.First(x=>x.Title=="仙逆"));
   await Watch(list.First(x=>EpisodeKey(x.Title)==EpisodeKey("01")),true);
   Log("PASS "+site.Name+" 原生检索、分集和第一集实播");
