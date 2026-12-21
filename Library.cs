@@ -57,7 +57,7 @@ partial class TV {
    return;
   }
   sections.AddRange(list.Where(e=>e.TypeId!=null).Select(e=>new Source{
-   Name=provider.Name,Site=provider.Site,Section=e.Title,Category="catalogCategory",Url=e.TypeId
+   Name=provider.Name,Site=provider.Site,Section=e.Title,Category="catalogCategory",Url=e.TypeId,CategoryParent=e.CategoryParent,FeedFilters=e.FeedFilters
   }));
  }
  void SetupLibrary(){
@@ -165,6 +165,7 @@ partial class TV {
    strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":InMusic?"专辑曲目":"选择分集"):sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
+  if(FeedShortcuts(strip))return;
   // Keep the selected category visible even when it came from the overflow menu.
   var buttons=sections.Select(type=>{
    var button=new Button{Content=type.Section,Background=type==section?selected:clear,FontSize=13,Padding=new Thickness(12,6,12,6)};
@@ -265,7 +266,7 @@ partial class TV {
   if(sections.Count<2)throw new Exception("首页分类缺失");
   var last=sections.Last();
   SelectSection(last);
-  if(section!=last||!Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>(string)x.Content==last.Section&&x.Background==selected))throw new Exception("未显示末尾分类");
+  if(section!=last||!Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>(string)x.Content==GroupCaption(last)&&x.Background==selected))throw new Exception("未显示末尾分类");
   foreach(var item in providers.Where(x=>x.Site==null)){
    if(item.Category=="mounted"){
     var saved=driveRoot;

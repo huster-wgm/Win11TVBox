@@ -273,16 +273,20 @@ partial class TV {
    return text.StartsWith("<")?XmlFeed(text):Json(text);
   }finally{feedSlots.Release();}
  }
- static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
+ static string FeedQuery(Source src,int p){
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
-   "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext=e30%3D":"");
-  var data=await QueryFeed(site,q+"&pg="+p,stop);
+   "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
+  return q+"&pg="+p;
+ }
+ static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
+  var site=src.Site;
+  bool home=src.Category=="catalog";
+  var data=await QueryFeed(site,FeedQuery(src,p),stop);
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
   var films=CatalogFilms(site,data);
-  if(home)films.AddRange(Items(data,"class").Where(x=>Read(x,"type_id")!=""&&Read(x,"type_name")!="")
-   .Select(x=>new Entry{Site=site,TypeId=Read(x,"type_id"),Title=Read(x,"type_name"),Label="分类",Detail=site.Name}));
+  if(home)films.AddRange(FeedCategories(site,data,false));
   return films;
  }
  static bool FeedMedia(string url){

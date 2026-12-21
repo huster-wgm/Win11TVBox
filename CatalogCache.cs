@@ -72,7 +72,8 @@ partial class TV {
  }
  static string HomeKey(Catalog site){
   // Keys come from built-in names or hashed subscription URLs, never from a remote path.
-  return "native-v1-home-"+site.Key+".json";
+  bool grouped=site.Api!=null||site.Key=="光影"||site.Key=="热播"||site.Key=="奶酪";
+  return (grouped?"native-v2-home-":"native-v1-home-")+site.Key+".json";
  }
  static List<Entry> CachedHome(Catalog site){
   var text=CachedText(HomeKey(site),1440);
@@ -80,14 +81,18 @@ partial class TV {
   try{
    var items=Items(Json(text),"items").Select(x=>new Entry{Site=site,Title=Read(x,"title"),Label=Read(x,"label"),Detail=Read(x,"detail"),
     Image=Read(x,"image").StartsWith("https://")?Read(x,"image"):null,FilmId=Read(x,"film")==""?null:Read(x,"film"),
+    CategoryParent=Read(x,"group"),FeedFilters=site.Format=="4"?ReadFilters(x,"filters"):null,
     TypeId=Read(x,"type")==""?null:Read(x,"type"),Year=Read(x,"year")}).Where(x=>x.TypeId!=null||x.FilmId!=null).ToList();
    return items.Count>0?items:null;
   }catch(Exception){return null;}
  }
  static void RememberHome(Catalog site,List<Entry> data){
   if(data.Count==0)return;
-  var rows=data.Take(160).Select(e=>new{title=e.Title,label=e.Label,detail=e.Detail,image=e.Image,film=e.FilmId,type=e.TypeId,year=e.Year}).ToArray();
-  SaveText(HomeKey(site),new JavaScriptSerializer().Serialize(new{items=rows}));
+  var rows=data.Take(320).Select(e=>new{group=e.CategoryParent,filters=e.FeedFilters,title=e.Title,label=e.Label,detail=e.Detail,image=e.Image,film=e.FilmId,type=e.TypeId,year=e.Year}).ToArray();
+  try{
+   var payload=new JavaScriptSerializer{MaxJsonLength=8000000}.Serialize(new{items=rows});
+   if(Encoding.UTF8.GetByteCount(payload)<8000000)SaveText(HomeKey(site),payload);
+  }catch(InvalidOperationException){ /* oversized provider metadata must not break the live catalogue */ }
  }
  async Task UpdateHome(Source src,int id){
   try{

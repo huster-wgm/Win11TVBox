@@ -20,7 +20,8 @@ public class Entry {
  internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  internal Source PlaylistSource;
- internal string ChannelSource,ChannelInfo;
+ internal string ChannelSource,ChannelInfo,CategoryParent;
+ internal D[] FeedFilters;
  internal Entry IndexMatch;
  public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
  internal string RelayUrl,SharePath,Referer;
@@ -69,6 +70,9 @@ public class Catalog {
  public List<Entry> PanHits;
 }
 class Source {
+ internal string CategoryParent;
+ internal D[] FeedFilters;
+ internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();
  internal DateTime ChannelsUntil;
  internal List<Entry> Channels;
  internal D[] BiliFilters;
@@ -417,10 +421,7 @@ partial class TV {
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-   foreach(var type in sections){
-    var item=new MenuItem{Header=type.Section,IsChecked=type==section};
-    item.Click+=(sender,ev)=>SelectSection(type);menu.Items.Add(item);
-   }
+   FillCategories(menu);
    menu.IsOpen=true;
   };
   Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{ClearChannelSearch();livePage=0;Filter();};

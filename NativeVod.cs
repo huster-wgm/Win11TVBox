@@ -71,9 +71,7 @@ partial class TV {
   if(home&&line=="hj")films.Add(new Entry{Site=site,Title="最新韩剧",TypeId="14",Label="分类",Detail=site.Name});
   else if(home){
    var types=await categories;
-   if(types!=null)films.AddRange(Items(types,"class").Where(x=>Regex.IsMatch(Read(x,"type_id"),"^[0-9]+$")&&
-    !Regex.IsMatch(Read(x,"type_name"),"^(电影片|连续剧|综艺片|动漫片|伦理片|理论片)$"))
-    .Select(x=>new Entry{Site=site,Title=Read(x,"type_name"),Label="分类",TypeId=Read(x,"type_id"),Detail=site.Name+"  ·  Windows"}));
+   if(types!=null)films.AddRange(FeedCategories(site,types,true));
   }
   return films;
  }
