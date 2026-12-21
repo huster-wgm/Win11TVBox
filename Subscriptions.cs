@@ -124,6 +124,12 @@ partial class TV {
      continue;
     }
    }
+   if(type=="3"&&key=="AiDj"&&ConfigName(address)=="饭太硬"&&(api=="csp_AiDj"||api=="csp_AiDjGuard")&&!site.ContainsKey("ext")){
+    if(used.Add(ShortLabel))plan.Resources.Add(ShortSource(Read(site,"searchable","1")!="0"));
+    plan.Unsupported++;
+    plan.Details.Add(name+"    /    原站未适配 · 360 短剧（替代） · 不参与影视换源");
+    continue;
+   }
    if(type=="3"&&(api=="csp_DoubaoGuard"||api=="csp_Doubao")){
     string endpoint=ReplayEndpoint(site);
     bool fallback=endpoint==null&&ConfigName(address)=="饭太硬"&&key=="多多"&&!site.ContainsKey("ext");
@@ -324,6 +330,7 @@ partial class TV {
  static string FeedQuery(Source src,int p){
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
+  if(ShortDrama(site))return "ac=detail&t=46&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
   return q+"&pg="+p;
@@ -333,6 +340,7 @@ partial class TV {
   bool home=src.Category=="catalog";
   var data=await QueryFeed(site,FeedQuery(src,p),stop);
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
+  if(ShortDrama(site))return ShortCards(site,data);
   var films=CatalogFilms(site,data);
   if(home)films.AddRange(FeedCategories(site,data,false));
   return films;
@@ -342,8 +350,12 @@ partial class TV {
   return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
  }
  static async Task<List<Entry>> FeedEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
-  var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId),stop);
-  var row=Items(data,"list").FirstOrDefault(x=>Read(x,"vod_id")==film.FilmId);
+  var row=ShortDrama(film.Site)?film.NativeRow:null;
+  if(row==null||Read(row,"vod_id")!=film.FilmId){
+   var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId),stop);
+   row=Items(data,"list").FirstOrDefault(x=>Read(x,"vod_id")==film.FilmId);
+  }
+  if(ShortDrama(film.Site)&&!ShortRow(row))throw new IOException("短剧分类不匹配");
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
   return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();
  }

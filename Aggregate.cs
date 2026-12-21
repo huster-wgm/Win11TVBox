@@ -12,7 +12,7 @@ partial class TV {
  Entry[] versions;
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
-  foreach(var g in all.GroupBy(f=>IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
+  foreach(var g in all.GroupBy(f=>ShortDrama(f.Site)?"short:"+f.FilmId:IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
    var rows=g.ToArray();
    if(rows.Length<2||g.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length||
       rows.Select(f=>f.Year).Where(y=>y!="").Distinct().Count()>1){
@@ -254,6 +254,7 @@ partial class TV {
  }
  Task<bool> Alternatives(Entry original,string title,Entry[] grouped,Func<bool> cancel,Func<List<Entry>,Task<bool>> accept){
   // A Guazi short drama with a placeholder year can share its title with a series.
+  if(ShortDrama(original.Site))return Task.FromResult(false);
   if(Gz(original.Site)&&String.IsNullOrEmpty(original.Year))return Task.FromResult(false);
   var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
    Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))

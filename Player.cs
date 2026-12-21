@@ -159,7 +159,7 @@ partial class TV {
   bool CanRecover(){
    var ep=queue[current];
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&!ep.DirectInput&&ep.LocalFile==null&&
-    (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!IsMdd(ep.Site));
+    (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!ShortDrama(ep.Site)&&!IsMdd(ep.Site));
   }
   bool CheckProgress(ProgressWatch state,long now,double position){
    return state.Tick(now,position,!paused&&!drag&&opened.Task.Status==TaskStatus.RanToCompletion&&
@@ -271,7 +271,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){

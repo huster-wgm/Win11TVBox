@@ -208,7 +208,7 @@ partial class TV {
   Shortcuts();
   var filtered=channelSearch!=null?channelSearch.Visible():candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool replay=section!=null&&sub==null&&Replay(section.Site);
-  Find<Button>("auto").Visibility=InDrive||InDriveSearch||replay?Visibility.Collapsed:Visibility.Visible;
+  Find<Button>("auto").Visibility=InDrive||InDriveSearch||replay||section!=null&&sub==null&&ShortDrama(section.Site)?Visibility.Collapsed:Visibility.Visible;
   bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic||replay?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
   string hint = replay?"筛选本页球队或赛事":InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
