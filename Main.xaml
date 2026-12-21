@@ -49,13 +49,20 @@
  <DataTemplate x:Key="Shelf">
   <Border Padding="14,11" Background="#191F27" CornerRadius="7" ToolTip="{Binding Title}">
    <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition Width="*"/><ColumnDefinition Width="26"/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="26"/></Grid.ColumnDefinitions>
     <TextBlock Foreground="#80BEF1" FontFamily="Segoe UI Variable Display" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding Number}"/>
     <StackPanel Grid.Column="1">
      <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
      <TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#D9BD83" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
-    <TextBlock Grid.Column="2" Text="{Binding ShelfAction}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#92A9BF" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+    <Button Grid.Column="2" Tag="czWebsite" Content="官网" Foreground="#9AD2FF" Background="#273648" Padding="9,5" Margin="6,0,4,0" FontSize="12" VerticalAlignment="Center"
+            ToolTip="在主窗口尝试访问厂长官网。首次访问失败时按自动换源设置处理。">
+     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers><DataTrigger Binding="{Binding IsIndexCard}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+     </Style></Button.Style>
+    </Button>
+    <TextBlock Grid.Column="3" Text="{Binding ShelfAction}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#92A9BF" VerticalAlignment="Center" HorizontalAlignment="Right"/>
    </Grid>
   </Border>
  </DataTemplate>

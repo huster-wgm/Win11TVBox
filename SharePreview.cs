@@ -126,12 +126,18 @@ partial class TV {
  void SetupSharePreview(){
   rows.AddHandler(Button.ClickEvent,new RoutedEventHandler(async (s,e)=>{
    var button=e.OriginalSource as Button;
-   if(button==null||!Equals(button.Tag,"sharePreview"))return;
+   if(button==null||!Equals(button.Tag,"sharePreview")&&!Equals(button.Tag,"czWebsite"))return;
    e.Handled=true;
    await OpenSharePreview(button.DataContext as Entry);
   }));
   Find<Button>("shareReturn").Click+=(s,e)=>ReturnFromShare();
-  Find<Button>("shareFind").Click+=(s,e)=>FindShareVod(previewEntry);
+  Find<Button>("shareFind").Click+=(s,e)=>{
+   var card=previewEntry;
+   if(card!=null&&card.IndexId!=null){
+    CloseSharePreview();
+    if(InIndex&&list.Contains(card))FindPoster(card);
+   }else FindShareVod(card);
+  };
   Find<Button>("shareCopy").Click+=(s,e)=>CopyShare(previewEntry,Find<TextBlock>("shareStatus"));
   Find<Button>("seedShares").Click+=async(s,e)=>await SeedMenu();
   Find<Button>("sharePrev").Click+=(s,e)=>{
@@ -139,7 +145,7 @@ partial class TV {
   };
   Find<Button>("shareRefresh").Click+=async(s,e)=>{
    if(sharePage==null)return;
-   if(previewEntry.SeedQuery!=null){
+   if(previewEntry.SeedQuery!=null||previewEntry.IndexId!=null&&sharePage.CoreWebView2!=null){
     if(sharePage.CoreWebView2!=null)sharePage.CoreWebView2.Reload();
     return;
    }
@@ -176,7 +182,7 @@ partial class TV {
  static Button ShareButton(DependencyObject root){
   if(root==null)return null;
   var button=root as Button;
-  if(button!=null&&Equals(button.Tag,"sharePreview"))return button;
+  if(button!=null&&(Equals(button.Tag,"sharePreview")||Equals(button.Tag,"czWebsite"))&&button.IsVisible)return button;
   for(int n=0;n<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);n++){
    var child=ShareButton(System.Windows.Media.VisualTreeHelper.GetChild(root,n));if(child!=null)return child;
   }
@@ -278,22 +284,35 @@ partial class TV {
   var back=Find<Button>("shareReturn");
   back.Content=shareOrigin==null?"‹  返回列表":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
   back.ToolTip=shareOrigin==null?"返回列表 (Esc)":"返回影片详情，选择其他分享 (Esc)";
-  Find<TextBlock>("shareProvider").Text=(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
+  bool cz=entry.IndexId!=null;
+  Find<TextBlock>("shareProvider").Text=cz?"厂长官网   ·   "+entry.Title:(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
   Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
   var find=Find<Button>("shareFind");
   var term=ShareSearchTerm(entry);
-  find.Visibility=term==null?Visibility.Collapsed:Visibility.Visible;
-  find.ToolTip=term==null?null:"用原检索词「"+term+"」搜索已启用的点播源，不发送分享链接";
-  Find<Button>("shareCopy").Visibility=seed?Visibility.Collapsed:Visibility.Visible;
+  find.Visibility=!cz&&term==null?Visibility.Collapsed:Visibility.Visible;
+  find.ToolTip=cz?"在其他点播来源搜索「"+entry.Title+"」":term==null?null:"用原检索词「"+term+"」搜索已启用的点播源，不发送分享链接";
+  Find<Button>("shareCopy").Visibility=cz||seed?Visibility.Collapsed:Visibility.Visible;
   back.Focus();
+ }
+ void CzFailure(WebView2 page,Entry card,int code){
+  if(!autoSwitch||page!=sharePage||previewEntry!=card||CzWebsite(card)==null)return;
+  CloseSharePreview();
+  status.Text="厂长官网未能打开"+(code>0?"（HTTP "+code+"）":"")+"，已转到同名影视。";
+  if(Environment.GetCommandLineArgs().Contains("--test"))Log("厂长官网首次加载失败 HTTP "+code+"，转到同名影视");
+  Play(card);
  }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
   if(sharePage!=null||activeDeck!=null||entry==null)return;
   bool seed=entry.SeedQuery!=null;
   string provider=entry.WoggWeb?"玩偶":"聚剧";
-  if(seed?(!(entry.WoggWeb?hasWoggWeb:hasSeed)||entry.ShareLink!=SeedUrl(entry.SeedQuery,entry.WoggWeb)||entry.ShareLink==null):!CanPreviewShare(entry.ShareLink))return;
-  if(!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
-  var address=new Uri(entry.ShareLink);
+  bool cz=entry.IndexId!=null;
+  string pageUrl=cz?CzWebsite(entry):entry.ShareLink;
+  if(cz){
+   if(pageUrl==null)return;
+   ++playing;rows.SelectedItem=entry;
+  }else if(seed?(!(entry.WoggWeb?hasWoggWeb:hasSeed)||entry.ShareLink!=SeedUrl(entry.SeedQuery,entry.WoggWeb)||entry.ShareLink==null):!CanPreviewShare(entry.ShareLink))return;
+  if(!cz&&!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
+  var address=new Uri(pageUrl);
   var message=Find<TextBlock>("shareStatus");
   var prev=Find<Button>("sharePrev");
   if(!entry.DirectInput)rows.SelectedItem=entry;
@@ -304,7 +323,7 @@ partial class TV {
   Find<Grid>("shareBrowser").Children.Add(page);
   ShareToolbar(entry);
   prev.IsEnabled=false;
-  message.Text=seed?"正在打开"+provider+"…":"正在打开网盘官网…";
+  message.Text=cz?"正在打开厂长官网…":seed?"正在打开"+provider+"…":"正在打开网盘官网…";
   try{
    var env=await CoreWebView2Environment.CreateAsync(null,ShareFolder);
    if(sharePage!=page)return;
@@ -323,22 +342,35 @@ partial class TV {
    core.Settings.IsPasswordAutosaveEnabled=false;
    core.Settings.IsGeneralAutofillEnabled=false;
    core.Settings.IsStatusBarEnabled=false;
-   core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="预览不下载文件，可复制链接。";};
+   core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text=cz?"已阻止下载。":"预览不下载文件，可复制链接。";};
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
    core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="已阻止打开外部应用。";};
    core.NavigationStarting+=(s,e)=>{
     if(page!=sharePage){e.Cancel=true;return;}
     if(seed){var button=Find<Button>("seedShares");if(button.ContextMenu!=null)button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
-    if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
-    else message.Text=seed?"正在加载"+provider+"…":"正在加载分享页…";
+    if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=cz?"已阻止离开厂长官网。":seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
+    else message.Text=cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
    };
    core.NewWindowRequested+=(s,e)=>{
     e.Handled=true;if(page!=sharePage)return;
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
-    else message.Text=seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
+    else message.Text=cz?"已阻止弹窗。":seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
+   bool firstPage=true;
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
+    if(cz){
+     bool initial=firstPage;firstPage=false;
+     if(initial&&autoSwitch&&(e.HttpStatusCode>=400||!e.IsSuccess)&&
+        e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled){
+      int code=e.HttpStatusCode;
+      w.Dispatcher.BeginInvoke(new Action(()=>CzFailure(page,entry,code)));
+      return;
+     }
+     message.Text=e.IsSuccess&&e.HttpStatusCode<400?"厂长官网   ·   请在页面内选集。无法播放时可搜索同名影视。":
+      "厂长官网暂不可用"+(e.HttpStatusCode>0?"（HTTP "+e.HttpStatusCode+"）":"")+"，可返回列表或搜索同名影视。";
+     return;
+    }
     if(seed){
      message.Text=e.IsSuccess&&e.HttpStatusCode<400?provider+"   ·   选择片名后可点「本页分享」。仅支持公开网盘链接。":
       e.HttpStatusCode==403?"站点要求验证或拒绝访问。验证由站点处理，未取得结果。":provider+"加载失败，可刷新或返回其他来源。";
@@ -349,9 +381,14 @@ partial class TV {
    core.HistoryChanged+=(s,e)=>{if(page==sharePage)prev.IsEnabled=core.CanGoBack;};
    if(fixture!=null)fixture(core);
    core.Navigate(address.AbsoluteUri);
+   if(cz&&autoSwitch){
+    await Task.Delay(12000);
+    if(firstPage)CzFailure(page,entry,0);
+   }
   }catch(Exception ex){
+   if(cz&&autoSwitch){CzFailure(page,entry,0);return;}
    if(fixture!=null&&page==sharePage)Log("预览启动失败 "+ex.GetType().Name);
-   if(page==sharePage)message.Text=seed?"无法打开"+provider+"，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
+   if(page==sharePage)message.Text=cz?"厂长官网加载失败，可返回列表或搜索同名影视。":seed?"无法打开"+provider+"，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
   }
  }
 }

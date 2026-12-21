@@ -16,6 +16,48 @@ partial class TV {
  string indexTiming;
  bool hasCz{get{return indexAvailable&&ScopeLevel("index",1)>0;}}
  bool InIndex{get{return parent==null&&sub!=null&&sub.Category=="all"&&sub.Section==CzSection;}}
+ string CzWebsite(Entry card){
+  if(!hasCz||!InIndex||card==null||!list.Contains(card)||!Regex.IsMatch(card.IndexId??"",@"\A[1-9][0-9]{0,11}\z"))return null;
+  return "https://www.4kcz.com/movie/"+card.IndexId+".html";
+ }
+ async Task CheckCzWeb(bool fixture=false){
+  ChangeTab(true);ResetIndex();
+  sub=new Source{Category="all",Section=CzSection,Url="仙逆",Name="仙逆"};ShowList(1);await WaitShelf();
+  var card=list.Single(x=>x.Title=="仙逆");
+  bool saved=autoSwitch;autoSwitch=false;
+  try{
+   var done=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+   await OpenSharePreview(card,core=>{
+    core.IsMuted=true;
+    core.NavigationCompleted+=(s,e)=>done.TrySetResult(e.HttpStatusCode);
+    if(!fixture)return;
+    core.AddWebResourceRequestedFilter("*",Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
+    core.WebResourceRequested+=(s,e)=>{
+     e.Response=core.Environment.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes("denied")),403,"Forbidden","Content-Type: text/plain");
+    };
+   });
+   if(sharePage==null||Window.GetWindow(sharePage)!=w||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled)
+    throw new Exception("未在主窗口隔离打开厂长详情");
+   if(await Task.WhenAny(done.Task,Task.Delay(15000))!=done.Task)throw new Exception("详情响应超时");
+   if(fixture){
+    if(done.Task.Result!=403||sharePage.CoreWebView2.Source!=CzWebsite(card)||!Find<Button>("shareFind").IsVisible||
+       Find<Button>("seedShares").IsVisible||Find<Button>("shareCopy").IsVisible)
+     throw new Exception("厂长官网错误状态或工具栏异常");
+    Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(sharePage!=null||!InIndex||rows.SelectedItem!=card||CzWebsite(card.CopyWebRow())!=null)throw new Exception("未正确返回厂长列表");
+    Log("PASS 厂长官网模拟 403，关闭换源时保留原页、手动返回和旧片目隔离");
+    return;
+   }
+   Log("厂长官网首次响应 HTTP "+done.Task.Result);
+   for(int i=0;i<12;i++){
+    await Task.Delay(700);
+    if(await sharePage.ExecuteScriptAsync("document.title.includes('仙逆')&&document.querySelectorAll('.paly_list_btn a').length>0")=="true"){
+     Log("PASS 厂长官网实际详情和分集，尚未验证播放");return;
+    }
+   }
+   throw new Exception("未取得厂长官网分集 "+Find<TextBlock>("shareStatus").Text);
+  }finally{autoSwitch=saved;CloseSharePreview();}
+ }
  static List<Entry> CzTitles(string text){
   var rows=new List<Entry>();
   var seen=new HashSet<string>();
@@ -23,11 +65,11 @@ partial class TV {
    var parts=line.Split('|');
    if(parts.Length<2)continue;
    string id=parts[0].Trim(),name=WebUtility.HtmlDecode(parts[1]).Trim();
-   if(!Regex.IsMatch(id,@"\A[0-9]{1,12}\z")||name.Length==0||name.Length>100||
+   if(!Regex.IsMatch(id,@"\A[1-9][0-9]{0,11}\z")||name.Length==0||name.Length>100||
       Regex.IsMatch(name,@"[\x00-\x1f<>]|://")||!seen.Add(id))continue;
    string detail=parts.Length>3?WebUtility.HtmlDecode(parts[3]).Trim():"";
    rows.Add(new Entry{Title=name,Label="厂长",Number=(rows.Count+1).ToString("D2"),IndexId=id,
-    Detail="厂长片目"+(detail.Length>0&&detail.Length<=48?"   ·   "+detail:"")});
+    Detail=detail.Length>0&&detail.Length<=48?detail:"厂长片目"});
    if(rows.Count>=200)break;
   }
   if(rows.Count==0&&!String.IsNullOrWhiteSpace(text)&&text.Trim()!="$$")throw new Exception("厂长没有返回片目数据");
@@ -89,13 +131,13 @@ partial class TV {
    var card=g.First();
    if(hits.Length>1){
     card.IndexOptions=hits;
-    card.Detail=hits.Length+" 个同名结果  ·  选择年份和来源    /    "+card.Detail;
+    card.Detail=hits.Length+" 个同名结果  ·  选择版本  /  "+card.Detail;
     continue;
    }
    var match=hits[0];
    card.IndexMatch=match;
    card.Detail=Origin(match)+(match.Versions==null?"":" 等 "+match.Versions.Length+" 源")+
-    (String.IsNullOrEmpty(match.Year)?"":"  ·  "+match.Year)+"  ·  点击选集    /    "+card.Detail;
+    (String.IsNullOrEmpty(match.Year)?"":"  ·  "+match.Year)+"  /  "+card.Detail;
   }
   return cards;
  }
@@ -103,6 +145,13 @@ partial class TV {
   var scroll=ResultsScroll(rows);
   sub.IndexSelected=card;sub.IndexOffset=scroll==null?0:scroll.VerticalOffset;
   rows.SelectedItem=card;
+ }
+ ContextMenu openIndexMenu;
+ void ShowIndexMenu(Entry card){
+  if(openIndexMenu!=null)openIndexMenu.IsOpen=false;
+  var menu=openIndexMenu=IndexMenu(card);
+  menu.Closed+=(s,e)=>{if(openIndexMenu==menu)openIndexMenu=null;};
+  menu.IsOpen=true;
  }
  ContextMenu IndexMenu(Entry card){
   var owner=sub;int generation=version;
@@ -227,14 +276,15 @@ partial class TV {
  }
  void CheckIndexChoice(Entry card){
   if(card.IndexOptions==null){Play(card);return;}
-  var chosen=IndexMenu(card).Items.OfType<MenuItem>().Single(x=>{
+  var menu=openIndexMenu??IndexMenu(card);
+  var chosen=menu.Items.OfType<MenuItem>().Single(x=>{
    var film=x.Tag as Entry;
    return film!=null&&film.Year=="2023"&&!film.ShortForm&&film.Versions!=null;
   });
   Log("同名结果 "+card.IndexOptions.Length+"，选择 "+chosen.Header);
-  chosen.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+  chosen.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
  }
- async Task CheckCzUnified(){
+ async Task CheckCzUnified(bool website=false){
   var demo=CzTitles("1|电影|||");
   var one=new Entry{Title="电影",Site=new Catalog{Name="样例"},FilmId="1",Year="2000"};
   var conflict=new Entry{Title="电影",Site=one.Site,FilmId="2",Year="2022"};
@@ -267,7 +317,22 @@ partial class TV {
   var card=list.Single(x=>x.Title=="仙逆");
   if((card.IndexOptions==null?card.IndexMatch!=expected:card.IndexMatch!=null||!card.IndexOptions.Contains(expected))||card.PlayId!=null||card.Site!=null)throw new Exception("片目和可播放源混淆");
   Capture(w,"cz-unified.png");
-  CheckIndexChoice(card);
+  if(website){
+   rows.UpdateLayout();
+   var button=ShareButton(rows.ItemContainerGenerator.ContainerFromItem(card));
+   if(button==null||!Equals(button.Tag,"czWebsite"))throw new Exception("缺少厂长官网入口");
+   bool saved=autoSwitch;autoSwitch=true;
+   try{
+    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(sharePage==null||Window.GetWindow(sharePage)!=w)throw new Exception("未在原窗口打开官网");
+    for(int n=0;n<180&&sharePage!=null;n++)await Task.Delay(100);
+    if(sharePage!=null)throw new Exception("官网未触发回退，请单独验证官网可用性");
+    if(card.IndexOptions!=null){
+     if(openIndexMenu==null||!openIndexMenu.IsOpen)throw new Exception("官网失败未提示选择版本");
+     CheckIndexChoice(card);
+    }
+   }finally{autoSwitch=saved;CloseSharePreview();}
+  }else CheckIndexChoice(card);
   for(int i=0;i<300&&parent==null;i++)await Task.Delay(100);
   if(parent!=previous||!EpisodeGrid||sub.Section!=CzSection)throw new Exception("未直接进入选集 "+status.Text);
   var track=list.First(x=>x.Series==card.Title&&EpisodeKey(x.Title)==EpisodeKey("01"));

@@ -60,6 +60,7 @@ public class Entry {
  public bool DirectInput,LiveInput;
  internal Entry[] DirectParts;
  public string ShareLink,IndexId;
+ public bool IsIndexCard{get{return IndexId!=null;}}
  internal string SeedQuery;
  internal bool WoggWeb;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
@@ -330,7 +331,7 @@ partial class TV {
    return;
   }
   if(InDrive&&e.FolderPath!=null){driveFolder=e.FolderPath;ShowList(1);return;}
-  if(InIndex&&e.IndexOptions!=null){IndexMenu(e).IsOpen=true;return;}
+  if(InIndex&&e.IndexOptions!=null){ShowIndexMenu(e);return;}
   if(InIndex&&e.IndexMatch!=null){RememberIndexSelection(e);e=e.IndexMatch;}
   if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}
   if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
