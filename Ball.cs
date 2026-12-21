@@ -98,6 +98,44 @@ partial class TV {
   }
   return ranked.OrderBy(x=>x.Item1).Select(x=>x.Item2).ToList();
  }
+ // Probe only public manifests already accepted by BallLinks. The decoder stays single-owner.
+ static bool BallManifest(byte[] bytes){
+  if(bytes.Length>1024*1024)return false;
+  string text=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\t','\r','\n');
+  return Regex.IsMatch(text,@"\A#EXTM3U[ \t]*\r?\n")&&
+   Regex.IsMatch(text,@"(?m)^#(?:EXTINF|EXT-X-STREAM-INF):")&&Regex.IsMatch(text,@"(?m)^[^#\s]");
+ }
+ static async Task<bool> ProbeBall(IEnumerable<string> lines,Func<string,CancellationToken,Task<byte[]>> fetch,
+   Func<string,Task<bool>> open,Func<bool> cancelled){
+  var jobs=lines.Take(8).Select(url=>new Func<CancellationToken,Task<List<Entry>>>(async stop=>{
+   using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    deadline.CancelAfter(2400);
+    var bytes=await fetch(url,deadline.Token);
+    if(deadline.IsCancellationRequested||!BallManifest(bytes))return null;
+    return new List<Entry>{new Entry{Url=url}};
+   }
+  }));
+  return await ProbeRoutes(jobs,rows=>{
+   if(cancelled())throw new OperationCanceledException();
+   return open(rows.Single().Url);
+  },cancelled);
+ }
+ static async Task CheckBallProbes(){
+  var slow=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+  var opened=new List<string>();
+  var valid=Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:4,\n1.ts");
+  var master=Encoding.UTF8.GetBytes("\uFEFF#EXTM3U\r\n#EXT-X-STREAM-INF:BANDWIDTH=700000\r\nmain.m3u8");
+  bool ok=await ProbeBall(new[]{"slow","html","bad","good","other"},async (line,token)=>{
+   if(line=="slow"){
+    using(token.Register(()=>slow.TrySetCanceled()))return await slow.Task;
+   }
+   if(line=="html")return Encoding.UTF8.GetBytes("<html>404</html>");
+   return line=="bad"?valid:master;
+  },line=>{opened.Add(line);return Task.FromResult(line=="good");},()=>false);
+  if(!ok||!slow.Task.IsCanceled||!opened.SequenceEqual(new[]{"bad","good"})||
+    BallManifest(Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:2,\n")))throw new IOException("赛事并行验线错误");
+  Log("PASS 慢线路取消、错误页过滤、首个解码失败后补位、主清单和媒体清单");
+ }
  static async Task<List<string>> BallStreams(Entry room){
   if(!Regex.IsMatch(room.Id,@"\A\d{1,12}\z"))throw new IOException("赛事编号无效");
   string payload=Read(Json(await BallRead("/live/"+room.Id+"/source",room.Url)),"data");
@@ -136,6 +174,7 @@ partial class TV {
   }
  }
  async Task CheckBall(bool testSwitch,bool transition=false){
+  await CheckBallProbes();
   var open=new D{{"url","https://play.88player.top/m3u8.html?url=https://www.rtmpcdn.com/live.m3u8"},{"shareLock",0}};
   var sample=new D{{"shareStatus",0},{"links",new[]{open}}};
   if(BallLinks(sample).Count!=1)throw new Exception("公开线路未识别");

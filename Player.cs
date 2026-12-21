@@ -353,14 +353,39 @@ partial class TV {
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
    var ordered=room.Room==BallLabel?BallOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
-   foreach(var link in ordered.Take(tv.autoSwitch?4:1)){
+   int limit=tv.autoSwitch?4:1;
+   var tried=new System.Collections.Generic.HashSet<string>();
+   Func<string,Task<bool>> play=async link=>{
+    if(closed)throw new OperationCanceledException();
+    if(tried.Count>=limit||!tried.Add(link))return false;
     try{
      if(testingDeck)Log(room.Room+" 直播线路 "+new Uri(link).Host);
      await LoadTrack(room,link);
      lastRoomStream=link;
-     return;
+     return true;
     }catch(OperationCanceledException){throw;}
-    catch(Exception ex){if(closed)throw new OperationCanceledException();failure=ex;generation++;Stop();}
+    catch(Exception ex){if(closed)throw new OperationCanceledException();failure=ex;generation++;Stop();return false;}
+   };
+   if(room.Room==BallLabel&&limit>1&&ordered.Count>1){
+    if(!recovering&&await play(ordered[0]))return;
+    var previous=recovering&&lastRoomStream!=null?new Uri(lastRoomStream):null;
+    var fresh=ordered.Where(x=>!tried.Contains(x)&&(previous==null||new Uri(x).Host!=previous.Host)).ToList();
+    if(fresh.Count>1){
+     clock.Text="正在检查同场备线…";
+     var timer=Stopwatch.StartNew();
+     bool ready=await ProbeBall(fresh,(link,token)=>TV.Get(link,room.UA,token,room.Url),async link=>{
+      if(await play(link))return true;
+      if(tried.Count>=limit)throw failure;
+      return false;
+     },()=>closed);
+     if(testingDeck)Log("赛事并行验线"+(ready?"及出画":"未命中")+" "+timer.ElapsedMilliseconds+"ms，候选 "+Math.Min(8,fresh.Count)+" 条");
+     if(ready)return;
+    }
+   }
+   // A manifest probe can fail on a healthy stream. Keep the original decoder fallback.
+   foreach(var link in ordered){
+    if(tried.Count>=limit)break;
+    if(await play(link))return;
    }
    throw failure;
   }
