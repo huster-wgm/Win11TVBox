@@ -117,6 +117,12 @@ partial class TV {
    {'name':'丙','channels':[{'name':'空','url':'file:///bad'}]}]}";
   const string config="https://example.org/config.json";
   var inline=LiveSources(config,Json(fixture)).ToList();
+  var plain=LiveSources(config,Json(@"{'lives':[{'name':'直链','url':'https://example.org/live.m3u'}]}")).Single();
+  var direct=Playlist("频道,https://media.example.org/live.m3u8",plain).Single();
+  if(!TryFrames(direct,direct.Url,direct.UA,direct.Referer)||TryFrames(direct,direct.Url,"Mozilla/5.0",null)||
+     TryFrames(direct,direct.Url,null,refUrl)||TryFrames(direct,"https://media.example.org/wrong.m3u8",null,null))
+   throw new IOException("直播默认和指定请求头分流失败");
+  Log("PASS 直播 HLS 原生播放范围和自定义请求头分流");
   if(!ParseConfig(config,Encoding.UTF8.GetBytes(fixture)).Usable||inline.Count!=2||
      inline.Any(x=>!x.InlineChannels||x.Channels.Count!=1)||inline[0].Channels[0].ChannelGroup!="央视频道")
    throw new IOException("内嵌直播列表、分组或去重错误");

@@ -139,7 +139,7 @@ partial class TV {
   }
   // Keep at most two muted candidates active, replacing failed or stalled streams.
   // The winner stays in this WebView, so a single-use stream is never reopened.
-  async Task<int> FirstStationFrame(SiteParser player,Entry[] stations,int run,string[] errors,bool[] hls){
+  async Task<int> FirstStationFrame(SiteParser player,Entry[] stations,int run,string[] errors,bool[] hls,int timeout){
    var page=player.web;
    string urls=new JavaScriptSerializer().Serialize(stations.Select(e=>e.Url).ToArray());
    await page.ExecuteScriptAsync(@"document.body.style='margin:0;background:black';
@@ -178,8 +178,8 @@ partial class TV {
     for(int i=0;i<states.Length;i++){
      if(states[i]==-2)continue;
      long age=timer.ElapsedMilliseconds-started[i];
-     if(states[i]==0&&age<(launched<stations.Length?5500:15000)){pending=true;continue;}
-     if(states[i]==-1&&hls[i]&&!retried[i]&&errors[i]==null&&age<15000){
+     if(states[i]==0&&age<(launched<stations.Length?5500:timeout)){pending=true;continue;}
+     if(states[i]==-1&&hls[i]&&!retried[i]&&errors[i]==null&&age<timeout){
       pending=retried[i]=true;
       await page.ExecuteScriptAsync("probes["+i+"].crossOrigin='anonymous';probes["+i+"].load()");
       continue;
@@ -254,7 +254,7 @@ partial class TV {
    if(closed||generation!=run)return;
    bool anonymous=ep.Site!=null&&ep.Site.Key=="糯米";
    if(stations!=null){
-    int selected=await FirstStationFrame(player,stations,run,errors,hls);
+    int selected=await FirstStationFrame(player,stations,run,errors,hls,timeout);
     if(closed||generation!=run)return;
     stationWinner=ep=stations[selected];
    }else await player.web.ExecuteScriptAsync(@"document.body.style='margin:0;background:black';

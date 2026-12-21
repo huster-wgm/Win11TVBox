@@ -532,7 +532,7 @@ partial class TV {
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
  }
- async Task CheckStations(){
+ async Task CheckStations(bool native=false){
   var from=sources.Single(s=>s.Name=="直播   Kimentanm");
   var to=sources.Single(s=>s.Name=="直播   Supprise");
   var a=new Entry{Title="新闻频道",ChannelGroup="甲",Label="LIVE",PlaylistSource=from};
@@ -549,6 +549,7 @@ partial class TV {
    var deck=new Deck(this,first,true);
    try{
     await deck.Start(true,true,true);
+    if(native)deck.AssertFrames();
     if(deck.Actual==Origin(first)||String.IsNullOrEmpty(deck.Actual))throw new Exception("未跨直播列表");
     Log("PASS 河南卫视 Kimentanm 模拟中断 -> Supprise 主窗口实播 "+deck.Actual);
    }finally{deck.Close();}

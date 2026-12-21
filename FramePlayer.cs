@@ -38,6 +38,44 @@ partial class TV {
   }finally{list=original;}
  }
  partial class Deck {
+  // Keep the probes muted and detached. The winner continues with the same decoder.
+  async Task<Entry> NativeStation(Entry[] stations,int run){
+   var probes=new List<KeyValuePair<Entry,FramePlayer>>();
+   FramePlayer selected=null;
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   try{
+    var host=Get<Grid>("mediaHost");
+    foreach(var entry in stations.Where(e=>TryFrames(e,e.Url,e.UA,e.Referer)).Take(2)){
+     try{
+      var decoder=new FramePlayer(host,volume.Value,true,false);
+      probes.Add(new KeyValuePair<Entry,FramePlayer>(entry,decoder));
+      decoder.Send("loadfile",entry.Url,"replace");
+     }catch(Exception){break;}
+    }
+    while(!closed&&generation==run&&timer.ElapsedMilliseconds<3000){
+     bool pending=false;
+     foreach(var pair in probes){
+      var decoder=pair.Value;
+      if(decoder.Finished)continue;
+      pending=true;
+      if(!decoder.Rendering)continue;
+      Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+      decoder.Attach();
+      decoder.Send("set","volume",volume.Value);
+      decoder.Send("set","mute",testingDeck||muted);
+      selected=decoder;
+      engine=selected;
+      return pair.Key;
+     }
+     if(!pending)break;
+     await Task.Delay(32);
+    }
+    return null;
+   }finally{
+    foreach(var pair in probes)if(pair.Value!=selected)pair.Value.Dispose();
+    if(testingDeck&&probes.Count>0)Log("Windows 直播备线 "+probes.Count+" 条，保留 "+(selected==null?0:1)+" 条 "+timer.ElapsedMilliseconds+"ms");
+   }
+  }
   public void AssertFrames(){
    if(!(engine is FramePlayer)||preview!=null||!testingDeck)throw new Exception("未通过 Windows 原生接口出画");
    AssertEmbedded();
@@ -45,8 +83,9 @@ partial class TV {
  }
  static readonly Dictionary<string,DateTime> frameRetry=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
  static bool TryFrames(Entry ep,string url,string agent,string referer){
-  if(ep.Site==null||!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||
-     !(NativeHls(ep)||ep.Site.Api!=null))return false;
+  if(!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||ep.Room!=null)return false;
+  bool direct=(ep.PlaylistSource!=null||ep.DirectInput)&&ep.Url==url;
+  if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   DateTime retry;
   return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;
  }
@@ -71,7 +110,10 @@ partial class TV {
   bool? lastMute,lastPause;
   double duration,last=-1,speed=1;
   public int Frames{get;private set;}
-  public FramePlayer(Grid host,double volume,bool mute){
+  public bool Finished{get{return disposed||failure!=null||ended||!started;}}
+  public bool Rendering{get{return !Finished&&Frames>=3&&player.PlaybackSession.Position.TotalSeconds>.7;}}
+  public void Attach(){host.Children.Add(image);}
+  public FramePlayer(Grid host,double volume,bool mute,bool attach=true){
    this.host=host;
    try{
     player.IsVideoFrameServerEnabled=true;
@@ -80,7 +122,7 @@ partial class TV {
     player.VideoFrameAvailable+=OnFrame;
     player.MediaFailed+=OnFailure;
     player.MediaEnded+=OnEnd;
-    host.Children.Add(image);
+    if(attach)Attach();
    }catch{player.Dispose();throw;}
   }
   void OnFrame(NativePlayer sender,object e){
@@ -100,6 +142,7 @@ partial class TV {
   public bool ControlsReady{
    get{return player.IsMuted&&Math.Abs(player.Volume-.25)<.01&&Math.Abs(player.PlaybackSession.PlaybackRate-1.5)<.01;}
   }
+  public bool LiveControlsReady{get{return player.IsMuted&&Math.Abs(player.Volume-.25)<.01;}}
   void OnFailure(NativePlayer sender,Windows.Media.Playback.MediaPlayerFailedEventArgs e){failure=e.Error.ToString();}
   void OnEnd(NativePlayer sender,object e){ended=true;}
   void CopyFrame(int w,int h){

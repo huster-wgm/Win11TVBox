@@ -87,7 +87,7 @@ partial class TV {
   if(src.InlineChannels||(!refresh&&src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil))return src.Channels;
   if(gate!=null)await gate.WaitAsync(stop);
   try{
-   var data=await Get(src.Url,src.UA,stop,src.Referer);
+   var data=await Get(src.Url,src.UA??"Mozilla/5.0",stop,src.Referer);
    var entries=await Task.Run(()=>Playlist(Encoding.UTF8.GetString(data),src),stop);
    stop.ThrowIfCancellationRequested();
    if(entries.Count>0&&entries.Count<=10000){

@@ -170,7 +170,7 @@ partial class TV {
   var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
  static IEnumerable<Source> LiveSources(string address,D config){
   foreach(var live in Items(config,"lives")){
-   var headers=new PlaybackHeaders{Agent="Mozilla/5.0"};headers.Fields(live);
+   var headers=new PlaybackHeaders();headers.Fields(live);
    var src=new Source{Name="直播   "+Read(live,"name","频道"),UA=headers.Agent,Referer=headers.Referer};
    int n=0;
    var seen=new HashSet<string>();

@@ -258,7 +258,7 @@ partial class TV {
      case "width":width=Convert.ToInt32(val);break;
      case "height":height=Convert.ToInt32(val);break;
     }
-    if(length>0)clock.Text=Stamp(pos)+"  /  "+Stamp(length);
+    if(!live&&length>0)clock.Text=Stamp(pos)+"  /  "+Stamp(length);
     if(width>0&&height>0)resolution.Text=width+" × "+height;
     if(pos>0.7&&(audioOnly||width>0)&&(live||length>0)){opened.TrySetResult(true);}
    }}catch(Exception ex){if(run!=generation||closed||opened.TrySetException(ex))return;}
@@ -464,7 +464,7 @@ partial class TV {
     await LoadTrack(candidates[0],stations:candidates);
     if(closed||stationWinner==null)throw new OperationCanceledException();
     var selected=stationWinner;
-    Get<TextBlock>("sourceName").Text="系统视频 · "+Origin(selected);
+    Get<TextBlock>("sourceName").Text=engine is FramePlayer?Origin(selected)+" · Windows":"系统视频 · "+Origin(selected);
     Get<TextBlock>("nowPlaying").Text=Get<TextBlock>("trackTitle").Text=selected.Title;
     Get<TextBlock>("trackInfo").Text=selected.Detail;
     win.Title=selected.Title+"   ·   WinTVBox";
@@ -542,6 +542,7 @@ partial class TV {
     }
    }
    var target=url;
+   var fallbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
    if(NativeHls(ep)&&String.IsNullOrEmpty(agent)&&String.IsNullOrEmpty(referer)&&
       (ep.Site.Key=="糯米"||ep.Site.Key=="热播"&&ep.Label=="lz")){
     target=await PlaylistTarget(url);
@@ -549,12 +550,35 @@ partial class TV {
     if(test&&target!=null&&target!=url)Log("已定位 HLS 播放清单 "+new Uri(target).IdnHost);
    }
 #if WITH_MPV
-   if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
+   if(HasMpv)engine=new MediaEngine(panel.Handle,fallbackAgent,referer,(int)volume.Value,test||muted,audioOnly);
    else
 #endif
    if(ep.LocalFile==null||Webm(ep)){
     int remaining=15000;
-    if(!live&&!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
+    if(live&&stations!=null){
+     var stationTime=Stopwatch.StartNew();
+     try{
+      var winner=await NativeStation(stations,run);
+      if(closed||generation!=run)return;
+      if(winner!=null){
+       var rendering=ReadEvents(engine,run);
+       var start=opened.Task;
+       await Task.WhenAny(start,rendering,Task.Delay(1000));
+       if(closed||generation!=run)return;
+       if(!start.IsCompleted)throw new TimeoutException();
+       await start;
+       stationWinner=winner;return;
+      }
+     }catch(Exception ex){
+      if(closed||generation!=run)return;
+      if(test)Log("Windows 直播试播回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
+      run=++generation;Stop();
+      opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+      streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;
+     }
+     remaining-=Math.Min(4000,(int)stationTime.ElapsedMilliseconds);
+    }
+    if(!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
      var nativeTime=Stopwatch.StartNew();
      Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
      try{
@@ -579,12 +603,13 @@ partial class TV {
      if(engine!=null){
       Get<TextBlock>("sourceName").Text+=" · Windows";
       if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms 帧 "+((FramePlayer)engine).Frames);
-      EnableComments(ep);return;
+      if(!live)EnableComments(ep);
+      return;
      }
     }
     systemVideo=true;
     if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
-    await StartSystemVideo(ep,url,run,agent,referer,stations,remaining);
+    await StartSystemVideo(ep,url,run,fallbackAgent,referer,stations,remaining);
     if(closed||generation!=run)return;
     if(!live&&!audioOnly)EnableComments(ep);
     if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
@@ -610,6 +635,17 @@ partial class TV {
   }
   async Task VerifyControls(Entry ep){
    if(live){
+    var station=engine as FramePlayer;
+    if(station!=null){
+     AssertFrames();
+     int frames=station.Frames;
+     double start=pos;
+     Send("set","mute",true);Send("set","volume",25);
+     await WaitFor(()=>width>0&&height>0&&station.Frames>=frames+20&&pos>=start+5,14000,"Windows 直播连续出画");
+     if(!station.LiveControlsReady||clock.Text!="LIVE")throw new Exception("直播时钟或音量控制异常");
+     if(Get<Grid>("mediaHost").Children.OfType<Image>().Count()!=1)throw new Exception("直播备线未释放");
+     Log("PASS Windows 原生直播 "+ep.Title+" 持续出画 "+(station.Frames-frames)+" 帧、静音与音量");
+    }
     if(ep.Room==BallLabel||systemVideo&&(ep.Room!=null||ep==stationWinner)){
      double start=pos;
      if(systemVideo){

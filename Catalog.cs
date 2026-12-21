@@ -153,6 +153,7 @@ partial class TV {
     if(name=="直播搜索"){await CheckChannelSearch();continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
+    if(name=="原生直播"){await CheckStations(true);continue;}
     if(name=="糯米目录"){await CheckNmMap();continue;}
     if(name=="网盘预览"||name=="夸克预览"){await CheckSharePreview(name=="夸克预览");continue;}
     if(name=="糯米片单"){await CheckNuomiIndex();continue;}
