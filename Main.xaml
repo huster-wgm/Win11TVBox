@@ -128,6 +128,7 @@
   </Border>
   <DockPanel DockPanel.Dock="Top" Margin="26,22,26,10">
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Name="engine" Content="仅原生" ToolTip="切换 Windows 原生源和全部兼容源。兼容模式会启动 Android 后台。" FontSize="12" Foreground="#99D3FF" Margin="0,0,6,0"/>
     <Button Name="auto" Content="自动换源  开" FontSize="12" ToolTip="播放失败时搜索同名同集，直播只换同名频道" Foreground="#99D3FF" Margin="0,0,6,0"/>
     <Border CornerRadius="6" Padding="10,0,2,0" Background="#22262D" Height="36" BorderBrush="#393E47" BorderThickness="1">
      <DockPanel>

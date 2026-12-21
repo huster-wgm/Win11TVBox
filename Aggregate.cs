@@ -18,7 +18,7 @@ partial class TV {
     grouped.AddRange(rows);continue;
    }
    var first=rows[0];
-   grouped.Add(new Entry{Title=first.Title,FilmId=first.FilmId,LibPath=first.LibPath,Site=first.Site,
+   grouped.Add(new Entry{Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
     Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
     Detail=rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
   }
@@ -90,7 +90,7 @@ partial class TV {
    list=GroupFilms(providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList(),src.Url);
    Filter(true);
   };
-  var plugins=providers.Where(x=>x.Site!=null).ToDictionary(x=>x.Site.Key);
+  var plugins=providers.Where(x=>x.Site!=null&&!x.Site.Native).ToDictionary(x=>x.Site.Key);
   Func<Task> android=async ()=>{
    if(plugins.Count==0)return;
    var jobs=plugins.Values.Select(x=>new{key=x.Site.Key,ext=x.Site.Ext,op="search",id=x.Url,page=p.ToString()}).ToArray();
@@ -108,7 +108,7 @@ partial class TV {
    try{publish(provider,await Load(provider,p));}catch(Exception){publish(provider,null);}
   };
   var tasks=new List<Task>{android()};
-  tasks.AddRange(providers.Where(x=>x.Site==null).Select(other));
+  tasks.AddRange(providers.Where(x=>x.Site==null||x.Site.Native).Select(other));
   var all=Task.WhenAll(tasks);
   await Task.WhenAny(all,Task.Delay(12000));
   if(!stale()&&plugins.Count>0&&!plugins.Values.Any(x=>completed.Contains(x.Name))&&!tasks[0].IsCompleted){

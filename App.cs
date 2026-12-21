@@ -29,6 +29,8 @@ public class Entry {
   var colors=new[]{"#86C7FF","#93E3CA","#ECB578","#BFAAFF","#FF98A6","#7EDDE6"};
   return colors[Mark.Sum(c=>(int)c)%colors.Length];
  }}
+ public System.Collections.Generic.Dictionary<string,object> NativeRow;
+ public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions;
  public string Year="",Series="";
  public bool Single;
@@ -36,7 +38,7 @@ public class Entry {
 }
 public class Plugin {
  public string Key, Name, Ext;
- public bool Verified;
+ public bool Native,Verified;
 }
 class Source {
  public Plugin Site; public string Name,Url,UA,Category;
@@ -66,7 +68,9 @@ partial class TV {
   string json=force?null:CachedText("sources.json",1440);
   D obj=null;
   if(json!=null)try{obj=Json(json);}catch(Exception){}
-  if(obj==null||!obj.ContainsKey("sites")||!obj.ContainsKey("lives"))obj=Json(await FetchConfig());
+  if(obj==null||!obj.ContainsKey("sites")||!obj.ContainsKey("lives")){
+   try{obj=Json(await FetchConfig());}catch{if(!nativeOnly)throw;obj=Json("{\"sites\":[],\"lives\":[]}");}
+  }
   else if(CachedText("sources.json",30)==null)RenewConfig();
   var sites=((System.Collections.IEnumerable)obj["sites"]).Cast<D>().ToList();siteCount=sites.Count;
   sources.Clear();
@@ -137,6 +141,7 @@ partial class TV {
  Window w;ListBox nav,rows; TextBox query; TextBlock status; int page=1,version,playing;List<Entry> list=new List<Entry>();
  T Find<T>(string n)where T:class{return (T)w.FindName(n);}
  bool bypassHome;
+ bool nativeOnly=!Environment.GetCommandLineArgs().Contains("--test")||Environment.GetCommandLineArgs().Contains("--native");
  async Task Refresh(bool force=false){
   recent.Clear();bypassHome=force;
   ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取饭太硬配置…";
@@ -189,6 +194,8 @@ partial class TV {
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   SetupLibrary();
+  var engine=Find<Button>("engine");
+  engine.Click+=async(s,e)=>{if(!Find<Button>("reload").IsEnabled)return;nativeOnly=!nativeOnly;engine.Content=nativeOnly?"仅原生":"全源兼容";await Refresh();};
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
@@ -212,7 +219,7 @@ partial class TV {
  [STAThread]static void Main(string[] args){
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
-   tv.w.Loaded+=async(s,e)=>{if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifyAndroid(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
+   tv.w.Loaded+=async(s,e)=>{if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifyAndroid(args.Skip(1).Where(x=>x!="--native").ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
    if (args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
    app.MainWindow=tv.w;app.Run(tv.w);
   }catch(Exception ex){Log(ex.ToString());}

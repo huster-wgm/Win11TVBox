@@ -191,6 +191,7 @@ partial class TV {
    Get<TextBlock>("trackInfo").Text=ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
+   var elapsed=System.Diagnostics.Stopwatch.StartNew();
    string url=ep.PlayId!=null?await PluginStream(ep):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
    if(closed||generation!=run)return;
    string name="WinTVBox-"+Guid.NewGuid().ToString("N");
@@ -213,7 +214,7 @@ partial class TV {
    Send("loadfile",url,"replace");
    var playback=opened.Task;
    if(await Task.WhenAny(playback,reading,Task.Delay(tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
-   await playback;if(closed||run!=generation)return;
+   await playback;if(test)Log("mpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
   }
   async Task VerifyControls(Entry ep){
    if(live){Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}

@@ -12,6 +12,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  bool OnPlugin{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="plugin";}}
  static string PluginHint(Plugin site){
+  if(site.Native)return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"lz / ff 直连":"专线直连");
   if(site.Name=="瓜子")return "瓜子  ·  分集可查，部分播放服务器返回 403。";
   if(site.Name=="厂长")return "厂长   ·   搜索可用，部分影片暂无分集。";
   return site.Name+"   /   饭太硬原版插件   ·   选择分类或影片，按回车搜索片名。";
@@ -22,17 +23,20 @@ partial class TV {
   bool diagnostics=Environment.GetCommandLineArgs().Contains("--test");
   foreach(string definition in new[]{"光影:T4Guard","热播:AppTTGuard","糯米:NmyswvGuard","韩剧:HanquanGuard","奶酪:T4Guard","粤迷:MaiDuiDuiGuard","花生:HuashuGuard","荐片:JPJGuard","Dm84:Dm84Guard:巴士动漫","AiDj:AiDjGuard:AI剧","剧迷:JumiTvGuard:橘猫","皮蛋:PianDiGuard","比特:BttwooGuard","风云:FyGuard","多多:DoubaoGuard","爱刷:SsspGuard","瓜子:AppgzGuard","文采:JpysGuard","厂长:NewCzGuard"}){
    var parts=definition.Split(':');
+   if(nativeOnly&&parts[0]!="光影"&&parts[0]!="热播")continue;
    var row=sites.FirstOrDefault(x=>Read(x,"key")==parts[0]&&Read(x,"api")=="csp_"+parts[1]);
-   if(row==null)continue;
+   if(row==null&&!nativeOnly)continue;
+   if(nativeOnly)row=new D();
    string ext = Read(row,"ext");
    if(row.ContainsKey("ext")&&row["ext"] is D)ext=new JavaScriptSerializer().Serialize(row["ext"]);
-   var site=new Plugin{Key=parts[0],Name=parts.Length>2?parts[2]:parts[0]=="韩剧"?"韩迷":parts[0],Ext=ext};
+   var site=new Plugin{Native=nativeOnly,Key=parts[0],Name=parts.Length>2?parts[2]:parts[0]=="韩剧"?"韩迷":parts[0],Ext=ext};
    bool tested=site.Verified=verified.Contains(site.Key);
    if(!tested&&!IsLegacy(site.Key)&&!diagnostics)continue;
    sources.Insert(index++,new Source{Site=site,Name=site.Name+"   ·   "+(tested?"饭太硬":"测试"),Category="plugin"});
   }
  }
  static Task<D> AndroidCall(Plugin site,string op,string id="",int page=1,string flag=""){
+  if(site.Native)throw new InvalidOperationException("原生源不可调用 Android");
   return HostRequest(site.Name,new{key=site.Key,ext=site.Ext,op,id,page=page.ToString(),flag});
  }
  static Task<string> launch;
@@ -74,6 +78,7 @@ partial class TV {
   return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
  static async Task<List<Entry>> PluginLoad(Source src,int p){
+  if(src.Site.Native)return await NativePage(src,p);
   if(src.Category=="pluginSearch")return PluginFilms(src.Site,await AndroidCall(src.Site,"search",src.Url,p));
   if(src.Category=="pluginCategory")return PluginFilms(src.Site,await AndroidCall(src.Site,"category",src.Url,p));
   var data=await AndroidCall(src.Site,"home");
@@ -83,7 +88,11 @@ partial class TV {
   films.AddRange(entries);return films;
  }
  static async Task<List<Entry>> PluginEpisodes(Entry film){
+  if(film.Site.Native)return await NativeEpisodes(film);
   var detail=Items(await AndroidCall(film.Site,"detail",film.FilmId),"list").FirstOrDefault();
+  return ParseEpisodes(film,detail);
+ }
+ static List<Entry> ParseEpisodes(Entry film,D detail){
   if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可供 mpv 播放的分集。");
   var title=Read(detail,"vod_name").Trim();
   var year=YearOf(Read(detail,"vod_year"));
@@ -103,6 +112,7 @@ partial class TV {
   return entries;
  }
  static async Task<string> PluginStream(Entry ep){
+  if(ep.Site.Native){if(!Hls(ep.PlayId))throw new Exception("不是 HLS 地址");return new Uri(ep.PlayId).AbsoluteUri;}
   var result=await AndroidCall(ep.Site,"play",ep.PlayId,1,ep.Label);
   var url=Read(result,"url");
   // Only unwrap the declared HLS transport. Never forward an emulator loopback URL to Windows.
@@ -139,17 +149,20 @@ partial class TV {
      await Watch(list.First(),true);continue;
     }
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
+    if(src.Site.Native)Log(name+" Windows C#");else{
     var init=await AndroidCall(src.Site,"init");
-    Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));
+    Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));}
     if(fields.Length==2){
+     var timer=Stopwatch.StartNew();
      var hits=await PluginLoad(new Source{Site=src.Site,Category="pluginSearch",Url=fields[1]},1);
+     Log(name+" 搜索 "+timer.ElapsedMilliseconds+"ms");timer.Restart();
      var selected=hits.FirstOrDefault(x=>Canon(x.Title)==Canon(fields[1]))??hits.FirstOrDefault();
      if(selected==null)throw new Exception("未检索到影片");
-     list=await ReadFilm(selected);
+     list=await ReadFilm(selected);Log("分集 "+timer.ElapsedMilliseconds+"ms");
      Log(name+" 搜索 "+hits.Count+" 项   "+selected.Title+"  分集 "+list.Count);
      bool ok=false;
      foreach(var item in list.GroupBy(x=>x.Label).Select(x=>x.First()).Take(4)){
-      try{await Watch(item,true);ok=true;Log("PASS "+name+" "+selected.Title+" "+item.Title+" "+item.Label);break;}
+      try{await Watch(item,true);ok=true;Log("PASS "+name+" "+selected.Title+" "+item.Title+" "+item.Label);if(!src.Site.Native)break;}
       catch(Exception err){Log(name+" "+item.Label+" "+err.Message);}
      }
      if(!ok)throw new Exception("没有通过实播的线路");

@@ -8,7 +8,7 @@ using System.Web.Script.Serialization;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 // Only configuration and catalogue metadata are persisted. Search terms stay
-// in this process; play requests always resolve a fresh address.
+// in this process, including any HLS URLs embedded in search results.
 partial class TV {
  static readonly string cachePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox","Catalog-v1");
  static string CachedText(string name,int minutes){
@@ -47,7 +47,7 @@ partial class TV {
  }
  static string HomeKey(Plugin site){
   // Keys come from the built-in provider list, never from a remote path.
-  return "home-"+site.Key+".json";
+  return (site.Native?"native-v1-home-":"home-")+site.Key+".json";
  }
  static List<Entry> CachedHome(Plugin site){
   var text=CachedText(HomeKey(site),1440);
