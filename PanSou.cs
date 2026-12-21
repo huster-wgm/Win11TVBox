@@ -11,6 +11,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  const string DiskRoot="https://www.melost.cn/";
+ const string ZPanRoot="http://107.173.211.148/";
  const string JPanRoot="https://so.252035.xyz/";
  static readonly string[] panTypes={"quark","baidu","uc","aliyun"};
  static readonly string[] panLabels={"夸克","百度","UC","阿里"};
@@ -25,36 +26,62 @@ partial class TV {
  }
  static string PanLink(D row,int bucket){
   var url=Read(row,"url").Trim();
+  if(url=="")url=Read(row,"link").Trim();
   var host=new[]{@"pan\.quark\.cn",@"pan\.baidu\.com",@"(?:drive|fast)\.uc\.cn",@"(?:www\.)?(?:alipan|aliyundrive)\.com"}[bucket];
   if(url.Length>2048||!Regex.IsMatch(url,@"\Ahttps://"+host+@"/s/[a-zA-Z0-9_-]+/?(?:\?pwd=[a-zA-Z0-9]{4,8}"+(bucket==2?@"|\?public=1":"")+@")?\z"))return null;
-  var pwd=Read(row,"password");
+  var pwd=Read(row,"password").Trim();
+  if(pwd=="")pwd=Read(row,"pwd").Trim();
   if(bucket==1&&!url.Contains("?")&&Regex.IsMatch(pwd,@"\A[a-zA-Z0-9]{4}\z"))url+="?pwd="+pwd;
   return url;
  }
  static List<Entry> PanResults(Catalog site,string word,D json){
-  var merged=Field(json.ContainsKey("data")?Field(json,"data"):json,"merged_by_type");
+  var data=json.ContainsKey("data")?Field(json,"data"):json;
+  var merged=Field(data,"merged_by_type");
+  var buckets=panTypes.Select(t=>new List<D>()).ToArray();
+  var unique=new Dictionary<string,D>(StringComparer.Ordinal);
+  Action<D,string> add=(record,parentTitle)=>{
+   for(int i=0;i<panTypes.Length;i++){
+    var url=PanLink(record,i);
+    if(url==null)continue;
+    string title=Read(record,"note");
+    if(title=="")title=Read(record,"title");
+    if(title=="")title=parentTitle;
+    if(title.Length>1024)return;
+    title=RoomText(title);
+    if(title=="")title=word;
+    if(title.IndexOf(word,StringComparison.OrdinalIgnoreCase)<0)return;
+    var key=url.Split('?')[0].TrimEnd('/');
+    D prior;
+    if(unique.TryGetValue(key,out prior)){
+     if(!Read(prior,"url").Contains("?")&&url.Contains("?pwd="))
+      prior["url"]=Read(prior,"url")+url.Substring(url.IndexOf('?'));
+    }else if(buckets[i].Count<300){
+     var normalized=new D{{"note",title},{"url",url}};
+     buckets[i].Add(normalized);unique.Add(key,normalized);
+    }
+    return;
+   }
+  };
+  // Both response shapes can occur together. Determine the provider from the validated URL.
+  foreach(var type in merged.Keys.Take(32))
+   foreach(var record in Items(merged,type).Take(300))add(record,"");
+  foreach(var row in Items(data,"results").Take(300))
+   foreach(var link in Items(row,"links").Take(32))add(link,Read(row,"title"));
   var groups=new Dictionary<string,List<Entry>>(StringComparer.OrdinalIgnoreCase);
   var ordered=new List<string>();
-  var seen=new HashSet<string>(StringComparer.Ordinal);
-  var buckets=panTypes.Select(type=>Items(merged,type).Take(300).ToList()).ToArray();
   // Interleave the four providers so one large bucket cannot crowd out all others.
   for(int index=0;index<buckets.Max(rows=>rows.Count);index++){
    for(int i=0;i<buckets.Length;i++){
     if(index>=buckets[i].Count)continue;
     var row=buckets[i][index];
-    var link=PanLink(row,i);
-    if(link==null)continue;
+    var link=Read(row,"url");
     var title=Read(row,"note");
-    if(title.Length>1024)continue;
-    title=RoomText(title);
-    if(title=="")title=word;
-    if(title.IndexOf(word,StringComparison.OrdinalIgnoreCase)<0||!seen.Add(link.Split('?')[0]))continue;
     List<Entry> shares;
     if(!groups.TryGetValue(title,out shares)){
      ordered.Add(title);groups.Add(title,shares=new List<Entry>());
     }
     shares.Add(new Entry{Site=site,Title=panLabels[i]+"网盘",Label=panLabels[i],ShareLink=link,
-     Detail=new Uri(link).Host+(link.Contains("?pwd=")?"   ·   含提取码":"")});
+     Detail=ManualShare(site)?link:new Uri(link).Host+(link.Contains("?pwd=")?"   ·   含提取码":"")});
    }
   }
   return ordered.Select(title=>new Entry{Site=site,FilmId=title,Title=title,Label=site.Name,
@@ -82,9 +109,13 @@ partial class TV {
   var url=site.PanRoot+"api/search?kw="+Uri.EscapeDataString(term)+"&cloud_types=baidu,quark,uc,aliyun&res=merge";
   using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
    req.Headers.Add("Accept","application/json");req.Headers.Add("User-Agent",desktop);
-   using(var res=await http.SendAsync(req,stop).ConfigureAwait(false)){
+   var client=site.PanRoot==ZPanRoot?shareClient:http;
+   using(var res=await client.SendAsync(req,stop).ConfigureAwait(false)){
     res.EnsureSuccessStatusCode();
     var data=Json(Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false)));
+    var payload=data.ContainsKey("data")?Field(data,"data"):data;
+    if(!payload.ContainsKey("merged_by_type")&&!payload.ContainsKey("results")&&Read(payload,"total")!="0")
+     throw new IOException("盘搜未返回可识别的结果");
     if(Read(data,"code","0")!="0"&&Read(data,"code")!="200")throw new IOException("盘搜接口未返回成功状态");
     return PanResults(site,term,data);
    }
@@ -92,7 +123,7 @@ partial class TV {
  }
  // Retry one stalled, read-only request within SearchAll's existing 12 s deadline.
  static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
-  if(!stop.CanBeCanceled||src.Site.DiskType!=null)return await ReadPanPage(src,page,stop);
+  if(!stop.CanBeCanceled||src.Site.DiskType!=null||ManualShare(src.Site))return await ReadPanPage(src,page,stop);
   using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
    attempt.CancelAfter(5200);
    try{return await ReadPanPage(src,page,attempt.Token);}
@@ -138,7 +169,15 @@ partial class TV {
   var second=await PanPage(src,2,CancellationToken.None);
   if(first.Count!=30||second.Count!=5||first.Concat(second).Select(x=>x.FilmId).Distinct().Count()!=35)
    throw new Exception("盘搜缓存分页错误");
-  Log("PASS 盘搜四类域名、提取码、去重和缓存分页");
+  var mixed=Json(@"{""data"":{""merged_by_type"":{""misc"":[{""title"":""测试片名"",""link"":""https://pan.baidu.com/s/id""}]},
+   ""results"":[{""title"":""测试片名"",""links"":[{""url"":""https://pan.baidu.com/s/id/"",""pwd"":""a1B2""},
+   {""url"":""https://drive.uc.cn/s/demo?public=1""},{""url"":""https://pan.quark.cn.invalid/s/demo""},
+   {""url"":""https://www.alipan.com/s/123""},{""url"":""https://pan.quark.cn/s/test""}]},
+   {""title"":""不相关"",""links"":[{""url"":""https://pan.quark.cn/s/other""}]}]}}");
+  var result=PanResults(site,"测试",mixed).Single();
+  if(result.PanShares.Length!=4||!result.PanShares.Any(x=>x.ShareLink=="https://pan.baidu.com/s/id?pwd=a1B2"))
+   throw new Exception("混合盘搜格式或提取码合并错误");
+  Log("PASS 盘搜两种响应、四类域名、提取码、去重和缓存分页");
  }
  static async Task<int> ProbePan(string key){
   if(key=="KkSs"){

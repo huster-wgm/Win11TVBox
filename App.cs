@@ -183,7 +183,7 @@ partial class TV {
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
   if(InDrive){await ShowDrive(id);return;}
   if(InIndex){await SearchIndex(src.Url,id);return;}
-  if(src.Category=="all"&&src.Section==UcSection){await SearchManual(src,p,id);return;}
+  if(src.Category=="all"&&ManualMode(src.Section)){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
   if(homePage&&!bypassHome&&!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site)){
@@ -289,7 +289,7 @@ partial class TV {
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&sub.Section==UcSection?UcSection:"cloud"):InIndex?CzSection:null};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&ManualMode(sub.Section)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -317,7 +317,8 @@ partial class TV {
   bool probeMdd=args.Length==1&&args[0]=="--probe-mdd";
   bool probeDrive=args.Length==1&&args[0]=="--probe-drive";
   bool probeIndex=args.Length==1&&args[0]=="--probe-cz";
-  bool probeShelf=probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probeZPan=args.Length==1&&args[0]=="--probe-zpan-format";
+  bool probeShelf=probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -335,7 +336,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

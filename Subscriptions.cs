@@ -19,7 +19,7 @@ partial class TV {
   var conf=Json(LastConfig(configUrl)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
   var actual=Scan(configUrl,rows);
-  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 官网试看 "+actual.Previews+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 未适配 "+actual.Unsupported);
+  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 官网试看 "+actual.Previews+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 待验证 "+actual.Pending+" 未适配 "+actual.Unsupported);
   foreach(var text in actual.Details)Log(text);
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
@@ -32,7 +32,7 @@ partial class TV {
    new D{{"name","脚本"},{"type",3},{"api","./test.js"}}};
   var plan=Scan("https://example.org/config.json",test);
   if(plan.Feeds.Count!=3||plan.Unsupported!=1||plan.Feeds.Last().Api!="https://example.org/t4")throw new Exception("站点识别失败");
-  var original=sources;var savedCloud=cloudSites;var savedManual=manualShare;
+  var original=sources;var savedCloud=cloudSites;var savedManual=manualSites;
   try{
    sources=new List<Source>();AddCatalogs(plan);
    sources=sources.Where(x=>x.Site.Api!=null).ToList();
@@ -64,7 +64,7 @@ partial class TV {
    }
    await Watch(list.First(),true);
    Log("PASS 通用接口导入及实播");
-  }finally{sources=original;cloudSites=savedCloud;manualShare=savedManual;}
+  }finally{sources=original;cloudSites=savedCloud;manualSites=savedManual;}
  }
  static string BiliFeed(D site){
   if(Read(site,"api")!="csp_BiliGuard"||!site.ContainsKey("ext")||!(site["ext"] is D))return "";
@@ -75,7 +75,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public int Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
+  public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites){
   var plan=new ImportPlan();
@@ -97,6 +97,14 @@ partial class TV {
      plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
      continue;
     }
+   }
+   if(type=="3"&&key=="ZPan"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&ConfigName(address)=="饭太硬"&&
+      Read(Field(site,"ext"),"siteUrl").TrimEnd('/')+"/"==ZPanRoot&&Read(Field(site,"ext"),"login")==""&&Read(Field(site,"ext"),"searchApi")==""){
+    bool enabled=Read(site,"searchable","1")!="0";
+    if(urls.Add(ZPanRoot)&&used.Add(key))plan.Resources.Add(new Catalog{Key=ZPanSection,Name=key,PanRoot=ZPanRoot,Cloud=true,Searchable=enabled,Changeable=false});
+    plan.Pending++;
+    plan.Details.Add(name+"    /    ZPan · 已接入 PanSou，原站待验证"+(enabled?" · 仅手动明文 HTTP":" · 已关闭搜索"));
+    continue;
    }
    if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
     reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);

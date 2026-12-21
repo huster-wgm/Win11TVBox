@@ -1,4 +1,5 @@
 using System;
+using D=System.Collections.Generic.Dictionary<string,object>;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,8 +16,12 @@ partial class TV {
  const string UcLabel="优汐 · HTTP";
  const string UcOrigin="http://xsayang.fun:12512/";
  const string UcRelay="http://103.205.254.65:15153/";
- Catalog manualShare;
- static bool ManualShare(Catalog site){return site!=null&&site.PanRoot==UcOrigin;}
+ const string ZPanSection="zpan-manual",ZPanLabel="ZPan · HTTP";
+ Catalog[] manualSites=new Catalog[0];
+ static bool ManualShare(Catalog site){return site!=null&&(site.PanRoot==UcOrigin||site.PanRoot==ZPanRoot);}
+ static bool ManualMode(string mode){return mode==UcSection||mode==ZPanSection;}
+ static string ManualSection(Catalog site){return site.PanRoot==UcOrigin?UcSection:ZPanSection;}
+ Catalog ManualSite(string mode){return manualSites.FirstOrDefault(x=>ManualSection(x)==mode);}
  static readonly HttpClient shareClient=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
   AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}){Timeout=TimeSpan.FromSeconds(10),MaxResponseContentBufferSize=2000000};
  static bool SameSharePage(Uri target,Uri original){
@@ -25,7 +30,7 @@ partial class TV {
    Uri.UnescapeDataString(target.Query)==Uri.UnescapeDataString(original.Query);
  }
  static async Task<byte[]> SharePageBytes(Catalog site,string path,CancellationToken stop){
-  if(!ManualShare(site))return await Get(site.PanRoot+path,desktop,stop);
+  if(site.PanRoot!=UcOrigin)return await Get(site.PanRoot+path,desktop,stop);
   var original=new Uri(UcOrigin+path);
   var target=original;
   for(int n=0;n<2;n++){
@@ -45,26 +50,71 @@ partial class TV {
   throw new IOException("优汐未返回资源页");
  }
  async Task SearchManual(Source src,int p,int id){
-  if(manualShare==null){loading=false;status.Text="优汐未启用";Filter();return;}
-  status.Text="优汐 · 正在通过明文 HTTP 搜索…";
+  var manualShare=ManualSite(src.Section);
+  if(manualShare==null){loading=false;status.Text="手动盘搜未启用";Filter();return;}
+  var name=manualShare.Name;
+  status.Text=name+" · 正在通过明文 HTTP 搜索…";
   using(var batch=new CancellationTokenSource(12000)){
    subscriptionSearch=batch;
    try{
     var request=new Source{Site=manualShare,Url=src.Url};
-    var data=await MacSharePage(request,p,batch.Token);
+    var data=await PanPage(request,p,batch.Token);
+    if(manualShare.PanRoot==ZPanRoot)request.MoreShares=manualShare.PanHits.Count>p*30;
     if(version!=id)return;
     list=data;
     Find<Button>("next").IsEnabled=request.MoreShares;
-    status.Text=list.Count==0?"优汐未找到更多结果":"优汐 · 明文 HTTP   ·   选择片名查看网盘链接，复制前请核对地址";
+    status.Text=name+(list.Count==0?" 未找到更多结果":" · 明文 HTTP   ·   选择片名查看网盘链接，复制前请核对地址");
    }catch(Exception ex){
-    if(version==id)status.Text="优汐检索失败   ·   "+ex.Message;
+    if(version==id)status.Text=name+(ex is OperationCanceledException?" 响应超时":" 暂不可用")+
+     (cloudSites.Length>0?"   ·   可点「网盘与磁力」搜索其他来源":"   ·   "+ex.Message);
    }finally{
     if(subscriptionSearch==batch)subscriptionSearch=null;
     if(version==id){loading=false;Filter();}
    }
   }
  }
+ async Task CheckZPan(bool live){
+  var site=ManualSite(ZPanSection);
+  if(site==null||site.PanRoot!=ZPanRoot||site.Changeable||cloudSites.Any(ManualShare)||Providers("仙逆",true).Any(x=>ManualShare(x.Site)))
+   throw new IOException("ZPan 手动检索未隔离");
+  string term=live?"仙逆":"协议样例";
+  try{
+   ChangeTab(true);
+   site.PanTerm=null;
+   if(!live){
+    await CheckPanParser();
+    var ext=new D{{"siteUrl",ZPanRoot}};
+    var fixture=new List<D>{new D{{"key","ZPan"},{"type",3},{"api","csp_S_zpsGuard"},{"ext",ext},{"searchable",0}}};
+    if(Scan(DefaultAddress,fixture).Resources.Single().Searchable||Scan("https://example.org/config",fixture).Resources.Any())
+     throw new IOException("手动搜索范围错误");
+    ext["login"]="yes";
+    if(Scan(DefaultAddress,fixture).Resources.Any())throw new IOException("误接入登录接口");
+    var raw=Enumerable.Range(1,33).Select(n=>new D{{"title",term+n},{"links",new[]{new D{{"url","https://pan.quark.cn/s/demo"+n}}}}}).ToArray();
+    site.PanHits=PanResults(site,term,new D{{"results",raw}});
+    site.PanTerm=term;site.PanUntil=DateTime.UtcNow.AddMinutes(1);
+   }
+   sub=new Source{Name=term,Url=term,Category="all",Section="cloud"};
+   Shortcuts();
+   var tab=Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(b=>Equals(b.Content,ZPanLabel));
+   tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   for(int n=0;loading&&n<150;n++)await Task.Delay(100);
+   if(live){Log("ZPan 原站 "+status.Text);Capture(w,"zpan.png");}
+   if(loading||!CloudResults||list.Count==0||list.Any(x=>x.Site!=site))throw new IOException(status.Text);
+   if(!live){
+    if(list.Count!=30||!Find<Button>("next").IsEnabled)throw new IOException("首页错误");
+    TurnPage(1);await WaitShelf();
+    if(list.Count!=3||Find<Button>("next").IsEnabled)throw new IOException("尾页错误");
+   }
+   var saved=list;
+   await OpenShare(list.First(),++playing,version);
+   if(parent!=saved||list.Count==0||list.Any(x=>x.ShareLink==null||x.PlayId!=null||x.Url!=null))throw new IOException("分享隔离错误");
+   Back();
+   if(parent!=null||list!=saved||sub.Section!=ZPanSection)throw new IOException("返回失败");
+   Log(live?"PASS ZPan 原站检索与分享":"PASS ZPan 本地样例、入口隔离、分页、分享和返回");
+  }finally{site.PanTerm=null;site.PanHits=null;site.PanUntil=DateTime.MinValue;sub=null;}
+ }
  async Task CheckManualShare(){
+  var manualShare=ManualSite(UcSection);
   if(manualShare==null||cloudSites.Any(ManualShare)||Providers("仙逆",true).Any(x=>ManualShare(x.Site))||manualShare.Changeable)
    throw new Exception("优汐手动搜索未隔离");
   var url=new Uri(UcOrigin+"index.php/vod/search.html?wd=test");

@@ -95,7 +95,7 @@ partial class TV {
   if(plan.Feeds.Count!=5||plan.Unsupported!=3||plan.FeedRows!=4||plan.Feeds[2].Api!="https://example.org/inc/api.php?token=sample"||
     plan.Feeds[2].Searchable||plan.Feeds[3].Changeable||plan.Feeds[4].Format!="0")throw new Exception("扩展字段识别错误");
   Log("PASS 多接口、去重、相对路径、Base64、XML、搜索权限、拒绝脚本及无效地址");
-  var original=sources;var savedCloud=cloudSites;var savedManual=manualShare;var savedList=list;
+  var original=sources;var savedCloud=cloudSites;var savedManual=manualSites;var savedList=list;
   try{
    sources=new List<Source>();AddCatalogs(plan);
    sources=sources.Where(s=>s.Site!=null&&plan.Feeds.Take(2).Contains(s.Site)).ToList();
@@ -113,6 +113,6 @@ partial class TV {
     if(deck.Actual!=providers[1].Name)throw new Exception("扩展接口未切换");
     Log("PASS type 3 扩展接口聚合 心诉 第1集 模拟首源中断 -> "+deck.Actual+" 主窗播放");
    }finally{deck.Close();}
-  }finally{sources=original;cloudSites=savedCloud;manualShare=savedManual;list=savedList;}
+  }finally{sources=original;cloudSites=savedCloud;manualSites=savedManual;list=savedList;}
  }
 }

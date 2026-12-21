@@ -145,7 +145,7 @@ partial class TV {
    };
    strip.Children.Add(route);return;
   }
-  if(parent==null&&sub!=null&&sub.Category=="all"&&(cloudSites.Length>0||manualShare!=null||hasCz)){
+  if(parent==null&&sub!=null&&sub.Category=="all"&&(cloudSites.Length>0||manualSites.Length>0||hasCz)){
    SearchTabs(strip);return;
   }
   if(parent!=null||sub!=null||sections.Count<2){
@@ -194,7 +194,7 @@ partial class TV {
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool canSearch=InDrive||InLessons||InMusic?false:InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive?"筛选当前目录":InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?(sub!=null&&sub.Section==UcSection?"优汐明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  string hint = InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive?"筛选当前目录":InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;

@@ -22,7 +22,7 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  manualShare=plan.Resources.FirstOrDefault(x=>ManualShare(x)&&x.Searchable);
+  manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
   foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
@@ -89,6 +89,7 @@ partial class TV {
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="新6V"){await CheckSix();continue;}
+    if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}
     if(name=="优汐"){await CheckManualShare();continue;}
     if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}

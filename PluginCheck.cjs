@@ -140,6 +140,17 @@ async function probe(s){
  }
  if(Number(s.type)===3&&['csp_UuSsGuard','csp_UuSs'].includes(s.api)&&!s.ext?.siteUrl&&!s.ext?.host)
   return '优汐 · 手动 HTTP 搜索，批测不访问。单独运行 --test 优汐 可验证检索、分享详情和返回';
+ if(Number(s.type)===3&&s.key==='ZPan'&&['csp_S_zpsGuard','csp_S_zps'].includes(s.api)&&s.ext?.siteUrl==='http://107.173.211.148/'&&!s.ext.login&&!s.ext.searchApi){
+  return new Promise(resolve=>{
+   const child=spawn(client,['--probe-zpan-format'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),55000);
+   child.on('error',()=>resolve('协议检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'手动 HTTP · 本地样例通过两种格式、分页和返回，批测不访问 ZPan，原站待验证':'ZPan 本地协议检查失败或超时，查看 check.log');
+   });
+  });
+ }
  const kk=['csp_KkSs','csp_KkSsGuard'].includes(s.api)&&!s.ext?.siteUrl&&!s.ext?.host;
  if(kk||s.api==='csp_YpanSoGuard'||s.api==='csp_BpanSoGuard'||
     (s.api==='csp_S_zpsGuard'&&s.ext?.siteUrl==='https://so.252035.xyz/')){
