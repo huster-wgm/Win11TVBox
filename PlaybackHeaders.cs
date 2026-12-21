@@ -126,7 +126,7 @@ partial class TV {
    foreach(var x in remote)x.Channels=Playlist("CCTV5,https://media.example.org/live",x);
    sources=remote;
    var first=remote[0].Channels[0];
-   var cached=await AlternateStation(first,x=>Task.FromResult(x.UA=="Player 3.0"),()=>false);
+   var cached=await AlternateStation(first,rows=>Task.FromResult(rows.FirstOrDefault(x=>x.UA=="Player 3.0")),()=>false);
    if(cached!=remote[1].Channels[0])throw new IOException("同址不同请求头列表未命中备用缓存");
    sources=inline;
    list=await Load(inline[0],1);liveQueue=null;autoSwitch=true;

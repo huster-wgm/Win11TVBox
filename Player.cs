@@ -166,7 +166,7 @@ partial class TV {
    }
   }
   void Stop(){
-   CancelPdTrial();systemVideo=false;
+   CancelPdTrial();systemVideo=false;stationWinner=null;
    ClearComments();
    if(opened!=null)opened.TrySetCanceled();
    if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
@@ -318,7 +318,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -440,7 +440,30 @@ partial class TV {
    }
    throw failure;
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false){
+  sealed class NoStationFrame:Exception{}
+  Entry stationWinner;
+  async Task<Entry> RaceStations(Entry[] candidates){
+   try{
+    if(testingDeck)Log("直播并行试播 "+String.Join(" / ",candidates.Select(Origin)));
+    await LoadTrack(candidates[0],stations:candidates);
+    if(closed||stationWinner==null)throw new OperationCanceledException();
+    var selected=stationWinner;
+    Get<TextBlock>("sourceName").Text="系统视频 · "+Origin(selected);
+    Get<TextBlock>("nowPlaying").Text=Get<TextBlock>("trackTitle").Text=selected.Title;
+    Get<TextBlock>("trackInfo").Text=selected.Detail;
+    win.Title=selected.Title+"   ·   WinTVBox";
+    if(testingDeck)Log("直播并行出画 "+Origin(selected));
+    return selected;
+   }catch(NoStationFrame){
+    if(!closed){generation++;Stop();}
+    return null;
+   }catch(Exception ex){
+    if(testingDeck)Log("直播并行初始化失败 "+ex.Message);
+    if(!closed){generation++;Stop();}
+    throw;
+   }
+  }
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
@@ -505,7 +528,7 @@ partial class TV {
    if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
    else if(ep.LocalFile==null){
     systemVideo=true;
-    await StartSystemVideo(ep,url,run,agent,referer);
+    await StartSystemVideo(ep,url,run,agent,referer,stations);
     if(closed||generation!=run)return;
     if(!live&&!audioOnly)EnableComments(ep);
     if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
@@ -531,7 +554,7 @@ partial class TV {
   }
   async Task VerifyControls(Entry ep){
    if(live){
-    if(ep.Room==BallLabel||systemVideo&&ep.Room!=null){
+    if(ep.Room==BallLabel||systemVideo&&(ep.Room!=null||ep==stationWinner)){
      double start=pos;
      if(systemVideo){
       if(!DecoderActive)throw new Exception("直播组件未嵌入");
@@ -544,7 +567,9 @@ partial class TV {
        return !v.paused&&v.videoWidth>0&&!v.muted&&v.volume===.25&&Math.abs(r.x)<2&&Math.abs(r.y)<2&&
         Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2;})");
       if(ok!="true"||!preview.web.CoreWebView2.IsMuted)throw new Exception("直播画面或音量控制异常 "+await preview.web.ExecuteScriptAsync("[...document.querySelectorAll('video')].map(v=>[v.paused,v.muted,v.volume,innerWidth,innerHeight,v.getBoundingClientRect().toJSON()])"));
-      Log("PASS "+ep.Room+" 连续播放、画面铺满和音量控制");
+      if(ep==stationWinner&&await preview.web.ExecuteScriptAsync("document.querySelectorAll('video').length===1&&probes.every(v=>v===video||(v.retired&&!v.isConnected&&!v.hasAttribute('src')))")!="true")
+       throw new Exception("未释放直播备线");
+      Log("PASS "+(ep.Room??ep.Title)+" 连续播放、画面铺满和音量控制");
      }
     }
     AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}

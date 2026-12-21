@@ -328,7 +328,7 @@ partial class TV {
   return first.PlaylistSource==candidate.PlaylistSource&&first.ChannelGroup==candidate.ChannelGroup&&
    Canon(first.Title)!=""&&Canon(first.Title)==Canon(candidate.Title);
  }
- async Task<Entry> AlternateStation(Entry first,Func<Entry,Task<bool>> attempt,Func<bool> cancel){
+ async Task<Entry> AlternateStation(Entry first,Func<Entry[],Task<Entry>> choose,Func<bool> cancel){
   if(first.PlaylistSource==null||StationId(first.Title)=="")return null;
   var alternatives=ChannelFeeds(first.PlaylistSource).Where(s=>s!=first.PlaylistSource).ToArray();
   if(alternatives.Length==0)return null;
@@ -338,10 +338,8 @@ partial class TV {
   }));
   Entry selected=null;
   await ProbeRoutes(jobs,async channels=>{
-   foreach(var candidate in channels.Take(4)){
-    if(await attempt(candidate)){selected=candidate;return true;}
-   }
-   return false;
+   selected=await choose(channels.ToArray());
+   return selected!=null;
   },cancel);
   return selected;
  }
@@ -448,12 +446,13 @@ partial class TV {
   // No validated manifest: leave the ordinary player deadline unchanged.
   if(!stop.IsCancellationRequested)await Task.Delay(Timeout.Infinite,stop);
  }
- async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue,WarmRoute ready=null){
+ async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue,WarmRoute ready=null,Func<Entry[],Task<Entry>> race=null){
   Exception last=null;
   var tried=new HashSet<string>();int count=0;
+  Func<Entry,string> key=e=>Origin(e)+"|"+e.Label+"|"+(e.PlayId??e.LibPath??e.Url)+(e.Label=="LIVE"?"\n"+e.UA+"\n"+e.Referer:"");
   Func<Entry,Task<bool>> attempt=async candidate=>{
    if(cancel())throw new OperationCanceledException();
-   if(!tried.Add(Origin(candidate)+"|"+candidate.Label+"|"+(candidate.PlayId??candidate.LibPath??candidate.Url)+(candidate.Label=="LIVE"?"\n"+candidate.UA+"\n"+candidate.Referer:"")))return false;
+   if(!tried.Add(key(candidate)))return false;
    count++;
    status.Text=(count==1?"正在打开 ":"播放失败，正在切换到 ")+Origin(candidate)+"   "+candidate.Title;
    try{await open(candidate);return true;}
@@ -475,13 +474,40 @@ partial class TV {
   if(ready!=null&&ready.Selected!=null&&await attempt(ready.Selected)){
    changeQueue(ready.Pool);return ready.Selected;
   }
-  foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?SameStation(first,e):MatchEpisode(first,e))).Take(4)){
-   if(await attempt(alt)){changeQueue(local);return alt;}
-  }
   if(first.Label=="LIVE"){
-   var alternate=await AlternateStation(first,attempt,cancel);
+   Func<Entry[],Task<Entry>> choose=async rows=>{
+    var candidates=rows.Where(e=>!tried.Contains(key(e))).GroupBy(key).Select(g=>g.First()).Take(4).ToList();
+    while(candidates.Count>0){
+     if(cancel())throw new OperationCanceledException();
+     var a=candidates[0];candidates.RemoveAt(0);
+     if(race!=null&&Media(a.Url)){
+      var batch=new[]{a}.Concat(candidates.Where(e=>Media(e.Url)&&a.UA==e.UA&&a.Referer==e.Referer))
+       .GroupBy(e=>new Uri(e.Url)).Select(g=>g.First()).ToArray();
+      if(batch.Length>1){
+       status.Text="正在检查 "+first.Title+" 的直播备线…";
+       try{
+        var winner=await race(batch);
+        if(cancel())throw new OperationCanceledException();
+        if(batch.Contains(winner))return winner;
+        // A completed batch tested every address. Do not repeat its timeouts.
+        foreach(var row in batch){tried.Add(key(row));candidates.Remove(row);}
+        count+=batch.Length;last=new Exception("直播备线未能出画");continue;
+       }catch(Exception){if(cancel())throw new OperationCanceledException();}
+       // An initialization error is not evidence against the streams themselves.
+      }
+     }
+     if(await attempt(a))return a;
+    }
+    return null;
+   };
+   var nearby=await choose(local.Where(e=>e!=first&&SameStation(first,e)).ToArray());
+   if(nearby!=null){changeQueue(local);return nearby;}
+   var alternate=await AlternateStation(first,choose,cancel);
    if(alternate!=null)return alternate;
   }else{
+   foreach(var alt in local.Where(e=>e!=first&&MatchEpisode(first,e)).Take(4)){
+    if(await attempt(alt)){changeQueue(local);return alt;}
+   }
    status.Text="正在并行查找同名分集…";
    var jobs=AlternativeJobs(first,first.Series,parent!=null?versions:null,cancel);
    var winner=await ProbeEpisodes(first,jobs,(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),attempt,cancel);
@@ -669,7 +695,38 @@ partial class TV {
    loading=false;Filter();Adjust();
   }
  }
+ async Task CheckStationRaces(){
+  Func<int,Entry> channel=n=>new Entry{Label="LIVE",Title="CCTV-5",Url="https://example.org/live/"+n,UA="Player"};
+  var first=channel(0);var bad=channel(1);bad.Title="CCTV5+";
+  var a=channel(2);var b=channel(3);var c=channel(4);var other=channel(2);other.UA="Other";
+  var pool=new[]{first,bad,a,channel(2),other,b,c};
+  int calls=0,batches=0;
+  Func<Entry,Task> open=e=>{
+   calls++;
+   if(e==other)return Task.FromResult(true);
+   throw new Exception("模拟中断");
+  };
+  Entry[] actual=null;
+  Func<Entry[],Task<Entry>> choose=rows=>{
+   batches++;actual=rows;return Task.FromResult(b);
+  };
+  bool stopped=false;
+  try{await TryRoutes(first,pool,open,()=>false,false,_=>{},null,choose);}
+  catch(Exception ex){stopped=ex.Message=="模拟中断";}
+  if(!stopped||calls!=1||batches!=0)throw new Exception("关闭自动换源时试播了备线");
+  var selected=await TryRoutes(first,pool,open,()=>false,true,_=>{},null,choose);
+  if(selected!=b||batches!=1||calls!=2||!actual.SequenceEqual(new[]{a,b,c}))throw new Exception("并行直播频道、地址、请求参数隔离异常");
+  selected=await TryRoutes(first,pool,open,()=>false,true,_=>{},null,rows=>Task.FromResult<Entry>(null));
+  if(selected!=other||calls!=4)throw new Exception("未保留独立参数或重复尝试失败地址");
+  bool cancel=false;
+  try{
+   await TryRoutes(first,pool,open,()=>cancel,true,_=>{},null,rows=>{cancel=true;return Task.FromResult(a);});
+   throw new Exception("已取消的直播试播仍被选中");
+  }catch(OperationCanceledException){}
+  Log("PASS 直播备线去重、同台和请求头隔离、关闭自动换源、失败补位和取消");
+ }
  async Task CheckProbes(){
+  await CheckStationRaces();
   int started=0,accepted=0;
   var fifth=new TaskCompletionSource<bool>();
   var gates=Enumerable.Range(0,6).Select(_=>new TaskCompletionSource<List<Entry>>()).ToArray();
