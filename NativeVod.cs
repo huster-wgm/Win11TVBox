@@ -10,10 +10,13 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  // The two public Rebo lines have independent catalogues and numeric IDs.
  // Never pass one catalogue's ID to another, even for an identical title.
- static async Task<D> Feed(string line,string query,CancellationToken stop=default(CancellationToken)){
+ static string BuiltinApi(string line){
   string host=line=="hj"?"api.yzzy-api.com":line=="nl"?"api.dyttcj.com":line=="gy"?"bfzyapi.com":line=="lz"?"cj.lziapi.com":line=="ff"?"api.ffzyapi.com":null;
   if(host==null)throw new Exception("未知线路");
-  var bytes=await Get("https://"+host+(line=="hj"?"/inc/apijson.php?":"/api.php/provide/vod/?")+query,"Mozilla/5.0",stop).ConfigureAwait(false);
+  return "https://"+host+(line=="hj"?"/inc/apijson.php":"/api.php/provide/vod/");
+ }
+ static async Task<D> Feed(string line,string query,CancellationToken stop=default(CancellationToken)){
+  var bytes=await Get(BuiltinApi(line)+"?"+query,"Mozilla/5.0",stop).ConfigureAwait(false);
   var data=Json(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
   if(!data.ContainsKey("list"))throw new Exception("片库未返回列表");
   return data;

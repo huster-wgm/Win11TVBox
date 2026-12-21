@@ -116,7 +116,7 @@ partial class TV {
    if(apply.IsEnabled)throw new Exception("接受错误配置");
   }finally{dialog.Close();}
  }
- async void Settings(){
+ async void Settings(Func<List<D>> sampleFeeds=null){
   var dialog=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Settings.xaml"));
   dialog.MaxHeight=SystemParameters.WorkArea.Height;dialog.Owner=w;dialog.Icon=w.Icon;dialog.Resources=w.Resources;DarkTitle(dialog);
   var current=(TextBlock)dialog.FindName("current");
@@ -137,16 +137,56 @@ partial class TV {
   };
   var check=(Button)dialog.FindName("probe");
   var apply=(Button)dialog.FindName("apply");
+  var add=(Button)dialog.FindName("addFeeds");
+  var clear=(Button)dialog.FindName("clearFeeds");
+  var count=(TextBlock)dialog.FindName("feedCount");
+  string extraFor=null;
+  var extras=new List<D>();
+  var effective=new List<D>();
+  bool edited=false;
   ConfigData ready=null;
   int versionId=0;
-  Action reset=()=>{report.Clear();versionId++;ready=null;apply.IsEnabled=false;result.Text="检测通过后才能应用，取消将保留原配置。";};
+  Action reset=()=>{add.IsEnabled=clear.IsEnabled=false;count.Text="请先检测配置";report.Clear();versionId++;ready=null;apply.IsEnabled=false;result.Text="检测通过后才能应用，取消将保留原配置。";};
   Action<ConfigData> preview=data=>{
    ready=data;
+   if(extraFor!=data.Url){
+    extras=SavedSupplements(data.Url);extraFor=data.Url;edited=false;
+   }
+   add.IsEnabled=data.Usable;clear.IsEnabled=extras.Count>0;
    if(data.NeedsWogg&&wogg.Text.Trim()!=""&&WoggAddress(wogg.Text.Trim())==null){
     apply.IsEnabled=false;report.Clear();result.Text="玩偶站点需填写 HTTPS 首页地址或留空。";return;
    }
    if(data.NeedsWogg)data=ParseConfig(data.Url,Encoding.UTF8.GetBytes(data.JsonText),wogg.Text.Trim());
-   result.Text=data.Summary;report.Text=data.Report;report.ScrollToHome();apply.IsEnabled=data.Usable;
+   string summary="";
+   count.Text="未补充片库";effective=new List<D>();
+   if(extras.Count>0){
+    var plan=Scan(data.Url,Items(Json(data.JsonText),"sites").ToList(),wogg.Text.Trim());
+    int index=plan.Details.Count;
+    effective=AddSupplements(plan,extras);int n=effective.Count;
+    count.Text="补充 "+n+" 个接口  ·  重复 "+(extras.Count-n)+" 个";
+    summary=String.Join(Environment.NewLine,plan.Details.Skip(index))+Environment.NewLine;
+   }
+   result.Text=data.Summary;report.Text=summary+data.Report;report.ScrollToHome();apply.IsEnabled=data.Usable;
+  };
+  clear.Click+=(s,e)=>{
+   if(ready==null)return;
+   extras.Clear();edited=true;preview(ready);
+  };
+  add.Click+=(s,e)=>{
+   if(ready==null)return;
+   try{
+    List<D> selected;
+    if(sampleFeeds!=null)selected=sampleFeeds();
+    else{
+     var picker=new Microsoft.Win32.OpenFileDialog{Filter="TVBox 配置|*.json;*.txt",Multiselect=true,CheckFileExists=true};
+     if(picker.ShowDialog(dialog)!=true)return;
+     selected=ReadSupplementFiles(picker.FileNames);
+    }
+    if(selected.Count==0){result.Text="未找到绝对 HTTPS 标准接口，原补充列表不变。";return;}
+    var merged=extras.Concat(selected).GroupBy(x=>FeedIdentity(Read(x,"api"))).Select(g=>g.First()).ToList();
+    if(merged.Count>200){result.Text="每份配置最多补充 200 个接口。";return;}
+    extras=merged;edited=true;preview(ready);
+   }catch(Exception){result.Text="导入失败，请使用总计不超过 8 MB 的本地 TVBox JSON 配置。";}
   };
   wogg.TextChanged+=(s,e)=>{if(woggRow.IsVisible&&ready!=null)preview(ready);};
   var labels=presetNames.Concat(new[]{"自定义地址"}).ToArray();
@@ -194,7 +234,7 @@ partial class TV {
   };
   apply.Click+=(s,e)=>{
    if(ready==null||!apply.IsEnabled)return;
-   if(!SaveText(FileKey(ready.Url),ready.JsonText)||(ready.NeedsWogg&&!SaveText(WoggSetting(ready.Url),wogg.Text.Trim()))||!SaveText("selected.txt",ready.Url)){
+   if(!SaveText(FileKey(ready.Url),ready.JsonText)||(edited&&!SaveText(SupplementKey(ready.Url),SupplementJson(effective)))||(ready.NeedsWogg&&!SaveText(WoggSetting(ready.Url),wogg.Text.Trim()))||!SaveText("selected.txt",ready.Url)){
     result.Text="无法写入本地配置。";return;
    }
    configUrl=ready.Url;dialog.DialogResult=true;

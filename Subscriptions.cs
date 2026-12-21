@@ -358,6 +358,8 @@ partial class TV {
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
   if(site.LineGroup!=null)return "ac=detail&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
+  if(search&&site.Format=="1"&&FeedFormat(site.Api)=="1")
+   return "ac=detail&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
   if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
