@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="设置  ·  WinTVBox" Width="610" Height="426" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="#191C22" Foreground="#F5F6FA" FontFamily="Microsoft YaHei UI" FontSize="14" ShowInTaskbar="False">
+ Title="设置  ·  WinTVBox" Width="610" Height="585" MinHeight="440" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="#191C22" Foreground="#F5F6FA" FontFamily="Microsoft YaHei UI" FontSize="14" ShowInTaskbar="False">
  <Border Background="#191C22" Padding="26,20"><Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel>
@@ -10,7 +10,10 @@
    <ComboBox Name="lines" Visibility="Collapsed" Margin="0,8,0,0" Height="32" Padding="8,4"/>
    <TextBlock Name="result" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="#99D3FF"/>
   </StackPanel>
-  <TextBlock Grid.Row="1" VerticalAlignment="Bottom" Margin="0,0,0,16" TextWrapping="Wrap" Foreground="#AAB5C3" FontSize="13" Text="只读取支持的片库分类和直播列表，不运行远程插件。内置点播源保留。请使用可信地址，优先选择 HTTPS。"/>
+  <DockPanel Grid.Row="1" Margin="0,12,0,12">
+   <TextBlock DockPanel.Dock="Bottom" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#AAB5C3" FontSize="12" Text="按配置识别，未逐站试播。不运行远程插件或脚本。仅使用可信地址，优先选择 HTTPS。"/>
+   <TextBox Name="report" Background="#111419" Foreground="#D6E1ED" BorderBrush="#303942" Padding="10,6" IsReadOnly="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" FontSize="13" TextBlock.LineHeight="24" />
+  </DockPanel>
   <DockPanel Grid.Row="2">
    <Button Name="probe" Content="检测地址" Foreground="#99D3FF" DockPanel.Dock="Left"/>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

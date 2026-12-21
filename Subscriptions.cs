@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.IO;
+using System.Xml;
+using System.Xml.Linq;
+using System.Threading.Tasks;
+using System.Threading;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ // Keys of built-in providers are independent of the display names supplied by feeds.
+ static readonly Dictionary<string,string> nativeRules=new Dictionary<string,string>{
+  {"光影","csp_T4Guard"},{"热播","csp_AppTTGuard"},{"奶酪","csp_T4Guard"},
+  {"韩剧","csp_HanquanGuard"},{"糯米","csp_NmyswvGuard"}
+ };
+ async Task CheckImport(){
+  var conf=Json(CachedText(FileKey(configUrl),1440)??await FetchConfig(configUrl));
+  var rows=Items(conf,"sites").ToList();
+  var actual=Scan(configUrl,rows);
+  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 未适配 "+actual.Unsupported);
+  foreach(var text in actual.Details)Log(text);
+  var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
+  if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
+  const string endpoint="https://bfzyapi.com/api.php/provide/vod/";
+  var test=new List<D>{
+   new D{{"name","测试甲"},{"type",1},{"api",endpoint}},
+   new D{{"name","重复"},{"type",1},{"api",endpoint}},
+   new D{{"name","测试乙"},{"type",1},{"api","https://api.dyttcj.com/api.php/provide/vod/"},{"changeable",0}},
+   new D{{"name","测试丙"},{"type",4},{"api","./t4"},{"searchable",0}},
+   new D{{"name","脚本"},{"type",3},{"api","./test.js"}}};
+  var plan=Scan("https://example.org/config.json",test);
+  if(plan.Feeds.Count!=3||plan.Unsupported!=1||plan.Feeds.Last().Api!="https://example.org/t4")throw new Exception("站点识别失败");
+  var original=sources;
+  try{
+   sources=new List<Source>();AddCatalogs(plan);
+   sources=sources.Where(x=>x.Site.Api!=null).ToList();
+   var providers=Providers("心诉",true).Where(x=>x.Site!=null).ToList();
+   if(providers.Count!=2||Providers("心诉",false).Single().Name!="测试甲")throw new Exception("搜索或换源开关错误");
+   Log("PASS XML、重复站点、相对地址及开关");
+   var results=await Task.WhenAll(providers.Select(s=>FeedPage(s,1)));
+   if(results.Length!=2)throw new Exception("订阅源数量异常");
+   foreach(var f in results)Log("返回 "+f.Count+" 项 "+String.Join("、",f.Take(2).Select(x=>x.Title)));
+   var matches=results.Select(f=>f.First(x=>x.Title=="心诉")).ToList();
+   Log("批量搜索 "+String.Join("、",matches.Select(Origin)));
+   foreach(var film in matches){
+    list=await ReadFilm(film);
+    Log(Origin(film)+" 分集 "+list.Count);
+   }
+   list=await ReadFilm(matches[0]);
+   await Watch(list.First(),true);
+   Log("PASS 通用接口导入及实播");
+  }finally{sources=original;}
+ }
+ static string BiliFeed(D site){
+  if(Read(site,"api")!="csp_BiliGuard"||!site.ContainsKey("ext")||!(site["ext"] is D))return "";
+  var link=Read((D)site["ext"],"json");
+  return link.StartsWith("https://nos.netease.com/")&&Media(link)?link:"";
+ }
+ class ImportPlan{
+  public readonly List<Catalog> Feeds=new List<Catalog>();
+  public readonly List<string> Details=new List<string>();
+  public int Mapped,Unsupported;
+ }
+ static ImportPlan Scan(string address,List<D> sites){
+  var plan=new ImportPlan();
+  var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
+  var urls=new HashSet<string>();
+  foreach(var site in sites){
+   var key=Read(site,"key").Trim();
+   var name=Read(site,"name").Trim();
+   if(name=="")name=key;
+   var api=Read(site,"api").Trim();
+   string type=Read(site,"type"),rule,reason=null;
+   if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
+    reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);
+   else if(BiliFeed(site)!="")reason="B 站专题";
+   else if(IsLibSite(site))reason="立播片库";
+   else if(IsRabbit(site))reason="兔小贝分类";
+   if(reason!=null)plan.Mapped++;
+   else if(type=="0"||type=="1"||type=="4"){
+    string link=AbsoluteUrl(address,api);
+    if(link==""||api.StartsWith("csp_")||name=="")reason="地址或名称无效";
+    else if(!urls.Add(link))reason="重复接口，已合并";
+    else{
+     string label=name;
+     for(int n=2;!used.Add(label);n++)label=name+" ("+n+")";
+     var item=new Catalog{Key=FileKey(type+"|"+link),Name=label,Api=link,Format=type,
+      Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     plan.Feeds.Add(item);
+     reason=(type=="0"?"XML":type=="1"?"JSON":"T4")+" 接口 · "+(item.Searchable?"参与搜索":"仅浏览");
+    }
+   }else{
+    plan.Unsupported++;
+    reason=api.StartsWith("csp_")?"需要插件 · "+api:type=="3"?"需要脚本引擎":"未支持的类型 "+type;
+   }
+   plan.Details.Add((name==""?"未命名":name)+"    /    "+reason);
+  }
+  return plan;
+ }
+ static bool IsRabbit(D site){return Uri.UnescapeDataString(Read(site,"ext")).EndsWith("/兔小贝.js");}
+ static bool IsLibSite(D site){
+  return Read(site,"key")=="立播"&&Read(site,"api")=="csp_LibvioGuard"&&site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl").TrimEnd('/')==lib;
+ }
+ static D XmlFeed(string text){
+  var options=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=8000000};
+  XDocument doc;
+  using(var reader=XmlReader.Create(new StringReader(text),options))doc=XDocument.Load(reader);
+  if(doc.Root==null||doc.Root.Element("list")==null)throw new IOException("未返回 XML 片单");
+  var films=new List<D>();
+  foreach(var v in doc.Descendants("video")){
+   var lines=v.Descendants("dd").ToArray();
+   films.Add(new D{{"vod_id",(string)v.Element("id")},{"vod_name",(string)v.Element("name")},
+    {"vod_year",(string)v.Element("year")},{"vod_pic",(string)v.Element("pic")},{"vod_remarks",(string)v.Element("note")},
+    {"vod_play_from",String.Join("$$$",lines.Select(x=>(string)x.Attribute("flag")??"默认"))},
+    {"vod_play_url",String.Join("$$$",lines.Select(x=>x.Value.Trim()))}});
+  }
+  return new D{{"list",films},{"class",doc.Descendants("ty").Select(t=>new D{{"type_id",(string)t.Attribute("id")},{"type_name",t.Value}}).ToArray()}};
+ }
+ static readonly SemaphoreSlim feedSlots=new SemaphoreSlim(6);
+ static async Task<D> QueryFeed(Catalog site,string query,CancellationToken stop=default(CancellationToken)){
+  var uri=new UriBuilder(site.Api);
+  // Preserve tokens already present in the endpoint and UTF-8 escaping of search terms.
+  var keys=new HashSet<string>(query.Split('&').Select(part=>part.Split('=')[0]),StringComparer.OrdinalIgnoreCase);
+  var keep=uri.Query.TrimStart('?').Split('&').Where(part=>part!=""&&!keys.Contains(part.Split('=')[0]));
+  uri.Query=String.Join("&",keep.Concat(new[]{query}));
+  await feedSlots.WaitAsync(stop).ConfigureAwait(false);
+  try{
+   var bytes=await Get(uri.Uri.AbsoluteUri,"Mozilla/5.0",stop).ConfigureAwait(false);
+   var text=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\n','\r','\t');
+   return text.StartsWith("<")?XmlFeed(text):Json(text);
+  }finally{feedSlots.Release();}
+ }
+ static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
+  bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
+  var site=src.Site;
+  string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
+   "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext=e30%3D":"");
+  var data=await QueryFeed(site,q+"&pg="+p,stop);
+  if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
+  var films=CatalogFilms(site,data);
+  if(home)films.AddRange(Items(data,"class").Where(x=>Read(x,"type_id")!=""&&Read(x,"type_name")!="")
+   .Select(x=>new Entry{Site=site,TypeId=Read(x,"type_id"),Title=Read(x,"type_name"),Label="分类",Detail=site.Name}));
+  return films;
+ }
+ static bool FeedMedia(string url){
+  return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
+ }
+ static async Task<List<Entry>> FeedEpisodes(Entry film){
+  var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId));
+  var row=Items(data,"list").FirstOrDefault(x=>Read(x,"vod_id")==film.FilmId);
+  if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
+  return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();
+ }
+ static async Task<string> FeedStream(Entry ep){
+  if(ep.Site.Format!="4"&&FeedMedia(ep.PlayId))return ep.PlayId;
+  if(ep.Site.Format=="4"){
+   var data=await QueryFeed(ep.Site,"play="+Uri.EscapeDataString(ep.PlayId)+"&flag="+Uri.EscapeDataString(ep.Label));
+   string url=Read(data,"url");
+   if(Read(data,"parse","0")=="0"&&Read(data,"jx","0")=="0"&&Media(url))return url;
+  }
+  throw new IOException("该线路未提供可直接播放的媒体地址");
+ }
+}

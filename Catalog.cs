@@ -8,15 +8,15 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(site.Api!=null)return site.Name+"  ·  订阅片库";
   if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
   return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
  }
- void AddCatalogs(){
+ void AddCatalogs(ImportPlan plan){
   int index=0;
-  foreach(string key in new[]{"光影","热播","奶酪","韩迷","糯米"}){
-   var site=new Catalog{Key=key,Name=key};
-   sources.Insert(index++,new Source{Site=site,Name=key,Section="推荐",Category="catalog"});
-  }
+  var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
+  foreach(var site in builtins.Concat(plan.Feeds))
+   sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
   return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
@@ -52,6 +52,7 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="批量"){await CheckImport();continue;}
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}

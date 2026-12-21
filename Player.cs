@@ -192,7 +192,7 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   string url=ep.PlayId!=null?DirectStream(ep):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
+   string url=ep.PlayId!=null?(ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
    if(closed||generation!=run)return;
    string name="WinTVBox-"+Guid.NewGuid().ToString("N");
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

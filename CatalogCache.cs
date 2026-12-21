@@ -44,7 +44,7 @@ partial class TV {
   catch(Exception){ /* optional provider; keep built-in categories */ }
  }
  static string HomeKey(Catalog site){
-  // Keys come from the built-in provider list, never from a remote path.
+  // Keys come from built-in names or hashed subscription URLs, never from a remote path.
   return "native-v1-home-"+site.Key+".json";
  }
  static List<Entry> CachedHome(Catalog site){

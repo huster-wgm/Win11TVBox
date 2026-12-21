@@ -52,7 +52,7 @@ partial class TV {
   return a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
  IEnumerable<Source> Providers(string term,bool bili){
-  foreach(var s in sources.Where(x=>x.Site!=null).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
+  foreach(var s in sources.Where(x=>x.Site!=null&&x.Site.Searchable&&(bili||x.Site.Changeable)).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
    yield return new Source{Category="catalogSearch",Site=s.Site,Url=term,Name=s.Site.Name};
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
   if(bili)yield return new Source{Category="search",Name="B 站",Url=term};
@@ -63,6 +63,7 @@ partial class TV {
   public string Summary;
  }
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
+ System.Threading.CancellationTokenSource subscriptionSearch;
  async Task SearchAll(Source src,int p,int id){
   string key=p+"|"+src.Url;
   SearchPage cached;
@@ -89,10 +90,19 @@ partial class TV {
    list=GroupFilms(providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList(),src.Url);
    Filter(true);
   };
-  Func<Source,Task> other=async provider=>{
-   try{publish(provider,await Load(provider,p));}catch(Exception){publish(provider,null);}
-  };
-  await Task.WhenAny(Task.WhenAll(providers.Select(other)),Task.Delay(12000));
+  using(var batch=new System.Threading.CancellationTokenSource()){
+   subscriptionSearch=batch;
+   Func<Source,Task> other=async provider=>{
+    try{
+     var task=provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
+     publish(provider,await task);
+    }catch(Exception){publish(provider,null);}
+   };
+   var all=Task.WhenAll(providers.Select(other));
+   await Task.WhenAny(all,Task.Delay(12000,batch.Token));
+   if(subscriptionSearch==batch)subscriptionSearch=null;
+   batch.Cancel();
+  }
   if(stale())return;
   ended=true;loading=false;
   Find<Button>("next").IsEnabled=list.Count>0;

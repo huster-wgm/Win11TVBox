@@ -37,7 +37,8 @@ public class Entry {
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
- public string Key, Name;
+ public string Key, Name, Api, Format;
+ public bool Searchable=true, Changeable=true;
 }
 class Source {
  public Catalog Site; public string Name,Url,UA,Category,Section;
@@ -49,10 +50,10 @@ partial class TV {
  const string mobile="Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1";
  const string home="https://www.tuxiaobei.com";
  static HttpClient http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}){Timeout=TimeSpan.FromSeconds(16),MaxResponseContentBufferSize=8000000};
- static async Task<byte[]> Get(string url,string ua=mobile){
+ static async Task<byte[]> Get(string url,string ua=mobile,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
   using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
    req.Headers.Add("User-Agent",ua);if(url.StartsWith(api+"x/web-interface/search/"))req.Headers.Referrer=new Uri("https://search.bilibili.com/");
-   using(var res=await http.SendAsync(req)){res.EnsureSuccessStatusCode();return await res.Content.ReadAsByteArrayAsync();}
+   using(var res=await http.SendAsync(req,stop)){res.EnsureSuccessStatusCode();return await res.Content.ReadAsByteArrayAsync();}
   }
  }
  static D Json(string s){return new JavaScriptSerializer{MaxJsonLength=8000000}.Deserialize<D>(s);}
@@ -77,7 +78,7 @@ partial class TV {
    string url=Direct(AbsoluteUrl(configUrl,Read(live,"url"))),ua=Read(live,"ua","Mozilla/5.0");
    if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=Regex.IsMatch(ua,@"^[\w./-]{1,90}$")?ua:"Mozilla/5.0"});
   }
-  var rabbit=sites.FirstOrDefault(x=>Uri.UnescapeDataString(Read(x,"ext")).EndsWith("/兔小贝.js"));
+  var rabbit=sites.FirstOrDefault(IsRabbit);
   if(rabbit!=null){
    // Interpret only the category fields in this provider's rule. Never run remote scripts.
    string names="儿歌&故事&国学&启蒙",ids="2&3&4&25";
@@ -92,7 +93,7 @@ partial class TV {
    }catch(HttpRequestException){}catch(TaskCanceledException){}
    int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝",Section=names.Split('&')[k++],Category=id});
   }
-  AddVod(sites);AddLib(sites);AddCatalogs();if(sources.Count==0)throw new Exception("没有找到已适配的来源");
+  AddVod(sites);AddLib(sites);AddCatalogs(Scan(configUrl,sites));if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
  static int Rank(Entry e){var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
@@ -151,6 +152,7 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
+  if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   var src=sub??section;if(src==null)return;
   if(sub==null)sectionPage=p;
   Find<Button>("official").Visibility=Visibility.Collapsed;int id=++version;channelGroup=null;livePage=0;loading=true;page=p;list=new List<Entry>();query.Clear();Filter();

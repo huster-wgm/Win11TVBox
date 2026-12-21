@@ -32,6 +32,8 @@ partial class TV {
  class ConfigData{
   public string Url,JsonText,Summary;
   public List<D> Lines;
+  public string Report;
+  public bool Usable;
  }
  static ConfigData ParseConfig(string url,byte[] bytes){
   var raw=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\n','\r','\t');
@@ -46,11 +48,11 @@ partial class TV {
   var sites=Items(obj,"sites").ToList();
   var lives=Items(obj,"lives").Count(x=>AbsoluteUrl(url,Read(x,"url"))!="");
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
-  var probe=new TV();probe.AddVod(sites);probe.AddLib(sites);
-  int extra=probe.sources.Count(x=>x.Category=="bv"||x.Category=="lib"&&x.Url=="0");
-  if(sites.Any(x=>Read(x,"ext").EndsWith("/兔小贝.js")))extra++;
-  if(extra+lives==0&&lines.Count==0)throw new IOException("没有找到本版支持的片库入口或直播列表。");
-  return new ConfigData{Url=url,JsonText=raw,Lines=lines,Summary="配置列出 "+sites.Count+" 个站点，本版可读取 "+extra+" 个扩展入口、"+lives+" 个直播列表。"};
+  var plan=Scan(url,sites);
+  if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");
+  string summary=sites.Count+" 个站点    ·    原生适配 "+plan.Mapped+"    ·    标准接口 "+plan.Feeds.Count+"    ·    其他 "+(sites.Count-plan.Mapped-plan.Feeds.Count)+"    ·    直播列表 "+lives;
+  return new ConfigData{Url=url,JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
+   Usable=plan.Mapped+plan.Feeds.Count+lives>0};
  }
  static async Task<ConfigData> DownloadConfig(string url){
   if(!Media(url))throw new IOException("请输入有效的 HTTP 或 HTTPS 地址。");
@@ -92,18 +94,19 @@ partial class TV {
  }
  async void Settings(){
   var dialog=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Settings.xaml"));
-  dialog.Owner=w;dialog.Icon=w.Icon;dialog.Resources=w.Resources;DarkTitle(dialog);
+  dialog.MaxHeight=SystemParameters.WorkArea.Height;dialog.Owner=w;dialog.Icon=w.Icon;dialog.Resources=w.Resources;DarkTitle(dialog);
   var current=(TextBlock)dialog.FindName("current");
   current.Text="使用中    "+configUrl;current.ToolTip=configUrl;
   var presets=(ComboBox)dialog.FindName("presets");
   var lines=(ComboBox)dialog.FindName("lines");
   var box=(TextBox)dialog.FindName("address");
   var result=(TextBlock)dialog.FindName("result");
+  var report=(TextBox)dialog.FindName("report");
   var check=(Button)dialog.FindName("probe");
   var apply=(Button)dialog.FindName("apply");
   ConfigData ready=null;
   int versionId=0;
-  Action reset=()=>{versionId++;ready=null;apply.IsEnabled=false;result.Text="检测通过后才能应用，取消将保留原配置。";};
+  Action reset=()=>{report.Clear();versionId++;ready=null;apply.IsEnabled=false;result.Text="检测通过后才能应用，取消将保留原配置。";};
   var labels=presetNames.Concat(new[]{"自定义地址"}).ToArray();
   presets.ItemsSource=labels;
   presets.SelectionChanged+=(s,e)=>{
@@ -117,6 +120,8 @@ partial class TV {
   };
   lines.SelectionChanged+=(s,e)=>{reset();if(lines.SelectedIndex>=0)result.Text="请检测选中的线路。";};
   box.Text=configUrl;
+  var cached=CachedText(FileKey(configUrl),1440);
+  if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));result.Text=data.Summary;report.Text=data.Report;}catch(Exception){}
   check.Click+=async(s,e)=>{
    reset();int id=versionId;
    string address=lines.SelectedItem==null?box.Text.Trim():(string)((ComboBoxItem)lines.SelectedItem).Tag;
@@ -132,7 +137,7 @@ partial class TV {
      }
      lines.Visibility=Visibility.Visible;lines.SelectedIndex=0;return;
     }
-    ready=data;result.Text=data.Summary;apply.IsEnabled=true;
+    ready=data;result.Text=data.Summary;report.Text=data.Report;report.ScrollToHome();apply.IsEnabled=data.Usable;
    }catch(Exception ex){if(id==versionId)result.Text="检测失败    "+ex.Message;}
    finally{check.IsEnabled=true;}
   };

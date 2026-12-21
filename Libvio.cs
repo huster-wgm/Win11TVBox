@@ -13,8 +13,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string lib="https://www.libvio.pw";
  void AddLib(List<D> sites){
-  var site=sites.FirstOrDefault(x=>Read(x,"key")=="立播"&&Read(x,"api")=="csp_LibvioGuard");
-  if(site==null||!site.ContainsKey("ext")||!(site["ext"] is D)||Read((D)site["ext"],"siteUrl").TrimEnd('/')!=lib)return;
+  if(!sites.Any(IsLibSite))return;
   int i=0;
   foreach(var c in new[]{"0最近更新","1电影","2剧集","4番剧","3综艺","15日韩","16欧美"}){
    var n=Regex.Match(c,"^[0-9]+").Value;

@@ -25,11 +25,9 @@ partial class TV {
   var s=new List<Source>();
   foreach(var k in new[]{"2电影","5电视剧","3纪录片","4国创","1番剧","7综艺"})
    s.Add(new Source{Name="B 站",Section=k.Substring(1),Category="pg",Url=k.Substring(0,1)});
-  foreach(var key in new[]{"Bili","Biliych","MTV","少儿教育","小学课堂","初中课堂","高中教育"}){
-   var site=sites.FirstOrDefault(x=>Read(x,"api")=="csp_BiliGuard"&&Read(x,"key")==key);
-   if(site==null||!site.ContainsKey("ext")||!(site["ext"] is D))continue;
-   string url=Read((D)site["ext"],"json");
-   if(url.StartsWith("https://nos.netease.com/"))s.Add(new Source{Name="B 站",Section=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
+  foreach(var site in sites.Where(x=>BiliFeed(x)!="")){
+   string key=Read(site,"key"),url=BiliFeed(site);
+   s.Add(new Source{Name="B 站",Section=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
   }
   s.AddRange(sources.OrderBy(x=>x.Category==null?1:0));sources=s;
  }
