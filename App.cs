@@ -34,6 +34,7 @@ public class Entry {
  public System.Collections.Generic.Dictionary<string,object> NativeRow;
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions,PanShares;
+ internal Task<List<Entry>> ShareRequest;
  public string ListenCredit;
  public int ListenPageNumber,ListenNumber;
  public string Year="",Series="";
@@ -53,7 +54,7 @@ public class Catalog {
  public List<Entry> PanHits;
 }
 class Source {
- public bool ListenMore,MoreLessons,MoreMdd;
+ public bool ListenMore,MoreLessons,MoreMdd,MoreShares;
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
  public Catalog Site; public string Name,Url,UA,Category,Section;
  public string Caption{get{return Site!=null?Site.Name:Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
@@ -181,6 +182,7 @@ partial class TV {
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
   if(InDrive){await ShowDrive(id);return;}
   if(InIndex){await SearchIndex(src.Url,id);return;}
+  if(src.Category=="all"&&src.Section==UcSection){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
   if(homePage&&!bypassHome&&!Listening(src.Site)&&!IsMdd(src.Site)){
@@ -286,7 +288,7 @@ partial class TV {
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?"cloud":InIndex?CzSection:null};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&sub.Section==UcSection?UcSection:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;

@@ -134,6 +134,8 @@ async function probe(s){
    });
   });
  }
+ if(Number(s.type)===3&&['csp_UuSsGuard','csp_UuSs'].includes(s.api)&&!s.ext?.siteUrl&&!s.ext?.host)
+  return '优汐 · 手动 HTTP 搜索，批测不访问。单独运行 --test 优汐 可验证检索、分享详情和返回';
  const kk=['csp_KkSs','csp_KkSsGuard'].includes(s.api)&&!s.ext?.siteUrl&&!s.ext?.host;
  if(kk||s.api==='csp_YpanSoGuard'||s.api==='csp_BpanSoGuard'||
     (s.api==='csp_S_zpsGuard'&&s.ext?.siteUrl==='https://so.252035.xyz/')){

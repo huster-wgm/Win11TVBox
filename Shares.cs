@@ -8,7 +8,7 @@ using System.Windows.Controls;
 
 partial class TV {
  Catalog[] cloudSites=new Catalog[0];
- bool CloudResults{get{return sub==null?section!=null&&section.Site!=null&&section.Site.Cloud:sub.Category=="all"&&sub.Section=="cloud";}}
+ bool CloudResults{get{return sub==null?section!=null&&section.Site!=null&&section.Site.Cloud:sub.Category=="all"&&(sub.Section=="cloud"||sub.Section==UcSection);}}
 
  // A share is not a stream. Accept only the providers and link forms used by these adapters.
  static string ShareUrl(string value){

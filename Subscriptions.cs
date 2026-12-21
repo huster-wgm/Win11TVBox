@@ -32,7 +32,7 @@ partial class TV {
    new D{{"name","脚本"},{"type",3},{"api","./test.js"}}};
   var plan=Scan("https://example.org/config.json",test);
   if(plan.Feeds.Count!=3||plan.Unsupported!=1||plan.Feeds.Last().Api!="https://example.org/t4")throw new Exception("站点识别失败");
-  var original=sources;
+  var original=sources;var savedCloud=cloudSites;var savedManual=manualShare;
   try{
    sources=new List<Source>();AddCatalogs(plan);
    sources=sources.Where(x=>x.Site.Api!=null).ToList();
@@ -64,7 +64,7 @@ partial class TV {
    }
    await Watch(list.First(),true);
    Log("PASS 通用接口导入及实播");
-  }finally{sources=original;}
+  }finally{sources=original;cloudSites=savedCloud;manualShare=savedManual;}
  }
  static string BiliFeed(D site){
   if(Read(site,"api")!="csp_BiliGuard"||!site.ContainsKey("ext")||!(site["ext"] is D))return "";
@@ -120,10 +120,11 @@ partial class TV {
    else if(IsRabbit(site))reason="兔小贝分类";
    else if(type=="3"&&ShareMirror(address,api,site)!=null){
     string endpoint=ShareMirror(address,api,site),label=key==""?name:key;
+    if(endpoint==UcOrigin)label="优汐";
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
      var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
      plan.Resources.Add(pan);
-     reason="原生盘搜 · "+label+" · "+new Uri(endpoint).Host+(pan.Searchable?" · 仅搜索":" · 已关闭搜索");
+     reason="原生盘搜 · "+label+" · "+new Uri(endpoint).Host+(pan.Searchable?(ManualShare(pan)?" · 手动搜索 · 明文 HTTP":" · 仅搜索"):" · 已关闭搜索");
     }else reason="重复盘搜或名称无效";
    }
    else if(type=="3"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&PanEndpoint(site)!=null){

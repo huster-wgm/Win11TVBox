@@ -19,7 +19,7 @@ partial class TV {
   var ext=Field(site,"ext");
   if(Read(ext,"siteUrl")!="")return PanEndpoint(site);
   if(Read(ext,"host")!=""||Read(ext,"searchApi")!=""||Read(ext,"login")!=""||Read(site,"ext").StartsWith("http"))return null;
-  return kk&&ConfigName(address)=="饭太硬"?KkMirror:null;
+  return ConfigName(address)=="饭太硬"?(kk?KkMirror:UcOrigin):null;
  }
  static List<Entry> ShareTitles(Catalog site,string html){
   var rows=new List<Entry>();
@@ -36,9 +36,14 @@ partial class TV {
  static async Task<List<Entry>> MacSharePage(Source src,int page,CancellationToken stop){
   string term=Uri.EscapeDataString(src.Url);
   string path=page==1?"search.html?wd="+term:"search/page/"+page+"/wd/"+term+".html";
-  var data=await Get(src.Site.PanRoot+"index.php/vod/"+path,desktop,stop);
+  var data=await SharePageBytes(src.Site,"index.php/vod/"+path,stop);
   stop.ThrowIfCancellationRequested();
-  return ShareTitles(src.Site,Encoding.UTF8.GetString(data));
+  var html=Encoding.UTF8.GetString(data);
+  var rows=ShareTitles(src.Site,html);
+  int count;
+  var total=Regex.Match(html,@"mac_total[""']\)\.text\(['""](\d{1,8})['""]\)");
+  src.MoreShares=rows.Count>0&&(!Int32.TryParse(total.Groups[1].Value,out count)||page*10<count);
+  return rows;
  }
  static List<Entry> ShareLinks(Catalog site,string html){
   var result=new List<Entry>();
@@ -51,15 +56,23 @@ partial class TV {
    if(Regex.IsMatch(url,@"\Ahttps://pan\.xunlei\.com/s/[a-zA-Z0-9_-]+/?(?:\?pwd=[a-zA-Z0-9]{4,8})?\z"))label="迅雷";
    if(label==null||!seen.Add(url))continue;
    result.Add(new Entry{Site=site,Title=label+"网盘",Label=label,ShareLink=url,
-    Detail=new Uri(url).Host+(url.Contains("?pwd=")?"   ·   含提取码":"")});
+    Detail=ManualShare(site)?url:new Uri(url).Host+(url.Contains("?pwd=")?"   ·   含提取码":"")});
    if(result.Count>=80)break;
   }
   return result;
  }
- static async Task<List<Entry>> MacShareDetail(Entry film){
+ static Task<List<Entry>> MacShareDetail(Entry film){
+  // One pending request per visible result. Keep successful details for this list only.
+  var pending=film.ShareRequest;
+  if(pending==null||pending.IsFaulted||pending.IsCanceled||
+     (pending.Status==TaskStatus.RanToCompletion&&pending.Result.Count==0))
+   film.ShareRequest=FetchShareDetail(film);
+  return film.ShareRequest;
+ }
+ static async Task<List<Entry>> FetchShareDetail(Entry film){
   if(!Regex.IsMatch(film.FilmId,@"\A[0-9]{1,12}\z"))throw new IOException("无效资源编号");
   var path="index.php/vod/detail/id/"+film.FilmId+".html";
-  return ShareLinks(film.Site,Encoding.UTF8.GetString(await Get(film.Site.PanRoot+path,desktop)));
+  return ShareLinks(film.Site,Encoding.UTF8.GetString(await SharePageBytes(film.Site,path,CancellationToken.None)));
  }
  static async Task CheckMacShares(){
   var fixture=new D{{"type",3},{"key","样例"},{"api","csp_UuSsGuard"},{"searchable",0},{"changeable",1},{"ext",new D{{"siteUrl","https://resource.example.org/"}}}};

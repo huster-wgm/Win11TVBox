@@ -19,7 +19,8 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable).ToArray();
+  manualShare=plan.Resources.FirstOrDefault(x=>ManualShare(x)&&x.Searchable);
+  cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
   foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=IsMdd(site)?"精选":"推荐",Category="catalog"});
   if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted"});
@@ -81,6 +82,7 @@ partial class TV {
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="新6V"){await CheckSix();continue;}
+    if(name=="优汐"){await CheckManualShare();continue;}
     if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}

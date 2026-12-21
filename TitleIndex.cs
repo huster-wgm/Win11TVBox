@@ -52,9 +52,11 @@ partial class TV {
   var modes=new List<string>{null};
   if(hasCz)modes.Add(CzSection);
   if(cloudSites.Length>0)modes.Add("cloud");
+  if(manualShare!=null)modes.Add(UcSection);
   foreach(string mode in modes){
-   var choice=new Button{Content=mode==null?"影视":mode==CzSection?"厂长片目":"网盘与磁力",
+   var choice=new Button{Content=mode==null?"影视":mode==CzSection?"厂长片目":mode==UcSection?UcLabel:"网盘与磁力",
     Background=sub.Section==mode?selected:clear,Margin=new Thickness(0,0,6,0)};
+   if(mode==UcSection)choice.ToolTip="仅点击后通过明文 HTTP 向优汐发送片名。仅查看和复制分享链接。";
    choice.Click+=(s,e)=>{if(sub.Section!=mode){sub.Section=mode;ShowList(1);}};
    strip.Children.Add(choice);
   }
