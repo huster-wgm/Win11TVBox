@@ -43,7 +43,7 @@ partial class TV {
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
-   if(Lessons(ep.Site)||Music(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
+   if(Lessons(ep.Site)||Music(ep.Site)||Replay(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
@@ -416,6 +416,7 @@ partial class TV {
      Capture(win,"music-player.png");
     }
     ShowQueue();await Task.Delay(180);
+    if(Replay(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("回放队列未遵循筛选");
     if(Lessons(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("课程筛选和队列不一致");
     if(Music(ep.Site)&&!episodes.Items.Cast<Entry>().SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("音乐筛选与播放队列不一致");
     if(ep.LocalFile!=null&&episodes.Items.Count!=tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null))

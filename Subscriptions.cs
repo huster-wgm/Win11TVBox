@@ -100,6 +100,17 @@ partial class TV {
      continue;
     }
    }
+   if(type=="3"&&(api=="csp_DoubaoGuard"||api=="csp_Doubao")){
+    string endpoint=ReplayEndpoint(site);
+    bool fallback=endpoint==null&&ConfigName(address)=="饭太硬"&&key=="多多"&&!site.ContainsKey("ext");
+    if(endpoint!=null||fallback){
+     string label=fallback?"赛事回放 · 暴风":key==""?"赛事回放":key;
+     if(used.Add(label))plan.Resources.Add(new Catalog{Key=ReplayKey,Name=label,PlaybackUrl=endpoint,Searchable=false,Changeable=false});
+     if(fallback)plan.Unsupported++;else plan.Mapped++;
+     plan.Details.Add(name+"    /    "+(fallback?"原站未适配 · 提供暴风赛事回放（替代）":"回放接口 · "+new Uri(endpoint).Host+" · 足球、篮球"));
+     continue;
+    }
+   }
    if(type=="3"&&key=="ZPan"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&ConfigName(address)=="饭太硬"&&
       Read(Field(site,"ext"),"siteUrl").TrimEnd('/')+"/"==ZPanRoot&&Read(Field(site,"ext"),"login")==""&&Read(Field(site,"ext"),"searchApi")==""){
     bool enabled=Read(site,"searchable","1")!="0";

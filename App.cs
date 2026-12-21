@@ -60,6 +60,7 @@ public class Entry {
 public class Catalog {
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
  public string Key, Name, Api, Format;
+ internal string PlaybackUrl;
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
  internal bool Wogg,ClassicSearch;
@@ -252,7 +253,7 @@ partial class TV {
   bypassHome=false;
   status.Text=Music(src.Site)?"正在读取一听音乐网…":IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage&&p==1){ReadSections(src);if(!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:HasNextPage(data,p);
-   status.Text=Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=Replay(src.Site)?ReplayHint(src.Site):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;Filter();}}
  }
  async void Play(Entry e){
@@ -444,7 +445,8 @@ partial class TV {
   bool probeDrive=args.Length==1&&args[0]=="--probe-drive";
   bool probeIndex=args.Length==1&&args[0]=="--probe-cz";
   bool probeZPan=args.Length==1&&args[0]=="--probe-zpan-format";
-  bool probeShelf=probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probeReplay=args.Length==1&&args[0]=="--probe-replays";
+  bool probeShelf=probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -462,7 +464,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeReplay)await tv.CheckReplays();else if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

@@ -24,8 +24,12 @@ partial class TV {
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
-  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x)&&!Replay(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
+  foreach(var site in plan.Resources.Where(Replay)){
+   sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="足球回放",Url="football"});
+   sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="篮球回放",Url="basketball"});
+  }
   if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted",DriveSearch=plan.DriveSearch});
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
   foreach(var site in plan.Resources.Where(IsDiscovery))sources.InsertRange(1,DiscoverSections(site).OrderBy(x=>x.Section=="热门电影"?0:x.Section=="热门剧集"?1:x.Section=="综艺"?2:3));
@@ -62,6 +66,7 @@ partial class TV {
  }
 
  static string DirectStream(Entry ep){
+  if(Replay(ep.Site)&&FeedMedia(ep.PlayId))return new Uri(ep.PlayId).AbsoluteUri;
   if(!Hls(ep.PlayId))throw new Exception("不是 HLS 地址");
   return new Uri(ep.PlayId).AbsoluteUri;
  }
@@ -86,6 +91,7 @@ partial class TV {
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
+    if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}

@@ -22,6 +22,7 @@ partial class TV {
   try{return await Feed(line,query,stop);}catch(Exception ex){stop.ThrowIfCancellationRequested();if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
  async Task<List<Entry>> NativePage(Source src,int page,CancellationToken stop=default(CancellationToken)){
+  if(Replay(src.Site))return await ReplayPage(src,page,stop);
   if(Music(src.Site))return await MusicPage(src);
   if(Wasu(src.Site))return await WasuPage(src,page,stop);
   if(Jianpian(src.Site))return await JpPage(src,page,stop);

@@ -87,7 +87,15 @@ WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放�
 Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 听书检查 新6V 网盘' -WindowStyle Hidden -Wait
 ```
 
+单独复测可在命令末尾加一个或多个站点 key，例如 `PluginCheck.cjs 多多`。结果写入 `out/native/plugin-selected.md`，保留整份批测报告。多多的原插件检查足球和篮球两类回放的首项，暴风替代线路单独检查。
+
 ## 点播来源
+
+### 赛事回放
+
+当前饭太硬订阅的「多多」只声明了插件名，未提供回放接口地址。客户端将它保留在原站未适配清单，另外在点播侧栏提供「赛事回放 · 暴风」。足球、篮球分别读取暴风公开片库的 54、55 分类，可翻页，在当前页按球队或赛事名筛选。点击一场回放即可在主窗口播放，队列只包含筛选后的比赛。回放不参加影视搜索或跨片库自动换源。
+
+对于明确提供接口的 `csp_Doubao` 和 `csp_DoubaoGuard` 条目，客户端支持扩展字段 `ext.playbackUrl` 指定不带查询参数的 HTTPS 接口。按 `page`、`pageSize=20`、`dataType=football` 或 `basketball` 读取列表，从 `items[].schedule` 和 `items[].playback.lines` 读取队名和公开媒体直链。支持同站根相对路径。未接入登录、加密解析或直播赛程。运行 `--test 赛事回放` 验证本地协议样例，并联网检查暴风足球第二页、篮球筛选、原窗实播和返回。
 
 选择「豆瓣片单」浏览热门电影、剧集、综艺和其他分类。点击片名进入全源搜索，再选择匹配的版本和分集。按返回可回到原分类、页码和滚动位置。同名影片可能有多个年份，请核对后选择。
 

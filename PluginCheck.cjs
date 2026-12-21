@@ -4,7 +4,9 @@ const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:chil
 const native=path.join(__dirname,'..','native'),client=path.join(native,'WinTVBox.exe');
 const {open}=require('./plugins/PluginHost.cjs');
 const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
-const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
+const only=process.argv.slice(2);
+const sites=config.sites.filter(s=>(!only.length||only.includes(String(s.key)))&&!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
+if(only.length&&only.some(key=>!sites.some(s=>s.key===key)))throw new Error('指定的批测条目不存在');
 const groups={
  '点播':'jpys jpj newcz jumitv appgz fy',
  '直播或音频':'doubao livegz',
@@ -204,7 +206,20 @@ async function probe(s){
     events.push(await checkSports(host,j.class||[]));
     return events.join(' · ');
    }
-   if(j.class?.length){
+   if(id==='doubao'){
+    for(const tid of ['replay_football','replay_basketball']){
+     const kind=tid==='replay_football'?'足球回放':'篮球回放';
+     try{
+      const page=await host.call('category',tid,1,false,{});
+      if(!page.list?.length){events.push(kind+'无结果');continue;}
+      const d=(await host.call('detail',String(page.list[0].vod_id))).list?.[0];
+      if(!d?.vod_play_url){events.push(kind+'无线路');continue;}
+      const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
+      const play=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
+      await decode(play);events.push(kind+'原站实播通过');
+     }catch(e){events.push(kind+' '+clean(e));}
+    }
+   }else if(j.class?.length){
     const cat=await host.call('category',String(j.class[0].type_id),1,false,{});
     events.push('首分类 '+(cat.list?.length||0)+' 条');
     if(cat.list?.length){
@@ -218,10 +233,10 @@ async function probe(s){
      }
     }
    }
-   return events.join(' · ');
+   if(id!=='doubao')return events.join(' · ');
   }
 
-  for(const word of ['仙逆','唐']){
+  if(Number(s.searchable))for(const word of ['仙逆','唐']){
    let phase='检索';
    try{
     const start=Date.now();
@@ -251,6 +266,17 @@ async function probe(s){
   }
  }catch(e){events.push(clean(e));}
  finally{host?.close();}
+ if(id==='doubao'&&s.key==='多多'&&!s.ext){
+  events.push(await new Promise(resolve=>{
+   const child=spawn(client,['--probe-replays'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),160000);
+   child.on('error',()=>resolve('暴风替代回放测试未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'公开替代 · 暴风足球和篮球回放主窗口实播通过，不能证明多多原站可用':'暴风替代回放测试未通过，查看 check.log');
+   });
+  }));
+ }
  if(id==='newcz'&&Number(s.searchable)){
   events.push(await new Promise(resolve=>{
    const child=spawn(client,['--probe-cz'],{windowsHide:true,stdio:'ignore'});
@@ -275,6 +301,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,only.length?'plugin-selected.md':'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。多多原插件检查足球、篮球两类首项，暴风替代回放单列。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });
