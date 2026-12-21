@@ -188,12 +188,12 @@ partial class TV {
    var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
    foreach(var url in urls){
     var uri=new Uri(url);
-    var item=new MenuItem{Header=uri.Host+"   "+uri.AbsolutePath,ToolTip="在主窗口打开分享页，关闭当前搜索页"};
+    var item=new MenuItem{Header=uri.Host+"   "+uri.AbsolutePath,ToolTip="在主窗口预览，按 Esc 返回当前页"};
     item.Click+=async(s,e)=>{
      if(sharePage!=page||page.CoreWebView2.Source!=source)return;
      var target=AddressEntry(url,false);
      if(target==null||target.ShareLink==null)return;
-     CloseSharePreview();
+     HoldShareOrigin();
      await OpenSharePreview(target,fixture);
     };
     menu.Items.Add(item);
@@ -201,7 +201,8 @@ partial class TV {
    button.ContextMenu=menu;menu.IsOpen=true;
   }catch(Exception){if(sharePage==page)message.Text="未能读取当前页面，请等加载完成后重试。";}
  }
- async Task CheckSeed(bool online,bool wogg=false){
+ async Task CheckSeed(bool online,bool wogg=false,bool findFilm=false){
+  if(findFilm){ChangeTab(true);await WaitShelf();}
   string name=wogg?"玩偶":"聚剧";
   if(wogg){
    var row=new D{{"key","玩偶"},{"type",3},{"api","csp_WoGGGuard"}};
@@ -256,14 +257,17 @@ partial class TV {
     throw new IOException("未显示匹配片目，可能需要网站验证");
    }
    if(!Find<Button>("shareFind").IsVisible||ShareSearchTerm(previewEntry)!=sub.Url)throw new IOException("网页同名影视入口错误");
+   var originalPage=sharePage;
+   await originalPage.ExecuteScriptAsync("document.body.dataset.selection='test'");
    var opened=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-   await SeedMenu(core=>{
+   Action<CoreWebView2> shareFixture=core=>{
     core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
     core.WebResourceRequested+=(s,e)=>{
      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes("<html>Test</html>")),200,"OK","Content-Type: text/html");
     };
     core.NavigationCompleted+=(s,e)=>opened.TrySetResult(e.HttpStatusCode);
-   });
+   };
+   await SeedMenu(shareFixture);
    var button=Find<Button>("seedShares");
    if(button.ContextMenu==null||button.ContextMenu.Items.Count!=2||!button.IsVisible||Find<Button>("shareCopy").IsVisible)throw new IOException("分享识别或菜单状态错误");
    ((MenuItem)button.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -271,9 +275,36 @@ partial class TV {
       sharePage.CoreWebView2.Source!="https://pan.quark.cn/s/demo"||Window.GetWindow(sharePage)!=w||button.IsVisible||
       !Find<Button>("shareCopy").IsVisible||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled)
     throw new IOException("未在原窗口切换到隔离网盘预览");
+   if(shareOrigin!=originalPage||originalPage.IsVisible||!Find<Button>("shareFind").IsVisible||
+      ShareSearchTerm(previewEntry)!="仙逆"||!Find<Button>("shareReturn").Content.ToString().EndsWith(name))
+    throw new IOException("网盘预览没有保留来源");
+   Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(shareOrigin!=null||sharePage!=originalPage||!originalPage.IsVisible||!button.IsVisible||
+      await originalPage.ExecuteScriptAsync("document.body.dataset.selection==='test'")!="true"||
+      Find<Grid>("shareBrowser").Children.Count!=1)throw new IOException("返回来源丢失原页面");
+   opened=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+   await SeedMenu(shareFixture);
+   ((MenuItem)button.ContextMenu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+   if(await Task.WhenAny(opened.Task,Task.Delay(8000))!=opened.Task||opened.Task.Result!=200||
+      new Uri(sharePage.CoreWebView2.Source).Host!="pan.baidu.com"||ShareSearchTerm(previewEntry)!="仙逆"||
+      Find<Button>("shareFind").ToolTip.ToString().Contains("pwd="))throw new IOException("切换备用分享或原片名隔离错误");
+   if(findFilm){
+    Find<Button>("shareFind").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(sharePage!=null||shareOrigin!=null||Find<Grid>("shareBrowser").Children.Count!=0||
+       sub.Url!="仙逆"||sub.Section!=null||parent!=null)throw new IOException("预览同名搜索未释放两页或片名不匹配");
+    for(int n=0;n<160&&sub.Searching;n++)await Task.Delay(100);
+    var film=list.SelectMany(x=>x.Versions??new[]{x}).First(x=>x.Title=="仙逆"&&x.Year=="2023"&&Origin(x)=="光影");
+    Play(film);
+    for(int n=0;n<200&&parent==null;n++)await Task.Delay(100);
+    if(parent==null)throw new IOException("未进入同名片选集");
+    await Watch(list.First(x=>EpisodeKey(x.Title)=="集2"&&Origin(x)=="光影"),true);
+    Back();
+    Log("PASS "+name+"样例切换备用分享后按原片名检索，光影第 2 集主窗口实播");
+    return;
+   }
    CloseSharePreview();
-   if(sharePage!=null||list!=before||!Find<Grid>("libraryView").IsVisible||button.IsVisible)throw new IOException("返回错误");
-   Log("PASS "+name+"入口、同名影视、搜索开关、地址编码、隐私窗口、可见分享筛选、去重、切换到网盘预览和返回（本地样例）");
+   if(shareOrigin!=null||Find<Grid>("shareBrowser").Children.Count!=0||sharePage!=null||list!=before||!Find<Grid>("libraryView").IsVisible||button.IsVisible)throw new IOException("返回错误");
+   Log("PASS "+name+"入口、同名影视、搜索开关、地址编码、隐私窗口、可见分享筛选、去重、夸克返回原详情、换百度分享及双页释放（本地样例）");
   }finally{CloseSharePreview();sub=saved;}
  }
 }

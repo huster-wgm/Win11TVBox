@@ -14,6 +14,29 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  WebView2 sharePage;
  Entry previewEntry;
+ // Only a visible, user-selected link can create this one-level return path.
+ WebView2 shareOrigin;
+ Entry originEntry;
+ string originMessage;
+ void HoldShareOrigin(){
+  var menu=Find<Button>("seedShares");
+  if(menu.ContextMenu!=null)menu.ContextMenu.IsOpen=false;
+  menu.ContextMenu=null;
+  shareOrigin=sharePage;originEntry=previewEntry;
+  originMessage=Find<TextBlock>("shareStatus").Text;
+  shareOrigin.Visibility=Visibility.Collapsed;
+  sharePage=null;previewEntry=null;
+ }
+ void ReturnFromShare(){
+  if(shareOrigin==null){CloseSharePreview();return;}
+  CloseSharePreview(true);
+  sharePage=shareOrigin;previewEntry=originEntry;
+  shareOrigin=null;originEntry=null;
+  sharePage.Visibility=Visibility.Visible;
+  ShareToolbar(previewEntry);
+  Find<Button>("sharePrev").IsEnabled=sharePage.CoreWebView2.CanGoBack;
+  Find<TextBlock>("shareStatus").Text=originMessage;originMessage=null;
+ }
  static string ShareFolder{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox","SharePreview");}}
  internal static bool CanPreviewShare(string url){
   if(String.IsNullOrEmpty(url)||url.Length>2048||!url.StartsWith("https://",StringComparison.Ordinal))return false;
@@ -33,8 +56,9 @@ partial class TV {
  }
  string ShareSearchTerm(Entry entry){
   if(entry==null||entry.ShareLink==null||sub==null)return null;
+  if(entry==previewEntry&&shareOrigin!=null)entry=originEntry;
   if(entry.SeedQuery!=null){
-   if(entry!=previewEntry||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
+   if((entry!=previewEntry&&entry!=originEntry)||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
   }else if(entry.DirectInput||parent==null||!list.Contains(entry)||!CloudResults)return null;
   string term=(sub.Url??"").Trim();
   if(term.Length==0||term.Length>100||Regex.IsMatch(term,@"(?i)://|www\.|magnet:|[\r\n]|提取码|访问码|\?pwd="))return null;
@@ -54,8 +78,9 @@ partial class TV {
  void FindShareVod(Entry selected){
   string term=ShareSearchTerm(selected);
   if(term==null)return;
+  bool fromSeed=selected.SeedQuery!=null||shareOrigin!=null;
   if(sharePage!=null)CloseSharePreview();
-  if(selected.SeedQuery!=null){
+  if(fromSeed){
    sub.Section=null;ShowList(1);return;
   }
   var scroll=ResultsScroll(rows);
@@ -105,7 +130,7 @@ partial class TV {
    e.Handled=true;
    await OpenSharePreview(button.DataContext as Entry);
   }));
-  Find<Button>("shareReturn").Click+=(s,e)=>CloseSharePreview();
+  Find<Button>("shareReturn").Click+=(s,e)=>ReturnFromShare();
   Find<Button>("shareFind").Click+=(s,e)=>FindShareVod(previewEntry);
   Find<Button>("shareCopy").Click+=(s,e)=>CopyShare(previewEntry,Find<TextBlock>("shareStatus"));
   Find<Button>("seedShares").Click+=async(s,e)=>await SeedMenu();
@@ -119,12 +144,18 @@ partial class TV {
     return;
    }
    var saved=previewEntry;
-   CloseSharePreview();
+   CloseSharePreview(shareOrigin!=null);
    await OpenSharePreview(saved);
   };
   w.Closed+=(s,e)=>CloseSharePreview();
  }
- void CloseSharePreview(){
+ void CloseSharePreview(bool keepOrigin=false){
+  if(!keepOrigin&&shareOrigin!=null){
+   var hidden=shareOrigin;
+   shareOrigin=null;originEntry=null;originMessage=null;
+   Find<Grid>("shareBrowser").Children.Remove(hidden);
+   hidden.Dispose();
+  }
   var page=sharePage;
   if(page==null)return;
   sharePage=null;previewEntry=null;
@@ -136,6 +167,7 @@ partial class TV {
   Find<Button>("shareCopy").Visibility=Visibility.Visible;
   Find<Grid>("shareBrowser").Children.Remove(page);
   page.Dispose();
+  if(keepOrigin)return;
   Find<Grid>("shareView").Visibility=Visibility.Collapsed;
   Find<Grid>("libraryView").Visibility=Visibility.Visible;
   Find<TextBlock>("shareProvider").Text="";
@@ -240,6 +272,21 @@ partial class TV {
    Find<TextBlock>("heading").Text=originalHeading;Filter();Adjust();
   }
  }
+ void ShareToolbar(Entry entry){
+  bool seed=entry.SeedQuery!=null;
+  string provider=entry.WoggWeb?"玩偶":"聚剧";
+  var back=Find<Button>("shareReturn");
+  back.Content=shareOrigin==null?"‹  返回列表":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
+  back.ToolTip=shareOrigin==null?"返回列表 (Esc)":"返回影片详情，选择其他分享 (Esc)";
+  Find<TextBlock>("shareProvider").Text=(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
+  Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
+  var find=Find<Button>("shareFind");
+  var term=ShareSearchTerm(entry);
+  find.Visibility=term==null?Visibility.Collapsed:Visibility.Visible;
+  find.ToolTip=term==null?null:"用原检索词「"+term+"」搜索已启用的点播源，不发送分享链接";
+  Find<Button>("shareCopy").Visibility=seed?Visibility.Collapsed:Visibility.Visible;
+  back.Focus();
+ }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
   if(sharePage!=null||activeDeck!=null||entry==null)return;
   bool seed=entry.SeedQuery!=null;
@@ -255,15 +302,9 @@ partial class TV {
   Find<Grid>("libraryView").Visibility=Visibility.Collapsed;
   Find<Grid>("shareView").Visibility=Visibility.Visible;
   Find<Grid>("shareBrowser").Children.Add(page);
-  Find<TextBlock>("shareProvider").Text=(seed?provider+"   ·   ":"网盘预览   ·   ")+address.IdnHost;
-  Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
-  var find=Find<Button>("shareFind");
-  find.Visibility=ShareSearchTerm(entry)==null?Visibility.Collapsed:Visibility.Visible;
-  find.ToolTip=find.Visibility==Visibility.Visible?"用原检索词「"+sub.Url+"」搜索已启用的点播源，不发送分享链接":null;
-  Find<Button>("shareCopy").Visibility=seed?Visibility.Collapsed:Visibility.Visible;
+  ShareToolbar(entry);
   prev.IsEnabled=false;
   message.Text=seed?"正在打开"+provider+"…":"正在打开网盘官网…";
-  Find<Button>("shareReturn").Focus();
   try{
    var env=await CoreWebView2Environment.CreateAsync(null,ShareFolder);
    if(sharePage!=page)return;
@@ -282,9 +323,9 @@ partial class TV {
    core.Settings.IsPasswordAutosaveEnabled=false;
    core.Settings.IsGeneralAutofillEnabled=false;
    core.Settings.IsStatusBarEnabled=false;
-   core.DownloadStarting+=(s,e)=>{e.Cancel=true;message.Text="预览不下载文件，可复制链接。";};
+   core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="预览不下载文件，可复制链接。";};
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
-   core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;message.Text="已阻止打开外部应用。";};
+   core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="已阻止打开外部应用。";};
    core.NavigationStarting+=(s,e)=>{
     if(page!=sharePage){e.Cancel=true;return;}
     if(seed){var button=Find<Button>("seedShares");if(button.ContextMenu!=null)button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
@@ -292,7 +333,7 @@ partial class TV {
     else message.Text=seed?"正在加载"+provider+"…":"正在加载分享页…";
    };
    core.NewWindowRequested+=(s,e)=>{
-    e.Handled=true;
+    e.Handled=true;if(page!=sharePage)return;
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
     else message.Text=seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
