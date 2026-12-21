@@ -93,7 +93,11 @@ partial class TV {
     case 5:if(e.Token==2)return e.Error<0?"comments-error":"comments-ready";if(e.Token==1)Check(e.Error,"打开媒体");break;
     case 7:
      int reason=Marshal.ReadInt32(e.Data);
-     if(reason==4)return "error";
+     if(reason==4){
+      int code=Marshal.ReadInt32(e.Data,4);
+      value=Marshal.PtrToStringAnsi(mpv_error_string(code));
+      return "error";
+     }
      if(reason==0)return "eof";
      break;
     case 22:

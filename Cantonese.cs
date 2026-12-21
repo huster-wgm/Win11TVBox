@@ -207,7 +207,7 @@ partial class TV {
       if(!started||waitingForVideo){
        started=true;waitingForVideo=false;
        Send("set","volume",volume.Value);Send("set","mute",muted);Send("set","speed",rates[rate]);
-       player.web.CoreWebView2.IsMuted=testingDeck||choosingPd;
+       player.web.CoreWebView2.IsMuted=testingDeck;
       }
       if(!testingDeck||!simulatePreviewStall)pos=Convert.ToDouble(state["pos"]);
       length=Convert.ToDouble(state["length"]);
