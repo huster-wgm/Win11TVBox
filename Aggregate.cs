@@ -250,7 +250,7 @@ partial class TV {
   if(alternatives.Length==0)return null;
   status.Text="正在其他直播列表查找 "+first.Title;
   var jobs=alternatives.Select(s=>new Func<CancellationToken,Task<List<Entry>>>(async stop=>{
-   var bytes=await Get(s.Url,s.UA,stop);
+   var bytes=await Get(s.Url,s.UA,stop,s.Referer);
    stop.ThrowIfCancellationRequested();
    return Playlist(System.Text.Encoding.UTF8.GetString(bytes),s).Where(e=>SameStation(first,e)).ToList();
   }));
@@ -268,7 +268,7 @@ partial class TV {
   var tried=new HashSet<string>();int count=0;
   Func<Entry,Task<bool>> attempt=async candidate=>{
    if(cancel())throw new OperationCanceledException();
-   if(!tried.Add(Origin(candidate)+"|"+candidate.Label+"|"+(candidate.PlayId??candidate.LibPath??candidate.Url)))return false;
+   if(!tried.Add(Origin(candidate)+"|"+candidate.Label+"|"+(candidate.PlayId??candidate.LibPath??candidate.Url)+(candidate.Label=="LIVE"?"\n"+candidate.UA+"\n"+candidate.Referer:"")))return false;
    count++;
    status.Text=(count==1?"正在打开 ":"播放失败，正在切换到 ")+Origin(candidate)+"   "+candidate.Title;
    try{await open(candidate);return true;}

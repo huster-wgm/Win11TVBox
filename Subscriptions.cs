@@ -261,7 +261,7 @@ partial class TV {
   uri.Query=String.Join("&",keep.Concat(new[]{query}));
   await feedSlots.WaitAsync(stop).ConfigureAwait(false);
   try{
-   var bytes=await Get(uri.Uri.AbsoluteUri,"Mozilla/5.0",stop).ConfigureAwait(false);
+   var bytes=await Get(uri.Uri.AbsoluteUri,site.Agent??"Mozilla/5.0",stop,site.Referer).ConfigureAwait(false);
    var text=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\n','\r','\t');
    return text.StartsWith("<")?XmlFeed(text):Json(text);
   }finally{feedSlots.Release();}
@@ -279,6 +279,7 @@ partial class TV {
   return films;
  }
  static bool FeedMedia(string url){
+  url=url.Split('|')[0].Trim();
   return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
  }
  static async Task<List<Entry>> FeedEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
@@ -287,12 +288,19 @@ partial class TV {
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
   return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();
  }
- static async Task<string> FeedStream(Entry ep){
-  if(ep.Site.Format!="4"&&FeedMedia(ep.PlayId))return ep.PlayId;
+ static string FeedPlayback(D data,PlaybackHeaders headers){
+  if(Read(data,"parse","0")!="0"||Read(data,"jx","0")!="0")throw new IOException("此线路要求额外解析");
+  headers.Fields(data);
+  string url=headers.MediaPath(Read(data,"url"));
+  if(!Media(url))throw new IOException("该线路未提供可直接播放的媒体地址");
+  return url;
+ }
+ static async Task<string> FeedStream(Entry ep,PlaybackHeaders headers){
+  headers.Agent=ep.Site.Agent??headers.Agent;headers.Referer=ep.Site.Referer??headers.Referer;
+  if(ep.Site.Format!="4"&&FeedMedia(ep.PlayId))return headers.MediaPath(ep.PlayId);
   if(ep.Site.Format=="4"){
    var data=await QueryFeed(ep.Site,"play="+Uri.EscapeDataString(ep.PlayId)+"&flag="+Uri.EscapeDataString(ep.Label));
-   string url=Read(data,"url");
-   if(Read(data,"parse","0")=="0"&&Read(data,"jx","0")=="0"&&Media(url))return url;
+   return FeedPlayback(data,headers);
   }
   throw new IOException("该线路未提供可直接播放的媒体地址");
  }

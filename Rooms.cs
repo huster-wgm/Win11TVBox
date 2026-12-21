@@ -40,7 +40,7 @@ partial class TV {
     nav.SelectedItem=src;await WaitShelf();
     var relay=list.Where(x=>x.RelayUrl!=null).ToList();
     var targets=relay.Count==0?list:relay;
-    Log(src.Caption+" 总计 "+list.Count+" 轮播 "+relay.Count);
+    Log(src.Caption+" 总计 "+list.Count+" 轮播 "+relay.Count+" 声明 Referer "+list.Count(x=>x.Referer!=null));
     if(!IsLive||section!=src||liveQueue==null||!liveQueue.Contains(targets[0]))throw new Exception("直播队列不一致");
     if(relay.Count>0){
      if(relay.Count>list.Count/2){

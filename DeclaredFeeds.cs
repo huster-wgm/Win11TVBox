@@ -73,6 +73,8 @@ partial class TV {
   for(int n=2;!used.Add(label);n++)label=name+" ("+n+")";
   var item=new Catalog{Key=FileKey(type+"|"+link),Name=label,Api=link,Format=type,
    Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+  var headers=new PlaybackHeaders();
+  headers.Fields(site);item.Agent=headers.Agent;item.Referer=headers.Referer;
   plan.Feeds.Add(item);
   return (type=="0"?"XML":type=="1"?"JSON":"T4")+" 接口 · "+(item.Searchable?(item.Changeable?"搜索和换源":"仅搜索"):"仅浏览");
  }

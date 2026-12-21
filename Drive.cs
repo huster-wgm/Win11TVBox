@@ -82,7 +82,10 @@ partial class TV {
   ShowList(1);
  }
  static void WriteTestVideo(string file){
-  using(var output=new BinaryWriter(new FileStream(file,FileMode.CreateNew,FileAccess.Write))){
+  using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write))WriteTestVideo(stream);
+ }
+ static void WriteTestVideo(Stream stream){
+  using(var output=new BinaryWriter(stream,Encoding.ASCII,true)){
    output.Write(Encoding.ASCII.GetBytes("YUV4MPEG2 W160 H90 F10:1 Ip A1:1 C420jpeg\n"));
    var frame=Enumerable.Repeat((byte)128,160*90*3/2).ToArray();
    for(int i=0;i<320;i++){

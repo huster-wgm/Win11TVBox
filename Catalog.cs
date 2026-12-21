@@ -79,7 +79,8 @@ partial class TV {
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
-    if(name=="直播换源"){await CheckStations();continue;}
+    if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
+    if(name=="播放请求"){await CheckPlaybackHeaders();continue;}
     if(name=="媒体错误"){await CheckMediaErrors();continue;}
     if(name=="配置缓存"){await CheckCachedConfig();continue;}
     if(name=="配置"){await CheckSettings();continue;}
@@ -113,9 +114,22 @@ partial class TV {
     }
     if(name=="直播间导航"){await CheckRoomNavigation();continue;}
     if(name==AllLive||name==Huya||name==Douyu){await CheckRooms(name);continue;}
-    if(name=="直播"){
-     list=await Load(sources.First(x=>x.Category==null),1);
-     await Watch(list.First(),true);continue;
+    if(name=="直播"||name=="直播换源"){
+     if(fields.Length==2){
+      var channel=fields[1].Split(new[]{'/'},2);
+      if(channel.Length!=2)throw new Exception("请指定列表名/频道名");
+      var feed=sources.First(x=>x.Category==null&&x.Room==null&&x.Caption==channel[0]);
+      list=await Load(feed,1);
+      var station=list.First(x=>x.Title==channel[1]);
+      Log(feed.Caption+" "+station.Title+" 声明 Referer "+(station.Referer!=null?"是":"否"));
+      var deck=new Deck(this,station,true);
+      try{await deck.Start(true,name=="直播换源");}
+      finally{deck.Close();}
+     }else{
+      list=await Load(sources.First(x=>x.Category==null),1);
+      await Watch(list.First(),true);
+     }
+     continue;
     }
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
     Log(name+" Windows C#");

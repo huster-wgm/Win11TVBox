@@ -380,11 +380,12 @@ partial class TV {
     if(test)Log(name+" 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
-   string url=ep.LocalFile!=null?ep.LocalFile:roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   var headers=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
+   string url=ep.LocalFile!=null?ep.LocalFile:roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
-   string agent=ep.UA;
+   string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
+   string agent=headers.Agent;
    if(ep.RelayUrl!=null){
     if(roomUrl==ep.RelayUrl)referer=null;
     else{
@@ -397,7 +398,11 @@ partial class TV {
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   if(await Task.WhenAny(playback,reading,Task.Delay(ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??(audioOnly?"音频加载超时，请重试":"无法加载视频，请尝试其他线路"));}
+   int timeout=ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
+   var finished=await Task.WhenAny(playback,reading,Task.Delay(timeout));
+   if(closed||run!=generation)return;
+   // The event reader and its completion source can finish on the same dispatcher turn.
+   if(!playback.IsCompleted)throw new Exception(streamError??(finished==reading?"媒体在播放前已结束":audioOnly?"音频加载超时，请重试":"视频加载超时，请尝试其他线路"));
    await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
    EnableComments(ep);
   }

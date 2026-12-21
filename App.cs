@@ -22,7 +22,7 @@ public class Entry {
  internal Source PlaylistSource;
  internal Entry IndexMatch;
  public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
- internal string RelayUrl,SharePath;
+ internal string RelayUrl,SharePath,Referer;
  public string ChannelCaption{get{return RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  public string ChannelGroup{get;set;} public string Number{get;set;}
@@ -57,6 +57,7 @@ public class Catalog {
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
  internal bool Wogg,ClassicSearch;
+ internal string Agent,Referer;
  public DateTime PanUntil;
  public List<Entry> PanHits;
 }
@@ -72,7 +73,7 @@ class Source {
  internal readonly Dictionary<string,string> BiliChoice=new Dictionary<string,string>();
  public bool ListenMore,MoreLessons,MoreMdd,MoreShares,MoreWasu;
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
- public Catalog Site; public string Name,Url,UA,Category,Section;
+ public Catalog Site; public string Name,Url,UA,Category,Section,Referer;
  public string Caption{get{return Site!=null?Site.Name:Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
  public override string ToString(){return Name;}
 }
@@ -81,10 +82,11 @@ partial class TV {
  const string mobile="Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1";
  const string home="https://www.tuxiaobei.com";
  static HttpClient http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}){Timeout=TimeSpan.FromSeconds(16),MaxResponseContentBufferSize=8000000};
- static async Task<byte[]> Get(string url,string ua=mobile,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
+ static async Task<byte[]> Get(string url,string ua=mobile,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken),string referer=null){
   using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
-   req.Headers.Add("User-Agent",ua);
+   if(!req.Headers.UserAgent.TryParseAdd(ua))req.Headers.UserAgent.ParseAdd("Mozilla/5.0");
    if(url.StartsWith(LiveApi))req.Headers.Referrer=new Uri("https://live.bilibili.com/");
+   else if(referer!=null)req.Headers.Referrer=new Uri(referer);
    using(var res=await http.SendAsync(req,stop)){res.EnsureSuccessStatusCode();return await res.Content.ReadAsByteArrayAsync();}
   }
  }
@@ -103,8 +105,9 @@ partial class TV {
   var sites=Items(obj,"sites").ToList();
   sources.Clear();
   foreach(D live in Items(obj,"lives")){
-   string url=Direct(AbsoluteUrl(configUrl,Read(live,"url"))),ua=Read(live,"ua","Mozilla/5.0");
-   if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=Regex.IsMatch(ua,@"^[\w./-]{1,90}$")?ua:"Mozilla/5.0"});
+   string url=Direct(AbsoluteUrl(configUrl,Read(live,"url")));
+   var headers=new PlaybackHeaders{Agent="Mozilla/5.0"};headers.Fields(live);
+   if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=headers.Agent,Referer=headers.Referer});
   }
   foreach(var item in sites.Where(x=>RoomRule(x)!=null).GroupBy(RoomRule).Select(g=>g.First())){
    string name=RoomRule(item);
@@ -133,7 +136,9 @@ partial class TV {
   if(e.Url.StartsWith("https://cdn.jsdelivr.net/gh/feiyang666999/testvideo/",StringComparison.Ordinal))return 20;
   var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
  static List<Entry> Playlist(string text,Source src){
-  var result=new List<Entry>();string group="",title="",ua=src.UA,logo=null;
+  var result=new List<Entry>();string group="",title="",logo=null;
+  var defaults=new PlaybackHeaders{Agent=src.UA,Referer=src.Referer};
+  var headers=defaults.Copy();
   var seen=new HashSet<string>();
   foreach(var line in text.Split('\n')){
    string s=line.Trim().TrimStart('\uFEFF');
@@ -146,19 +151,24 @@ partial class TV {
      if(!quoted&&s[i]==','){split=i;break;}
     }
     title=split<0?"":s.Substring(split+1).Trim();group=Regex.Match(s,"group-title=\"([^\"]+)").Groups[1].Value;
-    var a=Regex.Match(s,"http-user-agent=\"([\\w./-]+)\"");ua=a.Success?a.Groups[1].Value:src.UA;continue;
+    headers=defaults.Copy();headers.Attributes(split<0?s:s.Substring(0,split));continue;
+   }
+   if(s.StartsWith("#EXTVLCOPT:",StringComparison.OrdinalIgnoreCase)){
+    headers.Pair(s.Substring(11));continue;
    }
    if(s.StartsWith("#")||s=="")continue;
    int comma=s.IndexOf(',');
    if(comma>0&&!s.StartsWith("http")){title=s.Substring(0,comma);s=s.Substring(comma+1).Trim();logo=null;if(s=="#genre#"){group=title;continue;}}
    foreach(var raw in s.Split('#')){
-    string url=raw.Split('$','|')[0].Trim();
-    if(group=="列表更新时间"||!Media(url)||!seen.Add(url))continue;
+    var route=headers.Copy();
+    string url=route.MediaPath(raw.Split('$')[0]);
+    if(group=="列表更新时间"||!Media(url)||!seen.Add(url+"\n"+route.Agent+"\n"+route.Referer))continue;
     Uri u=new Uri(url);
-    var item=new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=ua};
+    var item=new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=route.Agent,Referer=route.Referer};
     IdentifyRelay(item);
     result.Add(item);
    }
+   headers=defaults.Copy();
   }
   var sorted=result.OrderBy(Rank).ToList();
   for(int i=0;i<sorted.Count;i++)sorted[i].Number=(i+1).ToString("D3");
@@ -171,7 +181,7 @@ partial class TV {
   if(src.Category!=null&&src.Category.StartsWith("catalog"))return await NativePage(src,p);
   if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));
   if(src.Category=="pg"||src.Category=="bv"||src.Category=="search")return await Catalog(src,p);
-  if(src.Category==null)return Playlist(Encoding.UTF8.GetString(await Get(src.Url,src.UA)),src);
+  if(src.Category==null)return Playlist(Encoding.UTF8.GetString(await Get(src.Url,src.UA,referer:src.Referer)),src);
   string s=Encoding.UTF8.GetString(await Get(home+"/list/mip-data?typeId="+src.Category+"&page="+p+"&callback="));
   D data=(D)Json(s.Substring(s.IndexOf('{'),s.LastIndexOf('}')-s.IndexOf('{')+1))["data"];
   return ((System.Collections.IEnumerable)data["items"]).Cast<D>().Select(x=>new Entry{Title=Read(x,"name"),Id=Read(x,"video_id"),Label="点播",Detail=Read(x,"duration_string")+"    ·    "+Read(x,"play_num")+" 次播放",Image=Read(x,"image").StartsWith("https://resource-cdn.tuxiaobei.com/")?Read(x,"image"):null,UA=mobile}).ToList();
