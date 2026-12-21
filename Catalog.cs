@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(Wasu(site))return WasuHint;
   if(Jianpian(site))return "荐片  ·  选择节目和线路，仅显示可直接播放的 HLS 分集";
   if(IsMdd(site))return MddHint;
   if(site.Key==SixKey)return "新6V  ·  选择节目查看资源链接，点击链接行即可复制。";
@@ -64,6 +65,8 @@ partial class TV {
    try{
     if(name=="我的云盘"){await CheckDrive();continue;}
     if(name=="荐片换源"){await CheckJp();continue;}
+    if(name=="华数换源"){await CheckWasuRoute();continue;}
+    if(name=="华数"){await CheckWasu();continue;}
     if(name=="粤迷"){await CheckMdd();continue;}
     if(name=="厂长片目"){await CheckCz();continue;}
     if(name=="急救教学"){await CheckLessons();continue;}

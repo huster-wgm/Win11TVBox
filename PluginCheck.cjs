@@ -77,16 +77,18 @@ async function checkSports(host,categories){
 }
 async function probe(s){
  if(Number(s.type)===3&&s.api==='csp_XPathGuard'&&s.key==='cc'&&s.name==='请勿信视频中任何广告'&&!('ext' in s))return '订阅提示 · 不参与播放';
+ const wasu=['csp_Huashu','csp_HuashuGuard'].includes(s.api);
  const mdd=['csp_MaiDuiDui','csp_MaiDuiDuiGuard'].includes(s.api);
  const drive=['csp_MyDrive','csp_MyDriveGuard'].includes(s.api);
  const lesson=['csp_FirstAid','csp_FirstAidGuard'].includes(s.api);
- if(Number(s.type)===3&&(mdd||drive||lesson||['csp_DouDou','csp_DouDouGuard'].includes(s.api))){
+ if(Number(s.type)===3&&(wasu||mdd||drive||lesson||['csp_DouDou','csp_DouDouGuard'].includes(s.api))){
   return new Promise(resolve=>{
-   const child=spawn(client,[mdd?'--probe-mdd':drive?'--probe-drive':lesson?'--probe-lessons':'--probe-shelf'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,[wasu?'--probe-wasu':mdd?'--probe-mdd':drive?'--probe-drive':lesson?'--probe-lessons':'--probe-shelf'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),180000);
-   child.on('error',()=>resolve(mdd?'官网试看检查未启动':drive?'目录检查未启动':lesson?'教学检查未启动':'片单检查未启动'));
+   child.on('error',()=>resolve(wasu?'华数检查未启动':mdd?'官网试看检查未启动':drive?'目录检查未启动':lesson?'教学检查未启动':'片单检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
+    if(wasu)return resolve(code===0?'公开替代 · 华数 TV 官网，分类、翻页、搜索、免费分集筛选、主窗口第 2 集实播和返回通过':'华数官网检查未通过，查看 check.log');
     if(mdd)return resolve(code===0?'埋堆堆 · 分类、翻页、统一搜索、选集、主窗口官网试看和返回通过，不参与换源':'埋堆堆官网试看未通过，查看 check.log');
     if(drive)return resolve(code===0?'Windows 目录模式 · 本机样片筛选及主窗口实播通过，未验证网盘登录或云端同步':'Windows 目录模式检查失败');
     if(lesson)return resolve(code===0?'公开替代 · 有来医生及深圳市卫健委教学和宣传视频，分类、翻页、主窗口实播和返回通过':'公开替代片库检查未通过，查看 check.log');

@@ -184,6 +184,11 @@ partial class TV {
     plan.Notices++;
     reason="订阅提示 · 不参与播放";
    }
+   else if(type=="3"&&(api=="csp_HuashuGuard"||api=="csp_Huashu")&&ConfigName(address)=="饭太硬"){
+    if(used.Add("花生 · 华数"))plan.Resources.Add(new Catalog{Key="wasu",Name="花生 · 华数",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
+    plan.Alternatives++;
+    reason="公开替代 · 华数 TV 官网免费分集";
+   }
    else if(type=="3"&&(api=="csp_FirstAidGuard"||api=="csp_FirstAid")){
     if(used.Add("急救教学"))plan.Resources.Add(new Catalog{Key="sz-aid",Name="急救教学",Searchable=false,Changeable=false});
     plan.Alternatives++;
