@@ -19,7 +19,7 @@ partial class TV {
   var conf=Json(CachedText(FileKey(configUrl),1440)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
   var actual=Scan(configUrl,rows);
-  Log("配置 "+rows.Count+" 原生映射 "+(actual.Mapped-actual.Plugins.Count)+" 插件 "+actual.Plugins.Count+" 标准 "+actual.Feeds.Count+" 未适配 "+actual.Unsupported);
+  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 未适配 "+actual.Unsupported);
   foreach(var text in actual.Details)Log(text);
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
@@ -62,7 +62,6 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public List<Catalog> Plugins=new List<Catalog>();
   public int Mapped,Unsupported;
  }
  static ImportPlan Scan(string address,List<D> sites){
@@ -116,13 +115,11 @@ partial class TV {
      reason="原生片库 · "+label+(web.Searchable?(web.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
     }else reason="重复片源，已合并";
    }
-   else if(type=="3"&&profiles.TryGetValue(api,out rule)&&ConfigName(address)=="饭太硬"&&HasPluginRuntime()){
-    string id=api.Substring(4,api.Length-9).ToLowerInvariant();
-    if(used.Add(rule)){
-     var plugin=new Catalog{Key="plugin-"+id,Name=rule,Plugin=id,Searchable=id!="yueting"&&Read(site,"searchable","1")!="0",Changeable=id!="yueting"&&Read(site,"changeable","1")=="1"};
-     plan.Plugins.Add(plugin);
-     reason="Windows 插件 · "+rule+(plugin.Searchable?(plugin.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
-    }else reason="重复插件，已合并";
+   else if(type=="3"&&api=="csp_YueTingGuard"&&ConfigName(address)=="饭太硬"){
+    if(used.Add("有声小说")){
+     plan.Resources.Add(new Catalog{Key=ListenKey,Name="有声小说",Searchable=false,Changeable=false});
+     reason="有声小说 · 听友 FM · 仅浏览和收听";
+    }else reason="重复片源，已合并";
    }
    if(reason!=null)plan.Mapped++;
    else if(type=="0"||type=="1"||type=="4"){

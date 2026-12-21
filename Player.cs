@@ -13,7 +13,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  Deck activeDeck;
- class Deck {
+ partial class Deck {
   DockPanel view;
   Grid library;
   string previousTitle,previousStatus;
@@ -38,7 +38,7 @@ partial class TV {
   WindowState state;
   T Get<T>(string id)where T:class{return (T)view.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
-   testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
+   testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&(Listening(ep.Site)||x.Label==ep.Label)&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
@@ -117,6 +117,7 @@ partial class TV {
    else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=style;win.ResizeMode=resize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
   void Send(params object[] cmd){
+   if(bookPlayer!=null){audioCommands.Add(cmd);return;}
    if(engine==null)return;
    try{engine.Send(cmd);}
    catch(InvalidOperationException ex){
@@ -126,6 +127,7 @@ partial class TV {
   }
   void Stop(){
    if(opened!=null)opened.TrySetCanceled();
+   if(bookPlayer!=null){bookPlayer.Close();bookPlayer=null;audioCommands.Clear();}
    if(engine!=null){engine.Dispose();engine=null;}
   }
   static string Stamp(double value){return TimeSpan.FromSeconds(Math.Max(0,value)).ToString(@"hh\:mm\:ss");}
@@ -179,7 +181,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&!initial.DirectInput&&(initial.Site==null||initial.Site.Plugin!="yueting")&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -220,7 +222,7 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep,string roomUrl=null){
    bool test=testingDeck;int run=++generation;Stop();
-   audioOnly=ep.Site!=null&&ep.Site.Plugin=="yueting"||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
+   audioOnly=Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    if(audioOnly){
     if(panel.Controls.Count==0)panel.Controls.Add(new System.Windows.Forms.Label{
      Dock=System.Windows.Forms.DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
@@ -237,7 +239,21 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   string url=roomUrl!=null?roomUrl:ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Plugin!=null?await PluginStream(ep):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   if(Listening(ep.Site)){
+    bookPlayer=new SiteParser(tv);
+    await StartListening(bookPlayer,ep,()=>closed||generation!=run);
+    if(closed||run!=generation)return;
+    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var audio=opened.Task;
+    var monitor=ReadAudio(bookPlayer,run);
+    await Task.WhenAny(audio,monitor,Task.Delay(20000));
+    if(closed||run!=generation)return;
+    if(!audio.IsCompleted)throw new Exception("听友 FM 音频加载超时");
+    await audio;
+    if(test)Log("听友 FM 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
+    return;
+   }
+   string url=roomUrl!=null?roomUrl:ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
@@ -246,7 +262,7 @@ partial class TV {
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   if(await Task.WhenAny(playback,reading,Task.Delay(ep.Room!=null?9000:tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
+   if(await Task.WhenAny(playback,reading,Task.Delay(ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??(audioOnly?"音频加载超时，请重试":"无法加载视频，请尝试其他线路"));}
    await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
   }
   async Task VerifyControls(Entry ep){
@@ -256,7 +272,15 @@ partial class TV {
     ShowQueue();await Task.Delay(180);
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log("mpv "+ep.Label+" "+width+"x"+height+" "+Stamp(length)+" position="+pos);
+    Log((bookPlayer!=null?"听书 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    if(bookPlayer!=null){
+     Send("set","mute",true);await WaitFor(()=>muted,3000,"mute");
+     Send("set","mute",false);await WaitFor(()=>!muted,3000,"unmute");
+     Send("set","speed",1.5);Send("set","volume",35);
+     await WaitFor(()=>Math.Abs(bookSpeed-1.5)<.01&&Math.Abs(bookVolume-.35)<.01,4000,"speed/volume");
+     Send("set","speed",1.0);Send("set","volume",volume.Value);
+     Log("PASS 听书静音、音量和倍速");
+    }
     Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
     Send("seek",25,"absolute");

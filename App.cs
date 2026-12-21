@@ -33,6 +33,8 @@ public class Entry {
  public System.Collections.Generic.Dictionary<string,object> NativeRow;
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions,PanShares;
+ public string ListenCredit;
+ public int ListenPageNumber,ListenNumber;
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
@@ -42,13 +44,14 @@ public class Entry {
 }
 public class Catalog {
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
- public string Key, Name, Api, Format, Plugin;
+ public string Key, Name, Api, Format;
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
  public DateTime PanUntil;
  public List<Entry> PanHits;
 }
 class Source {
+ public bool ListenMore;
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
  public Catalog Site; public string Name,Url,UA,Category,Section;
  public string Caption{get{return Site!=null?Site.Name:Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
@@ -177,7 +180,7 @@ partial class TV {
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
-  if(homePage&&!bypassHome){
+  if(homePage&&!bypassHome&&!Listening(src.Site)){
    var snapshot=CachedHome(src.Site);
    if(snapshot!=null){
     loading=false;list=snapshot;ReadSections(src);
@@ -187,8 +190,8 @@ partial class TV {
    }
   }
   bypassHome=false;
-  status.Text=OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
-  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=data.Count>0;
+  status.Text=Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
+  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);if(!Listening(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Listening(src.Site)?src.ListenMore:data.Count>0;
    status.Text=InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
@@ -299,7 +302,8 @@ partial class TV {
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
   bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
-  if(probeRoom||probeVod)Environment.ExitCode=1;
+  bool probeAudio=args.Length==1&&args[0]=="--probe-listen";
+  if(probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
     Environment.ExitCode=1;
@@ -313,17 +317,17 @@ partial class TV {
    if(args.Length==1&&args[0]=="--probe-six"){Environment.ExitCode=ProbeSix().GetAwaiter().GetResult();return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
    tv.w.Loaded+=async(s,e)=>{
-    if(probeRoom||probeVod){
+    if(probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeRoom)await tv.CheckRooms(args[1]);else await tv.ProbeWebVod(args[1]);
+      if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}
      app.Shutdown();return;
     }
     if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
-   if (probeRoom||probeVod||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
+   if (probeRoom||probeVod||probeAudio||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
    app.MainWindow=tv.w;app.Run(tv.w);
   }catch(Exception ex){Log(ex.ToString());}
  }

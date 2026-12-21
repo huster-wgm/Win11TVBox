@@ -9,8 +9,8 @@ partial class TV {
 
  static string CatalogHint(Catalog site){
   if(site.Key==SixKey)return "新6V  ·  选择节目查看资源链接，点击链接行即可复制。";
+  if(Listening(site))return "听友 FM   ·   点击专辑选择章节";
   if(IsWebVod(site))return site.Name+"  ·  Windows 原生检索和选集";
-  if(site.Plugin!=null)return site.Name+"  ·  Windows 插件";
   if(site.Api!=null)return site.Name+"  ·  订阅片库";
   if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
   return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
@@ -18,8 +18,8 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  cloudSites=plan.Plugins.Concat(plan.Resources).Where(x=>x.Cloud&&x.Searchable).ToArray();
-  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Resources.Where(x=>x.PanRoot==null)).Concat(plan.Feeds))
+  cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable).ToArray();
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null)).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -56,6 +56,7 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="批量"){await CheckImport();continue;}
     if(name=="配置"){await CheckSettings();continue;}
@@ -85,7 +86,7 @@ partial class TV {
      await Watch(list.First(),true);continue;
     }
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
-    Log(name+(src.Site.Plugin==null?" Windows C#":" Windows 插件"));
+    Log(name+" Windows C#");
     if(fields.Length==2){
      var timer=Stopwatch.StartNew();
      var hits=await NativePage(new Source{Site=src.Site,Category="catalogSearch",Url=fields[1]},1);

@@ -117,6 +117,7 @@ partial class TV {
   }
   if(EpisodeGrid){
    if(versions!=null&&versions.Length>1){
+    // Only grouped titles have multiple providers.
     var select=new Button{Content=Origin(list.First())+"  ▾",ToolTip="选择同名来源",Background=selected,Margin=new Thickness(0,0,8,0)};
     select.Click+=(s,e)=>{
      var menu=new ContextMenu{PlacementTarget=select,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
@@ -129,7 +130,8 @@ partial class TV {
     strip.Children.Add(select);
    }
    var lines=list.Select(x=>x.Label).Distinct().ToList();
-   var route=new Button{Content="播放线路    "+line+"  ▾",Background=selected,ToolTip="切换线路"};
+   bool audio=Listening(list.First().Site);
+   var route=new Button{Content=(audio?"章节    ":"播放线路    ")+line+"  ▾",Background=selected,ToolTip=audio?"切换章节范围":"切换线路"};
    route.Click+=(s,e)=>{
     var menu=new ContextMenu{PlacementTarget=route,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
     foreach(var name in lines){

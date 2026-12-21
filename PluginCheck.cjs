@@ -1,12 +1,13 @@
 'use strict';
 // Offline inventory, then bounded online probes of recognized adapters only.
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
+const native=path.join(__dirname,'..','native'),client=path.join(native,'WinTVBox.exe');
 const {open}=require('./plugins/PluginHost.cjs');
 const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
 const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
 const groups={
  '点播':'jpys jpj newcz jumitv appgz fy',
- '直播或音频':'doubao livegz yueting',
+ '直播或音频':'doubao livegz',
  '网盘或资源':'seedhub szps kkss uuss'
 };
 function decode(p,audio=false){
@@ -15,7 +16,7 @@ function decode(p,audio=false){
  return new Promise((resolve,reject)=>{
   const agent=p.header?.['User-Agent'];
   const ua=typeof agent==='string'&&/^[\x20-\x7e]{1,512}$/.test(agent)?agent:'';
-  const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-media',audio?'audio':'video'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
+  const child=spawn(client,['--probe-media',audio?'audio':'video'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
   const timer=setTimeout(()=>child.kill(),18000);
   child.stdin.on('error',()=>reject(Error('mpv_error')));
   child.stdin.end(Buffer.from(JSON.stringify({url:u.href,ua})).toString('base64')+'\n');
@@ -54,10 +55,21 @@ async function checkSports(host,categories){
  return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
 }
 async function probe(s){
+ if(s.api==='csp_YueTingGuard'){
+  return new Promise(resolve=>{
+   const child=spawn(client,['--probe-listen'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),160000);
+   child.on('error',()=>resolve('听书检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'原生听书 · 最新、翻页、评书、第 51 集主窗口实播和播放控制通过':'听书检查失败或超时，查看 check.log');
+   });
+  });
+ }
  if(s.api==='csp_BttwooGuard'||s.api==='csp_Dm84Guard'){
   const id=s.api==='csp_BttwooGuard'?'bttwoo':'dm84';
   return new Promise(resolve=>{
-   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-webvod',id],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,['--probe-webvod',id],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),118000);
    child.on('error',()=>resolve('原生片库检查未启动'));
    child.on('close',code=>{
@@ -73,7 +85,7 @@ async function probe(s){
    new Map([[repo+'虎牙.js','虎牙'],[repo+'斗鱼直播.js','斗鱼']]).get(direct(s.ext)):null;
   if(platform)return new Promise(resolve=>{
    const aggregate=platform==='一直播';
-   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-room',platform],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,['--probe-room',platform],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),aggregate?220000:120000);
    child.on('error',()=>resolve('直播间检查未启动'));
    child.on('close',code=>{
@@ -88,7 +100,7 @@ async function probe(s){
   const key=s.api==='csp_YpanSoGuard'?'YpanSo':s.api==='csp_BpanSoGuard'?'BpanSo':'JPan';
   return new Promise(resolve=>{
    const start=Date.now();
-   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-pan',key],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,['--probe-pan',key],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),38000);
    child.on('error',()=>resolve('原生盘搜检查未启动'));
    child.on('close',code=>{
@@ -99,7 +111,7 @@ async function probe(s){
  }
  if(s.api==='csp_PushGuard'){
   return new Promise(resolve=>{
-   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-phone'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,['--probe-phone'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),18000);
    child.on('error',()=>resolve('原生接收器检查未启动'));
    child.on('close',code=>{
@@ -110,7 +122,7 @@ async function probe(s){
  }
  if(s.api==='csp_SixVGuard'&&String(s.ext).replace(/\/$/,'')==='https://www.xb6v.com'){
   return new Promise(resolve=>{
-   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-six'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,['--probe-six'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),35000);
    child.on('error',()=>resolve('新6V 检查程序无法启动'));
    child.on('close',code=>{
@@ -144,8 +156,8 @@ async function probe(s){
      else{
       const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
       const p=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
-      await decode(p,id==='yueting');
-      events.push(id==='yueting'?'mpv 音频通过':'mpv 视频通过');
+      await decode(p);
+      events.push('mpv 视频通过');
      }
     }
    }
@@ -195,6 +207,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。其他直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

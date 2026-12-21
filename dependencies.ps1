@@ -1,4 +1,4 @@
-param([switch]$NoPlugins)
+param([switch]$NoPlugins,[switch]$Diagnostics)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force deps | Out-Null
@@ -17,8 +17,8 @@ tar.exe -xf deps/wv.zip -C deps lib/net462 runtimes/win-x64/native/WebView2Loade
 if ($LASTEXITCODE) {throw 'WebView2 extraction failed'}
 Copy-Item deps/lib/net462/Microsoft.Web.WebView2.Core.dll,deps/lib/net462/Microsoft.Web.WebView2.Wpf.dll,deps/runtimes/win-x64/native/WebView2Loader.dll -Destination deps -Force
 
-if ($NoPlugins) {return}
-# Standalone Windows runtime with pinned upstream workers and a data-only plugin snapshot.
+if (!$Diagnostics -or $NoPlugins) {return}
+# Optional developer diagnostics with pinned upstream workers and a data-only plugin snapshot.
 $marco='https://raw.githubusercontent.com/Pilipala9919/MarcoMovie/36217989b80e7b3398a03cfcc95b1c288cd3604e/'
 New-Item -ItemType Directory -Force deps/plugins | Out-Null
 foreach ($row in Get-Content plugins.sha256) {

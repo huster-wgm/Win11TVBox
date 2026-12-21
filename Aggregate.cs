@@ -150,7 +150,7 @@ partial class TV {
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
   catch(Exception){
-   if(!autoSwitch||cancel()||film.Site!=null&&film.Site.Plugin=="yueting")throw;
+   if(!autoSwitch||cancel()||Listening(film.Site))throw;
   }
   foreach(var s in Providers(film.Title,false).Where(x=>x.Name!=Origin(film)).ToArray()){
    if(cancel())throw new OperationCanceledException();

@@ -62,7 +62,7 @@ partial class TV {
      ShareUrl("mmshare://file:///example")!=null||
      ShareUrl("mmshare://https://pan.baidu.com/s/example?pwd=1234")==null)
    throw new Exception("分享链接校验失败");
-  if(!cloudSites.Any(x=>x.PanRoot==JPanRoot&&x.Plugin==null&&!x.Changeable)||cloudSites.Any(x=>x.Plugin!=null||x.Changeable)||cloudSites.Count(x=>x.DiskType!=null)!=2||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
+  if(!cloudSites.Any(x=>x.PanRoot==JPanRoot&&!x.Changeable)||cloudSites.Any(x=>x.Changeable)||cloudSites.Count(x=>x.DiskType!=null)!=2||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
    throw new Exception("网盘搜索范围错误");
   var pending=cloudSites.Where(x=>x.PanRoot!=null).ToList();
   foreach(string word in new[]{"仙逆","唐"}){

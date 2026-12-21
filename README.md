@@ -14,20 +14,22 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 - 对带有 HTTP(S) 接口的 type 0、1、4 站点，分别按 XML、JSON、T4 协议加载。支持相对地址、相同接口去重、同名入口区分、分类、检索、选集和直链播放。T4 仅支持返回可直接播放 URL 的基础协议，依赖专用鉴权、二次解析或脚本的线路可能不可用。
 - 标准站点遵循 searchable 和 changeable 开关。批量请求最多六个并发，新查询会取消上次的标准接口请求。
-- type 3 先匹配原生规则，再匹配饭太硬预设的已验证插件。其余条目在设置里标明缺少的组件。
+- type 3 匹配内置原生规则。设置中标明未匹配的插件和脚本。
 - 可用 `--test 批量 配置` 生成订阅清单，并用独立样例检查 XML、重复接口、检索、换源开关及实播。
 
-## Windows 插件兼容
+## 运行环境与可选批测
 
-构建依赖脚本下载 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。运行时和许可文本在 out/native/plugins，随应用保留该目录。无需安装 Node、Java、模拟器或 WSL。界面和播放控制仍为 WPF，随附的 libmpv-2.dll 直接在 WinTVBox.exe 内播放，不需要启动独立播放器。
+WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，视频由随附的 libmpv-2.dll 在主窗口内播放。比特、巴士动漫、立播和斗鱼使用系统 WebView2 加载公开页面。有声小说通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理，听书不参与影视换源。
 
-仅有声小说按需启动本地插件进程。主程序通过标准输入输出调用工作进程，由它在本机回环地址转发适配器请求，空闲两分钟后释放。插件状态保存在 %LOCALAPPDATA%\WinTVBox\Plugins。仅限已验证的适配器和固定数据快照，订阅刷新不会自动替换运行代码。更换版本需要复核校验值并重新批测。
+仅开发者批测使用 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。诊断工具与许可位于 out/diagnostics，客户端不加载该目录。
 
 首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，固定排除最初的 14 项原生条目，对其余条目执行相应的原生或插件检查。输出在 out/native/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
 
 ```powershell
-.\out\native\plugins\node.exe .\out\native\PluginCheck.cjs
-Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 新6V 网盘' -WindowStyle Hidden -Wait
+.\dependencies.ps1 -Diagnostics
+.\build.ps1 -Diagnostics
+.\out\diagnostics\plugins\node.exe .\out\diagnostics\PluginCheck.cjs
+Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 听书检查 新6V 网盘' -WindowStyle Hidden -Wait
 ```
 
 ## 点播来源
@@ -42,7 +44,7 @@ Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比�
 | 比特 | C# 片库和分集，系统 WebView2 加载播放页 | 支持搜索和同集换源 |
 | 巴士动漫 | C# 片库和分集，系统 WebView2 加载播放页 | 支持搜索和同集换源 |
 | 新6V | 原生分类浏览和资源检索 | 只复制磁力、电驴或已识别的网盘地址，不自动下载或启动外部工具 |
-| 有声小说 | Windows 插件 YueTing | 按原配置只浏览分类和收听，不参加影视换源 |
+| 有声小说 | 听友 FM 公开听书页面 | 浏览最新、热门、推荐、连载、评书，按每组 50 集选集。站点显示的章节和原插件可能不同 |
 | 立播 | 在主窗口中用 WebView2 读取页面和播放地址，优先 BD 线路 | 网盘资源不能直接播放，部分线路可能超时 |
 | B 站 | 官方搜索 | 可能有地区或会员限制，不用于自动换源 |
 
@@ -98,13 +100,7 @@ Windows 在本地应用数据目录 WinTVBox/Catalog-v1 保存公共配置和首
 .\out\native\WinTVBox.exe
 ```
 
-不使用有声小说和插件批测时，可以构建无插件版。此版本无需 Node 和插件快照，保留所有原生片库、直播、内嵌播放和自动换源。将 out/standalone 中的程序和 DLL 一起保留。比特、巴士动漫、立播和斗鱼在播放或读取片库时会使用系统 WebView2，播放窗口始终是主窗口。
-
-```powershell
-.\dependencies.ps1 -NoPlugins
-.\build.ps1 -NoPlugins
-.\out\standalone\WinTVBox.exe
-```
+默认构建只需要 out/native 中的 WinTVBox.exe 和四个 DLL。旧命令 `.\build.ps1 -NoPlugins` 仍可在 out/standalone 生成相同功能的客户端。运行 `--test 听书检查` 验证听书分类、翻页、跨组收听和播放控制。
 
 桌面图标、主窗口和播放器使用 WinTVBox.ico。修改 Logo.xaml 后运行 .\make-icon.ps1 重新生成 16 至 256 像素的多尺寸图标，再运行构建脚本。
 
