@@ -128,7 +128,7 @@
   </Border>
   <DockPanel DockPanel.Dock="Top" Margin="26,22,26,10">
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-    <Button Name="engine" Content="mpv ⇄" Visibility="Collapsed" Background="#253546" ToolTip="点击切换 mpv / Android 系统播放器" Margin="0,0,10,0"/>
+    <Button Name="auto" Content="自动换源  开" FontSize="12" ToolTip="播放失败时搜索同名同集，直播只换同名频道" Foreground="#99D3FF" Margin="0,0,6,0"/>
     <Border CornerRadius="6" Padding="10,0,2,0" Background="#22262D" Height="36" BorderBrush="#393E47" BorderThickness="1">
      <DockPanel>
       <Button Name="search" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE721;"/>

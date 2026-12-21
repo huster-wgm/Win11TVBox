@@ -44,7 +44,6 @@ partial class TV {
    }
   };
  }
- bool nativeMode;
  string channelGroup;
  int livePage;
  bool compactLive;
@@ -88,6 +87,18 @@ partial class TV {
    return;
   }
   if(EpisodeGrid){
+   if(versions!=null&&versions.Length>1){
+    var select=new Button{Content=Origin(list.First())+"  ▾",ToolTip="选择同名来源",Background=selected,Margin=new Thickness(0,0,8,0)};
+    select.Click+=(s,e)=>{
+     var menu=new ContextMenu{PlacementTarget=select,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+     foreach(var film in versions){
+      var item=new MenuItem{Header=film.Detail,IsChecked=Origin(film)==Origin(list.First())};
+      item.Click+=(sender,ev)=>SelectVersion(film);menu.Items.Add(item);
+     }
+     menu.IsOpen=true;
+    };
+    strip.Children.Add(select);
+   }
    var lines=list.Select(x=>x.Label).Distinct().ToList();
    var route=new Button{Content="播放线路    "+line+"  ▾",Background=selected,ToolTip="切换线路"};
    route.Click+=(s,e)=>{
@@ -116,7 +127,6 @@ partial class TV {
  void Filter(){
   var src=nav.SelectedItem as Source;
   var term=query.Text.Trim();
-  Find<Button>("engine").Visibility=OnPlugin?Visibility.Visible:Visibility.Collapsed;
   var candidates=IsLive&&channelGroup!=null?list.Where(x=>x.ChannelGroup==channelGroup).ToList():list;
   if(EpisodeGrid){
    if(line==null||!list.Any(x=>x.Label==line))line=list.First().Label;
@@ -128,8 +138,8 @@ partial class TV {
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
-  bool canSearch=src!=null&&src.Category!=null&&parent==null&&!Char.IsDigit(src.Category[0]);
-  string hint = IsLive?"筛选频道或分组":canSearch?"搜索"+(OnPlugin?src.Site.Name:OnLib?"立播":"B 站"):parent!=null?"筛选分集":"筛选当前列表";
+  bool canSearch=(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  string hint = IsLive?"筛选频道或分组":canSearch?"全源搜索片名":parent!=null?"筛选分集":"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;

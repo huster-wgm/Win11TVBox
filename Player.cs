@@ -17,6 +17,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  class Deck {
+  bool testingDeck;
+  Entry[] pool;public string Actual{get;private set;}
   Window win; TV tv; Entry[] queue; int current; bool closed,paused,drag,fullscreen,muted; int rate;
   double pos,length; int width,height; int generation;
   static readonly double[] rates={1,1.25,1.5,2,.75};
@@ -32,9 +34,10 @@ partial class TV {
   WindowState state;
   T Get<T>(string id)where T:class{return (T)win.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
-   tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
+   testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
    live=ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
+   pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
    win.Resources=owner.w.Resources;DarkTitle(win);
@@ -117,8 +120,8 @@ partial class TV {
     if(kind=="log-message"&&System.Text.RegularExpressions.Regex.IsMatch(Read(msg,"text"),@"(?i)\b(?:HTTP (?:error )?403|403 forbidden)\b"))streamError="播放服务器拒绝了请求 (HTTP 403)。";
     if(kind=="end-file"){
      string reason=Read(msg,"reason");
-     if(reason=="error"){clock.Text="线路不可用";opened.TrySetException(new Exception(streamError??"mpv 打开视频失败，请切换线路。"));}
-     if(reason=="eof"){if(!live&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";}
+     if(reason=="error"){clock.Text="线路不可用";if(!opened.TrySetException(new Exception(streamError??"mpv 打开视频失败，请切换线路。")))await Recover();}
+     if(reason=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";}
     }
     if(kind!="property-change"||!msg.ContainsKey("data")||msg["data"]==null)continue;
     object val=msg["data"];
@@ -135,26 +138,57 @@ partial class TV {
     if(pos>0.7&&width>0&&(live||length>0)){opened.TrySetResult(true);}
    }}catch(Exception ex){if(run==generation&&!closed)opened.TrySetException(ex);}
   }
+  int recoveries;
+  async Task Recover(){
+   if(changing||closed||testingDeck||!tv.autoSwitch||recoveries>=2)return;
+   if(!live&&queue[current].Series=="")return;
+   recoveries++;double resume=pos;
+   try{
+    await Start(false,false,true);
+    if(!closed&&!live&&resume>4&&resume<length-3)Send("seek",resume,"absolute");
+   }catch(Exception ex){if(!closed){clock.Text="播放中断";tv.status.Text=win.Title=ex.Message;}}
+  }
   async Task Next(){
    try{await Start(false);}catch(OperationCanceledException){}catch(Exception ex){
     if(!closed){clock.Text="加载失败";tv.status.Text=win.Title=ex.Message;}
    }
   }
-  public async Task Start(bool test){
+  public async Task Start(bool test,bool verifySwitch=false,bool recovering=false){
    if(closed||changing)return;
    changing=true;
-   try{await LoadTrack(test);}
+   try{
+    if(!recovering)recoveries=0;
+    var initial=queue[current];
+    var active=await tv.TryRoutes(initial,pool,async e=>{
+     if(recovering&&e==initial)throw new Exception("当前线路已中断");
+     if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
+     try{await LoadTrack(e);}catch(Exception err){
+      if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
+      generation++;Stop();clock.Text="正在换源…";throw;
+     }
+    },()=>closed,tv.autoSwitch&&(!test||verifySwitch),data=>pool=data);
+    if(closed)return;
+    Actual=Origin(active);
+    if(active!=initial){
+     queue=live?(queue.Contains(active)?queue:queue.Concat(new[]{active}).ToArray()):pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
+     current=Array.IndexOf(queue,active);
+     episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(active);
+     Get<TextBlock>("queueTitle").Text=(live?"频道":"播放列表")+"  ·  "+queue.Length;
+    }
+    if(test)await VerifyControls(active);
+    else tv.status.Text=(initial==active?"正在播放   ":"已从 "+Origin(initial)+" 切换到 ")+Actual+"   ·   "+active.Detail+"   "+active.Title;
+   }
    finally{
     changing=false;
     if(!closed){skip.IsEnabled=current+1<queue.Length;previous.IsEnabled=current>0;}
    }
   }
-  async Task LoadTrack(bool test){
-   var ep=queue[current];int run=++generation;Stop();
+  async Task LoadTrack(Entry ep){
+   bool test=testingDeck;int run=++generation;Stop();
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text="";
-   win.Title=ep.Detail+"   "+ep.Title+"    ·    WinTVBox";
-   Get<TextBlock>("trackTitle").Text=ep.Title;
-   Get<TextBlock>("trackInfo").Text=ep.Detail;
+   win.Title=Origin(ep)+"   ·   "+ep.Detail+"   "+ep.Title+"    ·    WinTVBox";
+   Get<TextBlock>("trackTitle").Text=ep.Series==""?ep.Title:ep.Series+"   "+ep.Title;
+   Get<TextBlock>("trackInfo").Text=ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    string url=ep.PlayId!=null?await PluginStream(ep):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
@@ -178,10 +212,12 @@ partial class TV {
    }
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   if(await Task.WhenAny(playback,reading,Task.Delay(30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
+   if(await Task.WhenAny(playback,reading,Task.Delay(tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
    await playback;if(closed||run!=generation)return;
-   if(test&&live){Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
-   if(test){
+  }
+  async Task VerifyControls(Entry ep){
+   if(live){Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
+   {
     win.Width=win.MinWidth;win.Height=win.MinHeight;
     ShowQueue();await Task.Delay(180);
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
@@ -195,7 +231,7 @@ partial class TV {
     var before=pos;Send("set_property","pause",false);
     await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
     Log("PASS pause, seek, fullscreen, resume "+pos);
-   }else tv.status.Text="正在播放   "+ep.Detail+"   "+ep.Title;
+   }
   }
   async Task WaitFor(Func<bool> ok,int timeout,string action){
    var timer=Stopwatch.StartNew();

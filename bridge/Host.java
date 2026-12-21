@@ -18,6 +18,7 @@ public final class Host extends Activity {
   switch(key){
    case "厂长":return "NewCzGuard";
    case "瓜子":return "AppgzGuard";
+   case "热播":return "AppTTGuard";
    case "光影":return "T4Guard";
    case "韩剧":return "HanquanGuard";
    case "文采":return "JpysGuard";

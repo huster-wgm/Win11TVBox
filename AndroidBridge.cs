@@ -18,12 +18,12 @@ partial class TV {
  }
  void AddPlugins(List<D> sites){
   int index=0;
-  foreach(string definition in new[]{"光影:T4Guard","糯米:NmyswvGuard","韩剧:HanquanGuard","瓜子:AppgzGuard","文采:JpysGuard","厂长:NewCzGuard"}){
+  foreach(string definition in new[]{"光影:T4Guard","热播:AppTTGuard","糯米:NmyswvGuard","韩剧:HanquanGuard","瓜子:AppgzGuard","文采:JpysGuard","厂长:NewCzGuard"}){
    var parts=definition.Split(':');
    var row=sites.FirstOrDefault(x=>Read(x,"key")==parts[0]&&Read(x,"api")=="csp_"+parts[1]);
    if(row==null)continue;
    var site=new Plugin{Key=parts[0],Name=parts[0]=="韩剧"?"韩迷":parts[0],Ext=Read(row,"ext")};
-   bool tested=site.Name=="光影"||site.Name=="糯米"||site.Name=="韩迷";
+   bool tested=site.Name=="热播"||site.Name=="光影"||site.Name=="糯米"||site.Name=="韩迷";
    sources.Insert(index++,new Source{Site=site,Name=site.Name+"   ·   "+(tested?"饭太硬":"测试"),Category="plugin"});
   }
  }
@@ -47,7 +47,7 @@ partial class TV {
   }
  }
  static List<Entry> PluginFilms(Plugin site,D data){
-  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
+  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
  static async Task<List<Entry>> PluginLoad(Source src,int p){
   if(src.Category=="pluginSearch")return PluginFilms(src.Site,await AndroidCall(src.Site,"search",src.Url,p));
@@ -61,6 +61,10 @@ partial class TV {
  static async Task<List<Entry>> PluginEpisodes(Entry film){
   var detail=Items(await AndroidCall(film.Site,"detail",film.FilmId),"list").FirstOrDefault();
   if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可供 mpv 播放的分集。");
+  var title=Read(detail,"vod_name").Trim();
+  var year=YearOf(Read(detail,"vod_year"));
+  if(title=="")title=film.Title;
+  if(year=="")year=film.Year;
   var split=new[]{"$$$"};
   var flags=Read(detail,"vod_play_from").Split(split,StringSplitOptions.None);
   var lines=Read(detail,"vod_play_url").Split(split,StringSplitOptions.None);
@@ -69,7 +73,7 @@ partial class TV {
    var flag=i<flags.Length?flags[i]:"";
    foreach(var pair in lines[i].Split('#')){
     if(String.IsNullOrWhiteSpace(pair))continue;
-    int cut=pair.IndexOf('$');entries.Add(new Entry{Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=film.Title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
+    int cut=pair.IndexOf('$');entries.Add(new Entry{Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)});
    }
   }
   return entries;
@@ -85,7 +89,9 @@ partial class TV {
   }
   if(!Media(url)||Read(result,"parse","0")=="1"||Read(result,"jx","0")=="1")throw new Exception(ep.Site.Name+" 返回的线路需要额外解析，暂不能交给 mpv。");
   D headers=null;if(result.ContainsKey("header")){headers=result["header"] as D;if(headers==null&&Read(result,"header").TrimStart().StartsWith("{"))headers=Json(Read(result,"header"));}
-  ep.UA=ep.Ref=null;ep.AcceptAll=ep.Icy=false;
+  ep.UA=ep.Ref=null;
+  var ua=Read(result,"UA");
+  if(Regex.IsMatch(ua,@"\A[\x20-\x21\x23-\x5B\x5D-\x7E]{1,512}\z"))ep.UA=ua;ep.AcceptAll=ep.Icy=false;
   if(headers!=null)foreach(var item in headers){
    string val=Convert.ToString(item.Value);
    if(item.Key.Equals("Accept",StringComparison.OrdinalIgnoreCase)&&val=="*/*")ep.AcceptAll=true;
@@ -96,60 +102,17 @@ partial class TV {
   return url;
  }
 
- Process mirror;
- bool opening,closeAfterAndroid;
- int activeAndroid;
- async Task AndroidWatch(Entry ep,bool test=false){
-  if(opening)return;
-  string session=null;Exception failure=null;
-  opening=true;activeAndroid++;
-  bool pending=true;
-  try{
-   string directory=Path.Combine(root,"scrcpy-win64-v5.1");
-   string exe=Path.Combine(directory,"scrcpy.exe");
-   if(!File.Exists(exe))throw new Exception("尚未安装 Android 显示组件，请运行 android-display.ps1 后重新构建。");
-   status.Text="Android 系统播放器正在加载 "+ep.Title;
-   var result=await AndroidCall(ep.Site,test?"nativeWindowTest":"native",ep.PlayId,1,ep.Label);
-   session=Read(result,"session");
-   if(closeAfterAndroid)throw new OperationCanceledException();
-   if(mirror!=null&&!mirror.HasExited)mirror.CloseMainWindow();
-   var start=new ProcessStartInfo(exe,"-s emulator-5584 --force-adb-forward --no-clipboard-autosync --window-title=WinTVBox-Android --window-width=1024"+(test?" --time-limit=5":"")){
-    WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-   start.EnvironmentVariables["ADB"]=Path.Combine(directory,"adb.exe");
-   using(var proc=Process.Start(start)){
-    mirror=proc;
-    var output=proc.StandardOutput.ReadToEndAsync();var errors=proc.StandardError.ReadToEndAsync();
-    status.Text="Android 系统播放   "+ep.Detail+"   "+ep.Title+"    ·    点击画面显示控制栏";
-    opening=false;pending=false;
-    await Task.Run(()=>proc.WaitForExit());
-    string messages=(await output)+(await errors);
-    if(mirror==proc)mirror=null;
-    if(proc.ExitCode!=0||test&&!messages.Contains("Texture"))throw new Exception("Android 显示连接失败，请检查 WSL 的 ADB 连接。");
-    if(test)Log("PASS Android MediaPlayer "+ep.Site.Name+" "+Read(result,"video")+" Windows display");
-    if(mirror==null)status.Text="已关闭 Android 播放窗口。";
-   }
-  }catch(Exception ex){
-   failure=ex;
-   status.Text=ep.Site.Name+" · "+(ex.Message.Contains("-1004")?"Android 读取媒体失败，片源可能拒绝了请求。":ex.Message);
-  }
-  if(session!=null)try{await AndroidCall(ep.Site,"endNative",session);}catch(Exception){}
-  if(pending)opening=false;
-  activeAndroid--;
-  if(closeAfterAndroid&&activeAndroid==0)w.Close();
-  if(test&&failure!=null)throw failure;
- }
  async Task VerifyAndroid(string[] names){
   await Config();
   if(names.Length==0)names=new[]{"光影","糯米","瓜子","韩迷","文采","厂长"};
   foreach(var name in names){
    try{
+    if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="直播"){
      list=await Load(sources.First(x=>x.Category==null),1);
      await Watch(list.First(),true);continue;
     }
-    bool native=name.StartsWith("Android-");
-    string provider=native?name.Substring(8):name;
-    var src=sources.First(x=>x.Site!=null&&x.Site.Name==provider);
+    var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
     var init=await AndroidCall(src.Site,"init");
     Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));
     var home=await PluginLoad(src,1);
@@ -161,7 +124,7 @@ partial class TV {
     list=await PluginEpisodes(film);
     Log(name+" "+film.Title+" items="+list.Count);
     var ep=list.First();
-    if(native)await AndroidWatch(ep,true);else await Watch(ep,true);
+    await Watch(ep,true);
     Log("PASS "+name+" "+film.Title+" "+ep.Title);
    }catch(Exception ex){Log("FAIL "+name+" "+ex.Message);}
   }
