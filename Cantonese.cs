@@ -74,46 +74,60 @@ partial class TV {
   SiteParser preview;
   readonly List<object[]> previewCommands=new List<object[]>();
   async Task StartPreview(Entry ep,int run){
-   bool wasu=Wasu(ep.Site);
-   if(wasu){
+   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site);
+   if(gz){
+    if(!Regex.IsMatch(ep.PlayId,@"\A/videoDetail/[0-9]{1,12}(?:\?episode=[1-9][0-9]{0,4})?\z"))throw new IOException("无效瓜子地址");
+   }else if(wasu){
     if(ep.OfficialSeconds<=0||!Regex.IsMatch(ep.PlayId,@"\A/(?:teleplay-detail/96[23]/\d+/\d+|movie-detail/961/\d+)\z"))throw new IOException("无效华数地址");
    }else if(!Regex.IsMatch(ep.PlayId,@"\A/video/[a-f0-9]{32}\.html\?num=[0-9]{1,5}\z"))throw new IOException("无效试看地址");
    var host=Get<Grid>("mediaHost");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
    var player=preview=new SiteParser(tv,host);
-   await player.Start(wasu?WasuRoot:MddRoot);
+   await player.Start(gz?GzRoot:wasu?WasuRoot:MddRoot);
    if(closed||generation!=run)return;
-   Get<TextBlock>("sourceName").Text=wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
+   Get<TextBlock>("sourceName").Text=gz?"瓜子  ·  官网播放":wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   player.web.CoreWebView2.Navigate((wasu?WasuRoot:MddRoot)+ep.PlayId);
+   player.web.CoreWebView2.Navigate((gz?GzRoot:wasu?WasuRoot:MddRoot)+ep.PlayId);
    var ready=opened.Task;
    var monitor=ReadPreview(player,run,ep);
    await Task.WhenAny(ready,monitor,Task.Delay(18000));
    if(closed||generation!=run)return;
-   if(!ready.IsCompleted)throw new IOException(wasu?"华数官网未能播放所选分集":"埋堆堆未开放此集试看或加载超时");
+   if(!ready.IsCompleted)throw new IOException(gz?"瓜子官网未能播放所选分集":wasu?"华数官网未能播放所选分集":"埋堆堆未开放此集试看或加载超时");
    await ready;
    if(testingDeck){
     if(!player.web.IsVisible||Window.GetWindow(player.web)!=win||player.web.ActualWidth<240)throw new Exception("官网播放器未嵌入");
-    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
-    Log((wasu?"华数":"粤迷")+"可视区域 "+bounds);
+    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video, #videoPlay video, .xgplayer video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
+    Log((gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
    }
   }
   async Task ReadPreview(SiteParser player,int run,Entry ep){
-   bool wasu=Wasu(ep.Site);
+   bool wasu=Wasu(ep.Site),gz=Gz(ep.Site);
    var serializer=new JavaScriptSerializer();
    bool started=false,waitingForVideo=false;double? firstPosition=null;
    try{
     while(!closed&&generation==run&&!player.closed){
      var cmds=serializer.Serialize(previewCommands);previewCommands.Clear();
      var result=await player.web.ExecuteScriptAsync(@"(()=>{
-      const path="+serializer.Serialize(wasu?ep.PlayId:"")+@";
-      if(path&&location.pathname!==path)return location.href==='about:blank'?null:{moved:true};
-      const v=document.querySelector(path?'#videoPlay video':'#mddMainVideo video');
+      const path="+serializer.Serialize(wasu||gz?ep.PlayId:"")+@";
+      const gz=path.startsWith('/videoDetail/');
+      if(path&&location.pathname!==path.split('?')[0])return location.href==='about:blank'?null:{moved:true};
+      if(gz&&path.includes('?')){
+       const selected=document.querySelector('.episode.select .episode-label');
+       if(!selected)return null;
+       if(Number(selected.textContent)!==Number(path.split('=')[1]))return {moved:true};
+      }
+      const v=document.querySelector(gz?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
       if(!v)return;
-      const panel=path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
+      const panel=gz?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
       if(!panel)return;
       if(!panel.dataset.fitted){
        Object.assign(panel.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:100});
+       if(gz){
+        panel.style.setProperty('height','100vh','important');
+        panel.style.setProperty('width','100vw','important');
+        panel.style.setProperty('position','fixed','important');
+        panel.style.setProperty('padding','0','important');
+       }
        document.documentElement.style.overflow='hidden';
        panel.dataset.fitted='1';
       }
@@ -157,8 +171,8 @@ partial class TV {
       play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
-       if(wasu&&!changing&&current+1<queue.Length){current++;await Next();}
-       else{clock.Text=wasu?"播放结束":"试看结束";if(wasu)player.Close();}
+       if((gz||wasu)&&!changing&&current+1<queue.Length){current++;await Next();}
+       else{clock.Text=gz||wasu?"播放结束":"试看结束";if(gz||wasu)player.Close();}
        return;
       }
       if(length>0){
@@ -176,7 +190,7 @@ partial class TV {
     if(opened.TrySetException(ex))return;
     player.Close();clock.Text="播放中断";
    }
-   if(wasu&&!changing&&!closed&&generation==run)await Recover();
+   if((gz||wasu)&&!changing&&!closed&&generation==run)await Recover();
   }
  }
  async Task CheckMdd(){

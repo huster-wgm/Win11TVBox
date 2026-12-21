@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ const string GzRoot="https://gz360.tv";
+ static bool Gz(Catalog site){return site!=null&&site.Key=="gz360";}
+ static readonly string[] gzGroups={"动漫 · 冒险|5|4|50","动漫 · 热血|5|4|51","动漫 · 搞笑|5|4|52","动漫 · 推理|5|4|54",
+  "电影 · 动作|3|1|84","电影 · 喜剧|3|1|66","电影 · 古装|3|1|7","国产剧 · 都市|4|2|16","国产剧 · 古装|4|2|22","国产剧 · 喜剧|4|2|20"};
+ static string GzAddress(Source src){
+  if(src.Category=="catalogSearch")return "/searchPage?key="+Uri.EscapeDataString(src.Url);
+  var group=src.Category=="catalog"?gzGroups[0]:gzGroups.First(x=>x==src.Url);
+  var a=group.Split('|');
+  return "/searchPage?nav_id="+a[1]+"&tid="+a[2]+"&class="+a[3]+"&type="+Uri.EscapeDataString(a[0].Split('·')[1].Trim());
+ }
+ // Read visible result cards only. Search history and suggestions are not films.
+ const string gzRead=@"(()=>{
+ const search=new URLSearchParams(location.search).has('key');
+ const cards=search?[...document.querySelectorAll('.main .cursor-pointer')].filter(x=>x.querySelector('img')&&x.parentElement.innerText.includes('上映日期')).map(x=>x.parentElement):[...document.querySelectorAll('a.video-link')];
+ const list=cards.filter(x=>x.offsetWidth).map((x,i)=>{
+  const parts=x.innerText.trim().split(/\n+/).map(y=>y.trim()).filter(Boolean);
+  if(!search&&/^\d+(\.\d+)?$/.test(parts[0]))parts.shift();
+  let date=x.innerText.match(/上映(?:日期)?：(\d{4})/);
+  const img=x.querySelector('img'),kind=parts[1]?.split(' ')[0]||'';
+  return {title:parts[0],kind,year:date?date[1]:'',note:parts.find(y=>y.startsWith('更新：'))||'',pic:img?.dataset.src||img?.dataset.original||img?.src||'',path:x.pathname||'',i};
+ });
+ const next=[...document.querySelectorAll('.main *')].find(x=>!x.children.length&&x.textContent.trim()==='下一页'&&x.offsetWidth);
+ const more=!!next&&!/disabled/.test(next.className)&&!next.disabled;
+ ";
+ static async Task<D> GzLoad(SiteParser parser,string path,int page,CancellationToken stop){
+  await parser.Start(GzRoot);
+  var browser=parser.web;
+  // Give the off-screen category page room to load lazy posters below the first row.
+  bool category=!path.StartsWith("/searchPage?key=");
+  if(category)browser.Height=3200;
+  browser.CoreWebView2.Navigate(GzRoot+path);
+  string last=null;
+  for(int p=1;p<=page;p++){
+   D data=null;int pictures=0;
+   for(int n=0;n<65;n++){
+    await Task.Delay(160,stop);
+    string json=await browser.ExecuteScriptAsync(gzRead+@"return {list,more,empty:/暂无搜索结果|没有找到相关|暂无相关/.test(document.body.innerText)};})()");
+    if(json=="null")continue;
+    var current=Json(json);
+    var entries=Items(current,"list").ToList();
+    if(entries.Count==0){
+     if(Read(current,"empty")=="True")return current;
+     continue;
+    }
+    var stamp=String.Join("|",entries.Select(x=>Read(x,"title")+Read(x,"kind")));
+    if(stamp==last)continue;
+    if(category&&p==page&&pictures++<6&&entries.Any(x=>!Read(x,"pic").StartsWith("https://")))continue;
+    data=current;last=stamp;break;
+   }
+   if(data==null)throw new IOException("瓜子官网未返回片目，请稍后再试。");
+   if(p==page)return data;
+   if(Read(data,"more")!="True")return new D();
+   if(await browser.ExecuteScriptAsync(gzRead+"if(!more)return false;next.click();return true;})()")!="true")return new D();
+  }
+  return new D();
+ }
+ async Task<List<Entry>> GzPage(Source src,int page,CancellationToken stop){
+  string path=GzAddress(src),cache=path+"#"+page;
+  var previous=RecallWeb(src.Site,cache);
+  if(previous!=null)return previous;
+  var parser=new SiteParser(this);
+  try{
+   var data=await GzLoad(parser,path,page,stop);
+   var list=new List<Entry>();
+   foreach(var row in Items(data,"list")){
+    string name=Read(row,"title"),kind=Read(row,"kind"),year=Read(row,"year"),url=Read(row,"path"),pic=Read(row,"pic");
+    if(name==""||name.Length>180)continue;
+    if(src.Category=="catalogSearch"){
+     row["query"]=path;row["page"]=page;
+     url="gz:"+name+"\n"+kind+"\n"+year+"\n"+Read(row,"i");
+    }else if(!Regex.IsMatch(url,@"\A/videoDetail/\d{1,12}\z"))continue;
+    list.Add(new Entry{Site=src.Site,FilmId=url,NativeRow=row,Title=name,Label=src.Name,Year=year=="1970"?"":year,
+     Image=pic.StartsWith("https://")&&Media(pic)?pic:null,Detail=kind+"   "+Read(row,"note"),LastPage=Read(data,"more")=="True"?page+1:page});
+   }
+   if(src.Category=="catalog")foreach(var type in gzGroups.Skip(1))
+    list.Add(new Entry{Site=src.Site,Title=type.Split('|')[0],TypeId=type,Label="分类",Detail="瓜子"});
+   return SaveWeb(src.Site,cache,list);
+  }finally{parser.Close();}
+ }
+ async Task<List<Entry>> GzEpisodes(Entry film,CancellationToken stop){
+  stop.ThrowIfCancellationRequested();
+  string cache="episodes:"+film.FilmId;
+  var previous=RecallWeb(film.Site,cache);
+  if(previous!=null)return previous;
+  var parser=new SiteParser(this);
+  try{
+   string path=film.FilmId;
+   if(path.StartsWith("gz:")){
+    var original=film.NativeRow;
+    if(original==null)throw new IOException("请刷新瓜子搜索结果。");
+    string query=Read(original,"query");
+    if(!query.StartsWith("/searchPage?key="))throw new IOException("瓜子搜索参数错误");
+    var data=await GzLoad(parser,query,Convert.ToInt32(original["page"]),stop);
+    var matches=Items(data,"list").Where(x=>Read(x,"title")==film.Title&&Read(x,"year")==Read(original,"year")&&Read(x,"kind")==Read(original,"kind")).ToList();
+    if(matches.Count!=1)throw new IOException("瓜子同名匹配不唯一，请重新搜索。");
+    var args=new JavaScriptSerializer().Serialize(new {title=film.Title,kind=Read(original,"kind"),year=Read(original,"year")});
+    if(await parser.web.ExecuteScriptAsync(gzRead+@"const target="+args+@";
+     const card=list.find(x=>x.title===target.title&&x.kind===target.kind&&x.year===target.year);
+     if(!card)return false;cards.filter(x=>x.offsetWidth)[card.i].querySelector('img').click();return true;})()")!="true")throw new IOException("瓜子详情未找到");
+   }else{
+    if(!Regex.IsMatch(path,@"\A/videoDetail/\d{1,12}\z"))throw new IOException("无效瓜子影片");
+    await parser.Start(GzRoot);parser.web.CoreWebView2.Navigate(GzRoot+path);
+   }
+   for(int n=0;n<80;n++){
+    await Task.Delay(160,stop);
+    string json=await parser.web.ExecuteScriptAsync(@"(()=>{
+     const labels=[...document.querySelectorAll('.episode-label')];
+     if(!/^\/videoDetail\/\d+$/.test(location.pathname)||!document.querySelector('.xgplayer video'))return null;
+     const text=labels[0]?.parentElement.parentElement.parentElement.innerText||'';
+     const ranges=[...text.matchAll(/(?:^|\n)\d+-(\d+)(?=\n|$)/g)].map(m=>+m[1]);
+     return {path:location.pathname,title:document.title,count:Math.max(0,...ranges,...labels.map(x=>Number(x.textContent.trim())||0)),single:!labels.length};
+    })()");
+    if(json=="null")continue;
+    var d=Json(json);path=Read(d,"path");int count=Convert.ToInt32(d["count"]);
+    if(!Read(d,"title").Contains(film.Title)||!Regex.IsMatch(path,@"\A/videoDetail/\d{1,12}\z"))continue;
+    bool single=(bool)d["single"];
+    if(single&&n<12)continue;
+    if(single)count=1;
+    if(count<1||count>3000)throw new IOException("瓜子分集编号异常");
+    return SaveWeb(film.Site,cache,Enumerable.Range(1,count).Select(i=>new Entry{Title=single?"正片":"第"+i+"集",Series=film.Title,Year=film.Year,Site=film.Site,
+     Label="瓜子官网",Detail=film.Title,PlayId=single?path:path+"?episode="+i}).ToList());
+   }
+   throw new IOException("瓜子官网未返回匹配的分集。");
+  }finally{parser.Close();}
+ }
+ async Task CheckGzRoute(){
+  var original=sources;var saved=list;var prior=sub;
+  try{
+   var gz=sources.Single(x=>Gz(x.Site));
+   ChangeTab(true);nav.SelectedItem=gz;await WaitShelf();
+   if(sections.Count!=gzGroups.Length||list.All(x=>x.FilmId==null))throw new IOException("瓜子分类异常");
+   var first=list.First(x=>x.FilmId!=null).FilmId;
+   TurnPage(1);await WaitShelf();
+   if(page!=2||list.First().FilmId==first)throw new IOException("瓜子分类翻页失败");
+   var films=list.Where(x=>x.FilmId!=null).ToList();
+   Log("瓜子分类海报 "+films.Count(x=>x.Image!=null)+"/"+films.Count);
+   await Task.Delay(5000);Capture(w,"guazi.png");
+   Log("PASS 瓜子官网分类 "+sections.Count+" 项，第二页 "+films.Count+" 部");
+   var card=films.First();
+   var episodes=await ReadFilm(card);
+   Log("PASS 瓜子分类详情 "+card.Title+" "+episodes.Count+" 集");
+   const string term="仙逆";
+   sub=new Source{Category="all",Name=term,Url=term};parent=null;loading=true;page=1;
+   await SearchAll(sub,1,++version);
+   var hits=list.SelectMany(x=>x.Versions??new[]{x}).Where(x=>x.Title==term).ToList();
+   Log("瓜子换源检索 "+String.Join("、",hits.Select(x=>Origin(x)+x.Year))+" "+status.Text);
+   var anime=hits.Single(x=>x.Site==gz.Site&&x.Year=="2023");
+   var gy=hits.First(x=>Origin(x)=="光影"&&x.Year==anime.Year);
+   var start=(await ReadFilm(gy)).First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
+   list=new List<Entry>{start};sources=new List<Source>{gz};versions=null;
+   var deck=new Deck(this,start,true);
+   try{
+    await deck.Start(true,true,true);
+    if(deck.Actual!="瓜子")throw new IOException("未切换到瓜子");
+    Log("PASS 光影中断 -> 瓜子，仙逆 2023 第 2 集主窗口实播");
+   }finally{deck.Close();}
+  }finally{sources=original;list=saved;sub=prior;}
+ }
+ async Task CheckGz(){
+  var src=sources.Single(x=>Gz(x.Site));
+  var timer=Stopwatch.StartNew();
+  var results=await NativePage(new Source{Category="catalogSearch",Site=src.Site,Name=src.Name,Url="仙逆"},1);
+  Log("瓜子搜索 "+results.Count+" 项 "+timer.ElapsedMilliseconds+"ms");
+  var film=results.Single(x=>x.Title=="仙逆"&&x.Year=="2023");
+  timer.Restart();
+  list=await ReadFilm(film);
+  Log("瓜子官网 "+film.Title+" "+list.Count+" 集 "+timer.ElapsedMilliseconds+"ms");
+  if(list.Count<100)throw new IOException("分集不完整");
+  await Watch(list[1],true);
+  Log("PASS 瓜子官网检索、同名区分、分集、第二集主窗口实播和控制");
+ }
+}

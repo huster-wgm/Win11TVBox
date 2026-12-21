@@ -266,6 +266,17 @@ async function probe(s){
   }
  }catch(e){events.push(clean(e));}
  finally{host?.close();}
+ if(id==='appgz'&&s.key==='瓜子'){
+  events.push(await new Promise(resolve=>{
+   const child=spawn(client,['--probe-guazi'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),100000);
+   child.on('error',()=>resolve('瓜子官网测试未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'官网适配 · gz360.tv 检索、分集及主窗口第 2 集实播通过':'瓜子官网测试未通过，查看 check.log');
+   });
+  }));
+ }
  if(id==='doubao'&&s.key==='多多'&&!s.ext){
   events.push(await new Promise(resolve=>{
    const child=spawn(client,['--probe-replays'],{windowsHide:true,stdio:'ignore'});

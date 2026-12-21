@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(Gz(site))return "瓜子   ·   官网片库，选择片名查看分集";
   if(Music(site))return MusicHint;
   if(Wasu(site))return WasuHint;
   if(Jianpian(site))return "荐片  ·  选择节目和线路，仅显示可直接播放的 HLS 分集";
@@ -25,7 +26,7 @@ partial class TV {
   manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
   foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x)&&!Replay(x))).Concat(plan.Feeds))
-   sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
+   sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Gz(site)?"动漫 · 冒险":Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
   foreach(var site in plan.Resources.Where(Replay)){
    sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="足球回放",Url="football"});
    sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="篮球回放",Url="basketball"});
@@ -92,6 +93,8 @@ partial class TV {
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
+    if(name=="瓜子换源"){await CheckGzRoute();continue;}
+    if(name=="瓜子网页"){await CheckGz();continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}

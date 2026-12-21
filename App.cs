@@ -446,7 +446,8 @@ partial class TV {
   bool probeIndex=args.Length==1&&args[0]=="--probe-cz";
   bool probeZPan=args.Length==1&&args[0]=="--probe-zpan-format";
   bool probeReplay=args.Length==1&&args[0]=="--probe-replays";
-  bool probeShelf=probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probeGz=args.Length==1&&args[0]=="--probe-guazi";
+  bool probeShelf=probeGz||probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -464,7 +465,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeReplay)await tv.CheckReplays();else if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeGz)await tv.CheckGz();else if(probeReplay)await tv.CheckReplays();else if(probeZPan)await tv.CheckZPan(false);else if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}
