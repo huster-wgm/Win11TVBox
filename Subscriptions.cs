@@ -77,7 +77,7 @@ partial class TV {
   public readonly List<string> Details=new List<string>();
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
- static ImportPlan Scan(string address,List<D> sites){
+ static ImportPlan Scan(string address,List<D> sites,string wogg=null){
   var plan=new ImportPlan();
   var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
   if(sites.Any(x=>Read(x,"type")=="3"&&(Read(x,"api")=="csp_MyDrive"||Read(x,"api")=="csp_MyDriveGuard")))used.Add("我的云盘");
@@ -126,6 +126,19 @@ partial class TV {
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
+   else if(type=="3"&&WoggApi(api)){
+    string endpoint=WoggRoot(site,wogg??CachedText(WoggSetting(address),5256000)),label=key==""?name:key;
+    if(endpoint==null){
+     plan.Unsupported++;
+     plan.Details.Add(name+"    /    "+(NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
+     continue;
+    }
+    if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
+     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Wogg=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Resources.Add(pan);
+     reason="玩偶 · "+new Uri(endpoint).Host+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
+    }else reason="重复盘搜或名称无效";
+   }
    else if(type=="3"&&ShareMirror(address,api,site)!=null){
     string endpoint=ShareMirror(address,api,site),label=key==""?name:key;
     if(endpoint==UcOrigin)label="优汐";

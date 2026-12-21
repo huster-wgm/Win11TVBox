@@ -8,6 +8,10 @@
    <ComboBox Name="presets" Height="34" Padding="10,6" MaxDropDownHeight="300"/>
    <TextBox Name="address" Background="#101318" BorderBrush="#3C4550" Foreground="White" CaretBrush="White" Padding="10,8" Margin="0,10,0,0" VerticalContentAlignment="Center" MaxLength="2048"/>
    <ComboBox Name="lines" Visibility="Collapsed" Margin="0,8,0,0" Height="32" Padding="8,4"/>
+   <DockPanel Name="woggRow" Visibility="Collapsed" Margin="0,8,0,0">
+    <TextBlock Text="玩偶站点（可选）" VerticalAlignment="Center" Margin="0,0,8,0"/>
+    <TextBox Name="wogg" Background="#101318" BorderBrush="#3C4550" Foreground="White" CaretBrush="White" Padding="8,6" MaxLength="2048" ToolTip="仅在订阅未指定玩偶站点时使用。填写可信的 HTTPS 首页，留空停用。"/>
+   </DockPanel>
    <TextBlock Name="result" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="#99D3FF"/>
   </StackPanel>
   <DockPanel Grid.Row="1" Margin="0,12,0,12">

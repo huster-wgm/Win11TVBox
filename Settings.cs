@@ -33,9 +33,9 @@ partial class TV {
   public string Url,JsonText,Summary;
   public List<D> Lines;
   public string Report;
-  public bool Usable;
+  public bool Usable,NeedsWogg;
  }
- static ConfigData ParseConfig(string url,byte[] bytes){
+ static ConfigData ParseConfig(string url,byte[] bytes,string wogg=null){
   var raw=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\n','\r','\t');
   if(raw.StartsWith("<"))throw new IOException("返回了网页，无法读取片源配置。");
   if(!raw.StartsWith("{")){
@@ -48,12 +48,12 @@ partial class TV {
   var sites=Items(obj,"sites").ToList();
   var lives=Items(obj,"lives").Count(x=>AbsoluteUrl(url,Read(x,"url"))!="");
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
-  var plan=Scan(url,sites);
+  var plan=Scan(url,sites,wogg);
   if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");
   string summary=sites.Count+" 个条目  ·  原生映射 "+plan.Mapped+"  ·  标准接口 "+plan.Feeds.Count+(plan.FeedRows<plan.Feeds.Count?"（来自 "+plan.FeedRows+" 项）":"")+
    (plan.Previews>0?"  ·  试看 "+plan.Previews:"")+(plan.Mounted>0?"  ·  Windows 目录 "+plan.Mounted:"")+(plan.Indexes>0?"  ·  仅检索 "+plan.Indexes:"")+(plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
    (plan.Pending>0?"  ·  待验证 "+plan.Pending:"")+"  ·  其他 "+(sites.Count-plan.Pending-plan.Mapped-plan.FeedRows-plan.Previews-plan.Mounted-plan.Indexes-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
-  return new ConfigData{Url=url,JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
+  return new ConfigData{Url=url,NeedsWogg=sites.Any(x=>Read(x,"type")=="3"&&WoggApi(Read(x,"api"))&&NeedsWoggAddress(x)),JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
    Usable=plan.Pending+plan.Mapped+plan.Feeds.Count+plan.Alternatives+plan.Indexes+plan.Mounted+plan.Previews+lives>0};
  }
  static async Task<ConfigData> DownloadConfig(string url){
@@ -89,6 +89,16 @@ partial class TV {
     if(!apply.IsEnabled)throw new Exception("检测未通过");
    }
    Capture(dialog,"settings.png");
+   var mirror=(TextBox)dialog.FindName("wogg");
+   if(mirror.IsVisible){
+    var stored=CachedText(WoggSetting(presetUrls[1]),5256000);
+    mirror.Text="http://example.org";
+    if(apply.IsEnabled)throw new Exception("接受明文玩偶站点");
+    mirror.Text="https://example.org/";
+    if(!apply.IsEnabled||!((TextBox)dialog.FindName("report")).Text.Contains("玩偶 · example.org"))throw new Exception("未更新玩偶站点预览");
+    if(stored!=CachedText(WoggSetting(presetUrls[1]),5256000))throw new Exception("预览写入站点配置");
+    Log("PASS 玩偶站点编辑、地址校验和不落盘预览");
+   }
    ((TextBox)dialog.FindName("address")).Text="invalid";
    check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(apply.IsEnabled)throw new Exception("接受错误配置");
@@ -104,11 +114,29 @@ partial class TV {
   var box=(TextBox)dialog.FindName("address");
   var result=(TextBlock)dialog.FindName("result");
   var report=(TextBox)dialog.FindName("report");
+  var wogg=(TextBox)dialog.FindName("wogg");
+  var woggRow=(DockPanel)dialog.FindName("woggRow");
+  string woggFor=null;
+  Action<ConfigData> showWogg=data=>{
+   if(data.NeedsWogg&&data.Url!=woggFor){
+    woggFor=data.Url;wogg.Text=CachedText(WoggSetting(data.Url),5256000)??"";
+   }
+   woggRow.Visibility=data.NeedsWogg?Visibility.Visible:Visibility.Collapsed;
+  };
   var check=(Button)dialog.FindName("probe");
   var apply=(Button)dialog.FindName("apply");
   ConfigData ready=null;
   int versionId=0;
   Action reset=()=>{report.Clear();versionId++;ready=null;apply.IsEnabled=false;result.Text="检测通过后才能应用，取消将保留原配置。";};
+  Action<ConfigData> preview=data=>{
+   ready=data;
+   if(data.NeedsWogg&&wogg.Text.Trim()!=""&&WoggAddress(wogg.Text.Trim())==null){
+    apply.IsEnabled=false;report.Clear();result.Text="玩偶站点需填写 HTTPS 首页地址或留空。";return;
+   }
+   if(data.NeedsWogg)data=ParseConfig(data.Url,Encoding.UTF8.GetBytes(data.JsonText),wogg.Text.Trim());
+   result.Text=data.Summary;report.Text=data.Report;report.ScrollToHome();apply.IsEnabled=data.Usable;
+  };
+  wogg.TextChanged+=(s,e)=>{if(woggRow.IsVisible&&ready!=null)preview(ready);};
   var labels=presetNames.Concat(new[]{"自定义地址"}).ToArray();
   presets.ItemsSource=labels;
   presets.SelectionChanged+=(s,e)=>{
@@ -117,13 +145,13 @@ partial class TV {
    else{box.Focus();box.SelectAll();}
   };
   box.TextChanged+=(s,e)=>{
-   reset();lines.Visibility=Visibility.Collapsed;lines.Items.Clear();
+   reset();woggRow.Visibility=Visibility.Collapsed;lines.Visibility=Visibility.Collapsed;lines.Items.Clear();
    int i=Array.IndexOf(presetUrls,box.Text);presets.SelectedIndex=i<0?presetUrls.Length:i;
   };
   lines.SelectionChanged+=(s,e)=>{reset();if(lines.SelectedIndex>=0)result.Text="请检测选中的线路。";};
   box.Text=configUrl;
   var cached=LastConfig(configUrl);
-  if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));result.Text="本地配置  ·  "+data.Summary;report.Text=data.Report;}catch(Exception){}
+  if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));showWogg(data);result.Text="本地配置  ·  "+data.Summary;report.Text=data.Report;}catch(Exception){}
   check.Click+=async(s,e)=>{
    reset();int id=versionId;
    string address=lines.SelectedItem==null?box.Text.Trim():(string)((ComboBoxItem)lines.SelectedItem).Tag;
@@ -139,13 +167,13 @@ partial class TV {
      }
      lines.Visibility=Visibility.Visible;lines.SelectedIndex=0;return;
     }
-    ready=data;result.Text=data.Summary;report.Text=data.Report;report.ScrollToHome();apply.IsEnabled=data.Usable;
+    showWogg(data);preview(data);
    }catch(Exception ex){if(id==versionId)result.Text="检测失败    "+ex.Message;}
    finally{check.IsEnabled=true;}
   };
   apply.Click+=(s,e)=>{
-   if(ready==null)return;
-   if(!SaveText(FileKey(ready.Url),ready.JsonText)||!SaveText("selected.txt",ready.Url)){
+   if(ready==null||!apply.IsEnabled)return;
+   if(!SaveText(FileKey(ready.Url),ready.JsonText)||(ready.NeedsWogg&&!SaveText(WoggSetting(ready.Url),wogg.Text.Trim()))||!SaveText("selected.txt",ready.Url)){
     result.Text="无法写入本地配置。";return;
    }
    configUrl=ready.Url;dialog.DialogResult=true;

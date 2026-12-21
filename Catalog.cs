@@ -97,6 +97,7 @@ partial class TV {
     if(name=="新6V"){await CheckSix();continue;}
     if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}
     if(name=="优汐"){await CheckManualShare();continue;}
+    if(name=="玩偶"){await CheckWogg();continue;}
     if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}

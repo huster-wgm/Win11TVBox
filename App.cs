@@ -22,7 +22,7 @@ public class Entry {
  internal Source PlaylistSource;
  internal Entry IndexMatch;
  public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
- internal string RelayUrl;
+ internal string RelayUrl,SharePath;
  public string ChannelCaption{get{return RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  public string ChannelGroup{get;set;} public string Number{get;set;}
@@ -56,6 +56,7 @@ public class Catalog {
  public string Key, Name, Api, Format;
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
+ internal bool Wogg,ClassicSearch;
  public DateTime PanUntil;
  public List<Entry> PanHits;
 }
