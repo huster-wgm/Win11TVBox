@@ -193,7 +193,7 @@ partial class TV {
    }
    throw new NoStationFrame();
   }
-  async Task StartSystemVideo(Entry ep,string url,int run,string agent,string referer,Entry[] stations,int timeout){
+  async Task StartSystemVideo(Entry ep,string url,int run,string agent,string referer,Entry[] stations,int timeout,Task warm){
    if(!Media(url)&&!(testingDeck&&tv.headerFixture!=null&&url==tv.headerFixture))throw new IOException("系统视频地址无效");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
    var player=preview=new SiteParser(tv,Get<Grid>("mediaHost"));
@@ -268,8 +268,9 @@ partial class TV {
    Get<TextBlock>("sourceName").Text="系统视频 · "+Get<TextBlock>("sourceName").Text;
    var ready=opened.Task;
    var monitor=ReadPreview(player,run,ep,true,stations==null&&!anonymous&&(NativeHls(ep)||(live||ep.Site!=null&&ep.Site.Api!=null)&&Hls(url)));
-   await Task.WhenAny(ready,monitor,Task.Delay(timeout));
+   var finished=await WaitForDecoder(ready,monitor,timeout,warm);
    if(closed||generation!=run)return;
+   if(finished==warm&&!ready.IsCompleted)throw new IOException("首选线路加载较慢，已找到同集备用线路");
    if(!ready.IsCompleted)throw new IOException(streamError??"系统视频加载超时，可尝试完整版");
    await ready;
   }

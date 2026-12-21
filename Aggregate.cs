@@ -349,7 +349,7 @@ partial class TV {
  }
  static bool NativeHls(Entry ep){
   return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
-   (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||ep.Site.Key=="荐片")&&Hls(ep.PlayId);
+   (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||Jianpian(ep.Site))&&Hls(ep.PlayId);
  }
  // Different catalogues can publish the very same stream. Keep query and request headers distinct.
  static string HlsKey(string url,string agent,string referer){
@@ -365,6 +365,40 @@ partial class TV {
   }
   return Origin(ep)+"|"+ep.Label+"|"+(ep.PlayId??ep.LibPath??ep.Url)+(ep.Label=="LIVE"?"\n"+ep.UA+"\n"+ep.Referer:"");
  }
+ // One budget across all catalogues, including multi-line results for a single title.
+ static readonly SemaphoreSlim manifestSlots=new SemaphoreSlim(4,4);
+ static async Task<Entry> FindManifest(Entry first,Entry[] pool,HashSet<string> seen,
+    Func<Entry,CancellationToken,Task<byte[]>> fetch,CancellationToken stop,Func<bool> cancel){
+  var candidates=pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)).GroupBy(PlaybackKey)
+   .Select(g=>g.First()).Take(16).ToArray();
+  Entry selected=null;
+  using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   limit.CancelAfter(2400);
+   var jobs=candidates.Select(ep=>new Func<CancellationToken,Task<Entry>>(async batch=>{
+    using(var request=CancellationTokenSource.CreateLinkedTokenSource(batch,limit.Token)){
+     await manifestSlots.WaitAsync(request.Token);
+     try{
+      lock(seen)if(!seen.Add(PlaybackKey(ep)))return null;
+      if(candidates.Length>4)request.CancelAfter(1100);
+      var data=await fetch(ep,request.Token);
+      return !request.IsCancellationRequested&&HlsManifest(data)?ep:null;
+     }finally{manifestSlots.Release();}
+    }
+   }));
+   try{
+    await ProbeRoutes(jobs,ep=>{selected=ep;return Task.FromResult(true);},
+     ()=>limit.IsCancellationRequested||cancel());
+   }catch(OperationCanceledException){if(stop.IsCancellationRequested||cancel())throw;}
+  }
+  stop.ThrowIfCancellationRequested();
+  return selected;
+ }
+ static bool KnownNativeFilm(Entry film){
+  if(film.Site==null||film.Site.Api!=null)return false;
+  return Jianpian(film.Site)||film.Site.Key=="糯米"?
+   Regex.IsMatch(film.FilmId??"",@"\A[1-9][0-9]{0,11}\z"):
+   Regex.IsMatch(film.FilmId??"",@"\A(gy|nl|hj|ff|lz):[0-9]+\z");
+ }
  // Race metadata and manifests, but serialize decoder access. Keep unverified routes for a final retry.
  static async Task<WarmRoute> ProbeEpisodes(Entry first,IEnumerable<Func<CancellationToken,Task<List<Entry>>>> jobs,
     Func<Entry,CancellationToken,Task<byte[]>> fetch,Func<Entry,Task<bool>> attempt,Func<bool> cancel,HashSet<string> attempted=null){
@@ -376,20 +410,10 @@ partial class TV {
    if(rows==null)return null;
    stop.ThrowIfCancellationRequested();
    var pool=rows.ToArray();
-   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
-    limit.CancelAfter(2400);
-    foreach(var ep in rows.Where(x=>MatchEpisode(first,x)).Take(3)){
-     stop.ThrowIfCancellationRequested();
-     var route=new WarmRoute{Selected=ep,Pool=pool};
-     if(!NativeHls(ep))return route;
-     lock(checkedUrls)if(!checkedUrls.Add(PlaybackKey(ep)))continue;
-     if(!limit.IsCancellationRequested){
-      try{if(HlsManifest(await fetch(ep,limit.Token)))return route;}
-      catch(Exception){stop.ThrowIfCancellationRequested();}
-     }
-    }
-   }
-   return new WarmRoute{Pool=pool};
+   var candidate=rows.FirstOrDefault(x=>MatchEpisode(first,x));
+   if(candidate==null)return null;
+   var pick=NativeHls(candidate)?await FindManifest(first,pool,checkedUrls,fetch,stop,cancel):candidate;
+   return new WarmRoute{Selected=pick,Pool=pool};
   }));
   await ProbeRoutes(checks,async route=>{
    if(cancel())throw new OperationCanceledException();
@@ -413,20 +437,15 @@ partial class TV {
   var seen=new HashSet<string>(StringComparer.Ordinal);
   if(NativeHls(first))seen.Add(PlaybackKey(first));
   Func<Entry[],CancellationToken,Task<WarmRoute>> check=async (pool,token)=>{
-   foreach(var ep in pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)&&seen.Add(PlaybackKey(x))).Take(2)){
-    token.ThrowIfCancellationRequested();
-    try{
-     if(HlsManifest(await fetch(ep,token)))return new WarmRoute{Selected=ep,Pool=pool};
-    }catch(Exception){if(token.IsCancellationRequested)throw;}
-   }
-   return null;
+   var pick=await FindManifest(first,pool,seen,fetch,token,()=>false);
+   return pick==null?null:new WarmRoute{Selected=pick,Pool=pool};
   };
   if(local.Any(x=>x!=first&&NativeHls(x)&&MatchEpisode(first,x)))
    jobs.Add(token=>check(local,token));
   if(parent!=null&&versions!=null&&!String.IsNullOrEmpty(first.Year)){
    foreach(var src in Providers(first.Series,false).Where(x=>x.Site!=null&&x.Site!=first.Site)){
     var known=versions.FirstOrDefault(x=>x.Site==src.Site&&!x.ShortForm&&x.Year==first.Year&&
-     SameWork(first.Series,first.Year,x.Title,x.Year)&&Regex.IsMatch(x.FilmId??"",@"^(gy|nl|hj|ff|lz):[0-9]+$"));
+     SameWork(first.Series,first.Year,x.Title,x.Year)&&KnownNativeFilm(x));
     if(known==null)continue;
     jobs.Add(async token=>{
      var rows=await Equivalent(src,first.Series,first.Year,()=>token.IsCancellationRequested,known,token);
@@ -441,13 +460,19 @@ partial class TV {
    return Task.FromResult(true);
   },()=>stop.IsCancellationRequested);
  }
- async Task<Task> WaitForMedia(Entry ep,Entry[] pool,WarmRoute standby,Task playback,Task reading,int timeout){
+ static async Task<Task> WaitForDecoder(Task playback,Task reading,int timeout,Task warm){
   using(var stop=new CancellationTokenSource()){
    var deadline=Task.Delay(timeout,stop.Token);
-   var warm=standby==null?deadline:WarmDeadline(ep,pool,standby,stop.Token);
-   var finished=await Task.WhenAny(playback,reading,deadline,warm);
+   var finished=await Task.WhenAny(playback,reading,deadline,warm??deadline);
    stop.Cancel();
    return finished;
+  }
+ }
+ async Task<Task> WaitForMedia(Entry ep,Entry[] pool,WarmRoute standby,Task playback,Task reading,int timeout){
+  using(var stop=new CancellationTokenSource()){
+   var warm=standby==null?null:WarmDeadline(ep,pool,standby,stop.Token);
+   try{return await WaitForDecoder(playback,reading,timeout,warm);}
+   finally{stop.Cancel();}
   }
  }
  async Task WarmDeadline(Entry ep,Entry[] pool,WarmRoute ready,CancellationToken stop){
@@ -522,7 +547,12 @@ partial class TV {
    var alternate=await AlternateStation(first,choose,cancel);
    if(alternate!=null)return alternate;
   }else{
-   foreach(var alt in local.Where(e=>e!=first&&MatchEpisode(first,e)).Take(4)){
+   var nearby=local.Where(e=>e!=first&&MatchEpisode(first,e)).ToArray();
+   if(nearby.Length>4&&nearby.All(NativeHls)){
+    var pick=await FindManifest(first,nearby,new HashSet<string>(tried),(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),CancellationToken.None,cancel);
+    if(pick!=null&&await attempt(pick)){changeQueue(local);return pick;}
+   }
+   foreach(var alt in nearby.Take(4)){
     if(await attempt(alt)){changeQueue(local);return alt;}
    }
    status.Text="正在并行查找同名分集…";
@@ -744,6 +774,7 @@ partial class TV {
   Log("PASS 直播备线去重、同台和请求头隔离、关闭自动换源、失败补位和取消");
  }
  async Task CheckProbes(){
+  await CheckLongLineup();
   await CheckStationRaces();
   int started=0,accepted=0;
   var fifth=new TaskCompletionSource<bool>();
@@ -861,7 +892,16 @@ partial class TV {
     var active=await TryRoutes(first,pool,async e=>{
      if(e==first){
       var pending=new TaskCompletionSource<bool>();
-      await WaitForMedia(e,pool,standby,pending.Task,pending.Task,16000);
+      if(HasMpv)await WaitForMedia(e,pool,standby,pending.Task,pending.Task,16000);
+      else using(var stop=new CancellationTokenSource()){
+       var warm=WarmDeadline(e,pool,standby,stop.Token);
+       try{
+        var initial=await WaitForDecoder(pending.Task,pending.Task,5500,warm);
+        if(initial==warm)throw new Exception("原生播放器过早换源");
+        var fallback=await WaitForDecoder(pending.Task,pending.Task,9500,warm);
+        if(fallback!=warm)throw new Exception("内嵌回退丢失备用线路");
+       }finally{stop.Cancel();}
+      }
       failedCheck=timer.ElapsedMilliseconds<7950||timer.ElapsedMilliseconds>=11000||standby.Selected==null;
       Log("模拟首选无响应，首选等待结束 "+timer.ElapsedMilliseconds+"ms");
       throw new TimeoutException();

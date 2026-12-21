@@ -578,42 +578,48 @@ partial class TV {
      }
      remaining-=Math.Min(4000,(int)stationTime.ElapsedMilliseconds);
     }
-    if(!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
-     var nativeTime=Stopwatch.StartNew();
-     Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+    // Keep one preflight alive while switching from the native decoder to the embedded fallback.
+    using(var stop=new System.Threading.CancellationTokenSource()){
+     var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
-      engine=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
-      if(rate!=0)Send("set","speed",rates[rate]);
-      Send("loadfile",target,"replace");
-      var events=ReadEvents(engine,run);
-      var start=opened.Task;
-      await tv.WaitForMedia(ep,pool,standby,start,events,5500);
+      if(!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
+       var nativeTime=Stopwatch.StartNew();
+       Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+       try{
+        engine=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+        if(rate!=0)Send("set","speed",rates[rate]);
+        Send("loadfile",target,"replace");
+        var events=ReadEvents(engine,run);
+        var start=opened.Task;
+        await WaitForDecoder(start,events,5500,warm);
+        if(closed||generation!=run)return;
+        if(!start.IsCompleted)throw new TimeoutException();
+        await start;
+       }catch(Exception ex){
+        if(closed||generation!=run)return;
+        if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
+        DelayFrames(target);
+        remaining-=Math.Min(5500,(int)nativeTime.ElapsedMilliseconds);
+        run=++generation;Stop();
+        opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;
+       }
+       if(engine!=null){
+        Get<TextBlock>("sourceName").Text+=" · Windows";
+        if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms 帧 "+((FramePlayer)engine).Frames);
+        if(!live)EnableComments(ep);
+        return;
+       }
+      }
+      systemVideo=true;
+      if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
+      await StartSystemVideo(ep,url,run,fallbackAgent,referer,stations,remaining,warm);
       if(closed||generation!=run)return;
-      if(!start.IsCompleted)throw new TimeoutException();
-      await start;
-     }catch(Exception ex){
-      if(closed||generation!=run)return;
-      if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
-      DelayFrames(target);
-      remaining-=Math.Min(5500,(int)nativeTime.ElapsedMilliseconds);
-      run=++generation;Stop();
-      opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-      streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;
-     }
-     if(engine!=null){
-      Get<TextBlock>("sourceName").Text+=" · Windows";
-      if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms 帧 "+((FramePlayer)engine).Frames);
-      if(!live)EnableComments(ep);
+      if(!live&&!audioOnly)EnableComments(ep);
+      if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
       return;
-     }
+     }finally{stop.Cancel();}
     }
-    systemVideo=true;
-    if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
-    await StartSystemVideo(ep,url,run,fallbackAgent,referer,stations,remaining);
-    if(closed||generation!=run)return;
-    if(!live&&!audioOnly)EnableComments(ep);
-    if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
-    return;
    }else{
     Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
     engine=new SystemPlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,ep.LocalFile);
