@@ -78,9 +78,14 @@ partial class TV {
   strip.Children.Add(toggle);
   strip.Children.Add(new TextBlock{Text="  "+state.Done+" / "+state.Total+" 份列表"+(state.Failed==0?"":"，"+state.Failed+" 份未加载"),VerticalAlignment=VerticalAlignment.Center});
  }
- static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop){
-  if(src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil)return src.Channels;
-  await gate.WaitAsync(stop);
+ IEnumerable<Source> ChannelFeeds(Source current){
+  return sources.Where(x=>x.Category==null&&x.Room==null&&(x.InlineChannels||Media(x.Url)))
+   .OrderByDescending(x=>x==current).GroupBy(x=>new{x.Url,x.UA,x.Referer,Inline=x.InlineChannels?x:null}).Select(g=>g.First());
+ }
+ static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop,bool refresh=false){
+  stop.ThrowIfCancellationRequested();
+  if(src.InlineChannels||(!refresh&&src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil))return src.Channels;
+  if(gate!=null)await gate.WaitAsync(stop);
   try{
    var data=await Get(src.Url,src.UA,stop,src.Referer);
    var entries=await Task.Run(()=>Playlist(Encoding.UTF8.GetString(data),src),stop);
@@ -89,14 +94,13 @@ partial class TV {
     src.Channels=entries;src.ChannelsUntil=DateTime.UtcNow.AddMinutes(2);
    }
    return entries;
-  }finally{gate.Release();}
+  }finally{if(gate!=null)gate.Release();}
  }
  async Task SearchChannels(string term){
   if(!IsLive||InRooms||loading)return;
   ClearChannelSearch();
   var current=nav.SelectedItem as Source;
-  var feeds=sources.Where(x=>x.Category==null&&x.Room==null&&Media(x.Url))
-   .OrderByDescending(x=>x==current).GroupBy(x=>new{x.Url,x.UA,x.Referer}).Select(g=>g.First()).ToList();
+  var feeds=ChannelFeeds(current).ToList();
   using(var stop=new CancellationTokenSource(12000))
   using(var gate=new SemaphoreSlim(5)){
    var heading=Find<TextBlock>("heading");

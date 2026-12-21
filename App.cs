@@ -82,6 +82,7 @@ class Source {
  internal string CategoryParent;
  internal D[] FeedFilters;
  internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();
+ internal bool InlineChannels;
  internal DateTime ChannelsUntil;
  internal List<Entry> Channels;
  internal D[] BiliFilters;
@@ -126,11 +127,7 @@ partial class TV {
   if(!force&&json!=null&&CachedText(key,30)==null)RenewConfig(configUrl);
   var sites=Items(obj,"sites").ToList();
   sources.Clear();
-  foreach(D live in Items(obj,"lives")){
-   string url=Direct(AbsoluteUrl(configUrl,Read(live,"url")));
-   var headers=new PlaybackHeaders{Agent="Mozilla/5.0"};headers.Fields(live);
-   if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=headers.Agent,Referer=headers.Referer});
-  }
+  sources.AddRange(LiveSources(configUrl,obj));
   foreach(var item in sites.Where(x=>RoomRule(x)!=null).GroupBy(RoomRule).Select(g=>g.First())){
    string name=RoomRule(item);
    sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=name!=BallLabel&&name!=AllLive&&Read(item,"searchable","1")!="0"});
@@ -161,6 +158,44 @@ partial class TV {
  static int Rank(Entry e){
   if(e.Url.StartsWith("https://cdn.jsdelivr.net/gh/feiyang666999/testvideo/",StringComparison.Ordinal))return 20;
   var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
+ static IEnumerable<Source> LiveSources(string address,D config){
+  foreach(var live in Items(config,"lives")){
+   var headers=new PlaybackHeaders{Agent="Mozilla/5.0"};headers.Fields(live);
+   var src=new Source{Name="直播   "+Read(live,"name","频道"),UA=headers.Agent,Referer=headers.Referer};
+   int n=0;
+   var seen=new HashSet<string>();
+   var entries=new List<Entry>();
+   foreach(var channel in Items(live,"channels").Take(10000)){
+    string title=Read(channel,"name").Trim(),group=Read(channel,"group",Read(live,"group",src.Caption));
+    if(title.Length==0||title.Length>150||Regex.IsMatch(title+group,@"[\x00-\x1f]"))continue;
+    var options=headers.Copy();options.Fields(channel);
+    object value;
+    var urls=channel.TryGetValue("urls",out value)&&!(value is string)?value as System.Collections.IEnumerable:null;
+    var paths=urls==null?new[]{Read(channel,"url",value as string??"")}:urls.OfType<string>().Take(64);
+    var logo=Read(channel,"logo");
+    foreach(var raw in paths){
+     if(entries.Count>=10000||++n>20000)break;
+     AddChannel(src,entries,seen,title,group,Media(logo)?logo:null,options,raw);
+    }
+    if(entries.Count>=10000||n>20000)break;
+   }
+   if(entries.Count>0){
+    src.InlineChannels=true;src.Channels=NumberChannels(entries);
+    yield return src;
+   }else{
+    src.Url=Direct(AbsoluteUrl(address,Read(live,"url")));
+    if(Media(src.Url))yield return src;
+   }
+  }
+ }
+ static void AddChannel(Source src,List<Entry> result,HashSet<string> seen,string title,string group,string logo,PlaybackHeaders headers,string raw){
+  var route=headers.Copy();
+  string url=route.MediaPath(raw.Split('$')[0]);
+  if(group=="列表更新时间"||!Media(url)||!seen.Add(url+"\n"+route.Agent+"\n"+route.Referer))return;
+  var item=new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+new Uri(url).Host,Url=url,UA=route.Agent,Referer=route.Referer};
+  IdentifyRelay(item);
+  result.Add(item);
+ }
  static List<Entry> Playlist(string text,Source src){
   var result=new List<Entry>();string group="",title="",logo=null;
   var defaults=new PlaybackHeaders{Agent=src.UA,Referer=src.Referer};
@@ -185,17 +220,12 @@ partial class TV {
    if(s.StartsWith("#")||s=="")continue;
    int comma=s.IndexOf(',');
    if(comma>0&&!s.StartsWith("http")){title=s.Substring(0,comma);s=s.Substring(comma+1).Trim();logo=null;if(s=="#genre#"){group=title;continue;}}
-   foreach(var raw in s.Split('#')){
-    var route=headers.Copy();
-    string url=route.MediaPath(raw.Split('$')[0]);
-    if(group=="列表更新时间"||!Media(url)||!seen.Add(url+"\n"+route.Agent+"\n"+route.Referer))continue;
-    Uri u=new Uri(url);
-    var item=new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=route.Agent,Referer=route.Referer};
-    IdentifyRelay(item);
-    result.Add(item);
-   }
+   foreach(var raw in s.Split('#'))AddChannel(src,result,seen,title,group,logo,headers,raw);
    headers=defaults.Copy();
   }
+  return NumberChannels(result);
+ }
+ static List<Entry> NumberChannels(List<Entry> result){
   var sorted=result.OrderBy(Rank).ToList();
   for(int i=0;i<sorted.Count;i++)sorted[i].Number=(i+1).ToString("D3");
   return sorted;
@@ -209,7 +239,7 @@ partial class TV {
   if(src.Category=="lib"&&src.Url=="0"&&p>1)return new List<Entry>();
   if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));
   if(src.Category=="pg"||src.Category=="bv"||src.Category=="search")return await Catalog(src,p);
-  if(src.Category==null)return Playlist(Encoding.UTF8.GetString(await Get(src.Url,src.UA,referer:src.Referer)),src);
+  if(src.Category==null)return await ReadChannels(src,null,System.Threading.CancellationToken.None,true);
   string s=Encoding.UTF8.GetString(await Get(home+"/list/mip-data?typeId="+src.Category+"&page="+p+"&callback="));
   D data=(D)Json(s.Substring(s.IndexOf('{'),s.LastIndexOf('}')-s.IndexOf('{')+1))["data"];
   return ((System.Collections.IEnumerable)data["items"]).Cast<D>().Select(x=>new Entry{Title=Read(x,"name"),Id=Read(x,"video_id"),Label="点播",Detail=Read(x,"duration_string")+"    ·    "+Read(x,"play_num")+" 次播放",Image=Read(x,"image").StartsWith("https://resource-cdn.tuxiaobei.com/")?Read(x,"image"):null,UA=mobile}).ToList();

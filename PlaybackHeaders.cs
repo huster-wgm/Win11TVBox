@@ -75,14 +75,34 @@ partial class TV {
   single=T4Options(t4,new PlaybackHeaders()).Single();
   if(single.Url!="https://media.example.org/watch"||single.Headers.Agent!="Test 4.0"||single.Headers.Referer!=refUrl)throw new IOException("T4 对象或地址请求头错误");
   Log("PASS 直播、T4 请求头优先级、换台隔离和无效值过滤");
-  var saved=list;var savedQueue=liveQueue;bool previous=autoSwitch;
+  const string fixture=@"{'lives':[
+   {'name':'甲','group':'央视频道','ua':'Player 2.0','referer':'https://example.org/live/','channels':[{'name':'CCTV-5','urls':['https://media.example.org/s.m3u8','http://127.0.0.1/','https://media.example.org/s.m3u8']}]},
+   {'name':'乙','channels':[{'name':'CCTV5','header':{'User-Agent':'Player 3.0'},'url':'https://media.example.org/s.m3u8|Referer=https://example.org/live/'}]},
+   {'name':'丙','channels':[{'name':'空','url':'file:///bad'}]}]}";
+  const string config="https://example.org/config.json";
+  var inline=LiveSources(config,Json(fixture)).ToList();
+  if(!ParseConfig(config,Encoding.UTF8.GetBytes(fixture)).Usable||inline.Count!=2||
+     inline.Any(x=>!x.InlineChannels||x.Channels.Count!=1)||inline[0].Channels[0].ChannelGroup!="央视频道")
+   throw new IOException("内嵌直播列表、分组或去重错误");
+  var saved=list;var savedQueue=liveQueue;bool previous=autoSwitch;var original=sources;
   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
   server.Start();
   try{
    string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/video.y4m";
    if(Media(url))throw new IOException("外部本机链接未被拒绝");
-   list=sample.Take(2).ToList();liveQueue=null;autoSwitch=true;
-   foreach(var item in list)item.Url=url;
+   var remote=inline.Select(x=>new Source{Name=x.Name,Url="https://example.org/feed.m3u",UA=x.Channels[0].UA,
+    ChannelsUntil=DateTime.UtcNow.AddMinutes(1)}).ToList();
+   foreach(var x in remote)x.Channels=Playlist("CCTV5,https://media.example.org/live",x);
+   sources=remote;
+   var first=remote[0].Channels[0];
+   var cached=await AlternateStation(first,x=>Task.FromResult(x.UA=="Player 3.0"),()=>false);
+   if(cached!=remote[1].Channels[0])throw new IOException("同址不同请求头列表未命中备用缓存");
+   sources=inline;
+   list=await Load(inline[0],1);liveQueue=null;autoSwitch=true;
+   var hits=new ChannelSearch{Term="CCTV5"};
+   foreach(var feed in ChannelFeeds(inline[0]))hits.Add(await Load(feed,1));
+   if(hits.Hits.Count!=2||hits.Visible().Count!=1)throw new IOException("内嵌直播搜索错误");
+   foreach(var item in inline.SelectMany(x=>x.Channels))item.Url=url;
    bool failed=false,played=false;
    var deck=new Deck(this,list[0],true);
    try{
@@ -116,8 +136,8 @@ partial class TV {
     }
     await playback;
     if(!failed||!played)throw new IOException("未验证同址不同参数切换");
-    Log("PASS 主窗口实际发送两组不同请求头，首线路模拟 403 后同址切换出画");
+    Log("PASS 内嵌频道搜索合并、主窗口实际发送两组不同请求头，首线路模拟 403 后跨列表同址切换出画");
    }finally{deck.Close();}
-  }finally{server.Stop();list=saved;liveQueue=savedQueue;autoSwitch=previous;}
+  }finally{server.Stop();sources=original;list=saved;liveQueue=savedQueue;autoSwitch=previous;}
  }
 }

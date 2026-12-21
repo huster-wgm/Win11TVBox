@@ -49,7 +49,7 @@ partial class TV {
   raw=Regex.Replace(raw,@"(?m)^\s*//.*$","");
   var obj=Json(raw);
   var sites=Items(obj,"sites").ToList();
-  var lives=Items(obj,"lives").Count(x=>AbsoluteUrl(url,Read(x,"url"))!="");
+  var lives=LiveSources(url,obj).Count();
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
   var plan=Scan(url,sites,wogg);
   if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");

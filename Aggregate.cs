@@ -300,14 +300,11 @@ partial class TV {
  }
  async Task<Entry> AlternateStation(Entry first,Func<Entry,Task<bool>> attempt,Func<bool> cancel){
   if(first.PlaylistSource==null||StationId(first.Title)=="")return null;
-  var alternatives=sources.Where(s=>s.Category==null&&s.Room==null&&s.Url!=first.PlaylistSource.Url&&Media(s.Url))
-   .GroupBy(s=>s.Url).Select(g=>g.First()).ToArray();
+  var alternatives=ChannelFeeds(first.PlaylistSource).Where(s=>s!=first.PlaylistSource).ToArray();
   if(alternatives.Length==0)return null;
   status.Text="正在其他直播列表查找 "+first.Title;
   var jobs=alternatives.Select(s=>new Func<CancellationToken,Task<List<Entry>>>(async stop=>{
-   var bytes=await Get(s.Url,s.UA,stop,s.Referer);
-   stop.ThrowIfCancellationRequested();
-   return Playlist(System.Text.Encoding.UTF8.GetString(bytes),s).Where(e=>SameStation(first,e)).ToList();
+   return (await ReadChannels(s,null,stop)).Where(e=>SameStation(first,e)).ToList();
   }));
   Entry selected=null;
   await ProbeRoutes(jobs,async channels=>{
