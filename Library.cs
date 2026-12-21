@@ -99,7 +99,7 @@ partial class TV {
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
-  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch?225:180))));
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch||InClips?225:180))));
   rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
@@ -166,7 +166,7 @@ partial class TV {
    SearchTabs(strip);return;
   }
   if(parent!=null||sub!=null||sections.Count<2){
-   strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":InMusic?"专辑曲目":"选择分集"):sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":InMusic?"专辑曲目":"选择分集"):sub!=null?"搜索结果":InClips?"热门 · 3 分钟以内":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
   if(FeedShortcuts(strip))return;
@@ -212,14 +212,14 @@ partial class TV {
   Shortcuts();
   var filtered=channelSearch!=null?channelSearch.Visible():candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool replay=section!=null&&sub==null&&Replay(section.Site);
-  Find<Button>("auto").Visibility=InDrive||InDriveSearch||replay||section!=null&&sub==null&&ShortDrama(section.Site)?Visibility.Collapsed:Visibility.Visible;
-  bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic||replay?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  Find<Button>("auto").Visibility=InDrive||InDriveSearch||InClips||replay||section!=null&&sub==null&&ShortDrama(section.Site)?Visibility.Collapsed:Visibility.Visible;
+  bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic||InClips||replay?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
   bool matchCards=InRooms&&section.Room==BallLabel;
-  string hint = replay||matchCards?"筛选本页球队或赛事":InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  string hint = InClips?"筛选本页标题或作者":replay||matchCards?"筛选本页球队或赛事":InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=(InDrive||InDriveSearch)&&canSearch?"输入时筛选当前列表，回车搜索已选目录及子目录。仅在本机检索。":hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
-  bool hasArt=InBiliSearch||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
+  bool hasArt=InClips||InBiliSearch||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
   wall=InShelf||(IsLive?!compactLive:hasArt&&!compact);
   bool channels=IsLive&&wall;
@@ -227,7 +227,7 @@ partial class TV {
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch?"BiliCard":"Poster":"Line"];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips?"BiliCard":"Poster":"Line"];
   if(InRooms){
    liveQueue=filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;

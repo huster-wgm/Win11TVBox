@@ -44,6 +44,7 @@ partial class TV {
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(Lessons(ep.Site)||Music(ep.Site)||Replay(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
+   if(Clips(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.Cid!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
@@ -271,7 +272,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Clips(initial.Site)&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -422,7 +423,8 @@ partial class TV {
     AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
     AssertEmbedded();
-    if((ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");
+    if(Clips(ep.Site)&&!queue.SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("短视频队列未遵循筛选");
+    if(!Clips(ep.Site)&&(ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");
     if(Music(ep.Site)){
      if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
      Capture(win,"music-player.png");
@@ -446,8 +448,9 @@ partial class TV {
     }
     Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
-    Send("seek",25,"absolute");
-    await WaitFor(()=>Math.Abs(pos-25)<3,18000,"seek");
+    double target=Clips(ep.Site)?Math.Min(25,length/2):25;
+    Send("seek",target,"absolute");
+    await WaitFor(()=>Math.Abs(pos-target)<3,18000,"seek");
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();
     var before=pos;Send("set","pause",false);
     await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
@@ -460,6 +463,15 @@ partial class TV {
     if(closed||timer.ElapsedMilliseconds>timeout)throw new Exception(action+" failed at "+pos);
     await Task.Delay(150);
    }
+  }
+  public async Task VerifyClipEnd(){
+   if(!testingDeck||queue.Length<3||!Clips(queue[current].Site)||current!=1||length<=3)throw new Exception("未找到短视频后续节目");
+   int prior=generation;
+   Send("seek",length-2,"absolute");
+   await WaitFor(()=>generation>prior&&current==2&&!changing&&width>0&&pos>.5,24000,"短视频片尾连播");
+   if(episodes.SelectedItem!=queue[2]||commentId!=queue[2].Cid)throw new Exception("自动连播队列或弹幕未更新");
+   AssertEmbedded();
+   Log("PASS 短视频片尾自动连播 "+width+"x"+height);
   }
   public async Task VerifyBiliNext(){
    if(!testingDeck||queue.Length<2||queue[0].Cid==queue[1].Cid)throw new Exception("缺少第二集");

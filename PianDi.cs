@@ -255,7 +255,9 @@ partial class TV {
    if(list.Count==0||!HasNextPage(list,1))throw new IOException("片帝推荐未分页");
    var first=list.First().FilmId;
    await Task.Delay(2700);Capture(w,"piandi.png");
-   TurnPage(1);await WaitShelf();
+   var next=Find<System.Windows.Controls.Button>("next");
+   if(!next.IsVisible||!next.IsEnabled)throw new IOException("片帝翻页按钮不可用");
+   next.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));await WaitShelf();
    if(page!=2||list.Count==0||list.First().FilmId==first)throw new IOException("片帝翻页异常");
    Log("PASS 片帝推荐翻页 "+list.Count+" 项");
    const string term="仙逆";

@@ -124,6 +124,12 @@ partial class TV {
      continue;
     }
    }
+   if(ClipAlternative(site,address)){
+    if(used.Add(ClipLabel))plan.Resources.Add(new Catalog{Key=ClipKey,Name=ClipLabel,Searchable=false,Changeable=false});
+    plan.Unsupported++;
+    plan.Details.Add(name+"    /    原插件未适配 · B 站热门短视频（替代）");
+    continue;
+   }
    if(BallAlternative(site)&&ConfigName(address)=="饭太硬"){
     plan.Unsupported++;
     plan.Details.Add(name+"    /    原站未验证 · 88 看球（直播页替代）");
