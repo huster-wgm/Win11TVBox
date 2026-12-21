@@ -58,7 +58,7 @@ partial class TV {
  }
 
  static IEnumerable<Entry> ParseEpisodes(Entry film,D detail){
-  if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可供 mpv 播放的分集。");
+  if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可播放的分集。");
   var title=Read(detail,"vod_name").Trim();
   var year=YearOf(Read(detail,"vod_year"));
   if(title=="")title=film.Title;

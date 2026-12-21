@@ -246,6 +246,7 @@ partial class TV {
    }
   }";
  }
+#if WITH_MPV
  static bool PdMedia(string url){
   if(String.IsNullOrEmpty(url)||url.Length>4096||!Media(url))return false;
   var u=new Uri(url);
@@ -403,6 +404,13 @@ partial class TV {
    AssertEmbedded();
   }
  }
+#else
+ partial class Deck {
+  void CancelPdTrial(){}
+  Task PlayPd(Entry ep){return LoadTrack(ep);}
+ }
+ Task CheckPdNative(bool failure=false){throw new IOException("片帝直链试播检查需要 -WithMpv 构建");}
+#endif
  async Task CheckPdRoute(){
   var original=sources;var saved=list;var prior=sub;
   var oldParent=parent;var oldVersions=versions;

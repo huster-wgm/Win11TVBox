@@ -232,8 +232,23 @@ partial class TV {
      int code=HttpFailure(val as string);
      if(code!=0)streamError=StreamFailure(code);
     }
+    // The decoder can enqueue the HTTP warning just after its terminal event.
+    if((name=="error"||name=="eof"&&!opened.Task.IsCompleted)&&HasMpv&&streamError==null){
+     var grace=Stopwatch.StartNew();
+     while(grace.ElapsedMilliseconds<250&&streamError==null){
+      if(closed||generation!=run||engine!=player)return;
+      object detail;
+      var next=player.Poll(out detail);
+      if(next==null){await Task.Delay(20);continue;}
+      if(next=="log"){
+       int code=HttpFailure(detail as string);
+       if(code!=0)streamError=StreamFailure(code);
+      }
+     }
+     if(closed||generation!=run||engine!=player)return;
+    }
     if(name=="error"){clock.Text=streamError??"线路不可用";if(!opened.TrySetException(new Exception(streamError??"打开媒体失败，请切换线路。")))await Recover();return;}
-    if(name=="eof"&&!opened.Task.IsCompleted){opened.TrySetException(new Exception("媒体在开始播放前已结束"));return;}
+    if(name=="eof"&&!opened.Task.IsCompleted){opened.TrySetException(new Exception(streamError??"媒体在开始播放前已结束"));return;}
     if(name=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";return;}
     switch(name){
      case "duration":length=Convert.ToDouble(val);seek.Maximum=length;break;
@@ -525,8 +540,11 @@ partial class TV {
      agent=ep.Room==Douyu?dyMobile:desktop;
     }
    }
+#if WITH_MPV
    if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
-   else if(ep.LocalFile==null||Webm(ep)){
+   else
+#endif
+   if(ep.LocalFile==null||Webm(ep)){
     systemVideo=true;
     if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
     await StartSystemVideo(ep,url,run,agent,referer,stations);

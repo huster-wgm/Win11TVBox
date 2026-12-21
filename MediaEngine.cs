@@ -11,7 +11,13 @@ partial class TV {
   string Poll(out object value,double timeout=0);
   string ReadProperty(string name);
  }
- static bool HasMpv{get{return System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"libmpv-2.dll"));}}
+ static bool HasMpv{get{
+#if WITH_MPV
+  return System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"libmpv-2.dll"));
+#else
+  return false;
+#endif
+ }}
  // MediaElement owns its rendering surface. All events run on the WPF dispatcher.
  sealed class SystemPlayer:IPlayerEngine {
   readonly System.Windows.Controls.Grid host;
@@ -87,6 +93,7 @@ partial class TV {
    disposed=true;video.Close();host.Children.Remove(video);
   }
  }
+#if WITH_MPV
  // libmpv client.h, x64. The deck owns the handle on the dispatcher thread.
  sealed class MediaEngine : IPlayerEngine {
   const string dll="libmpv-2.dll";
@@ -201,6 +208,7 @@ partial class TV {
    if(old!=IntPtr.Zero)Task.Run(()=>mpv_terminate_destroy(old));
   }
  }
+#endif
  // Read status codes from the decoder without exposing request URLs or headers.
  static readonly System.Text.RegularExpressions.Regex mediaHttp=new System.Text.RegularExpressions.Regex(
   @"(?i)\bHTTP(?:/\d(?:\.\d)?)?\s+(?:error\s+)?([45][0-9]{2})\b|\b(403)\s+forbidden\b");
@@ -214,6 +222,7 @@ partial class TV {
     code==408||code==504?"播放服务器响应超时":code>=500?"播放服务器暂不可用":"媒体请求失败";
   return reason+" (HTTP "+code+")";
  }
+#if WITH_MPV
  static int ProbeMedia(bool audio){
   try{
    var input=Json(Encoding.UTF8.GetString(Convert.FromBase64String(Console.ReadLine())));
@@ -240,6 +249,17 @@ partial class TV {
     return status!=0?status:5;
    }
  }
+#else
+ static int ProbeMedia(bool audio){return 4;}
+#endif
+ async Task<int> CheckPlayerResponse(string url){
+  headerFixture=url;
+  try{
+   await Watch(new Entry{Title="HTTP 测试",Label="LIVE",Url=url,DirectInput=true,LiveInput=true},true);
+   return 0;
+  }catch(Exception e){return HttpFailure(e.Message);}
+  finally{headerFixture=null;}
+ }
  async Task CheckMediaErrors(){
   foreach(int code in new[]{403,404,410,429,500,503}){
    var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
@@ -247,7 +267,7 @@ partial class TV {
    try{
     string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/test.m3u8";
     if(Media(url))throw new Exception("本机链接未被拒绝");
-    var probe=Task.Run(()=>ProbeStream(url,null,false));
+    var probe=CheckPlayerResponse(url);
     while(!probe.IsCompleted){
      if(!server.Pending()){await Task.WhenAny(probe,Task.Delay(25));continue;}
      using(var client=await server.AcceptTcpClientAsync())

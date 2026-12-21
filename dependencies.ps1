@@ -1,4 +1,7 @@
-param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia)
+param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv)
+if ($SystemMedia -and ($WithMpv -or $Diagnostics)) { throw 'SystemMedia cannot be combined with WithMpv or Diagnostics.' }
+if ($Diagnostics -and $NoPlugins) { throw 'Diagnostics requires the optional plugin tools.' }
+$SystemMedia = !($WithMpv -or $Diagnostics)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force deps | Out-Null

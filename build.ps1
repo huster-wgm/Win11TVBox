@@ -1,8 +1,16 @@
-param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia)
+param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv, [switch]$Portable)
+if ($SystemMedia -and ($WithMpv -or $Diagnostics)) { throw 'SystemMedia cannot be combined with WithMpv or Diagnostics.' }
+if ($Diagnostics -and $NoPlugins) { throw 'Diagnostics requires the optional plugin tools.' }
+$SystemMedia = !($WithMpv -or $Diagnostics)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$dest = if ($SystemMedia) {"out/system-media"} elseif ($NoPlugins) {"out/standalone"} elseif ($env:WINTVBOX_TEST) {"out/test"} else {"out/native"}
+$dest = if ($env:WINTVBOX_TEST) {
+    if ($SystemMedia) {"out/test-system"} else {"out/test"}
+} elseif ($NoPlugins) {
+    if ($SystemMedia) {"out/standalone-system"} else {"out/standalone"}
+} elseif ($SystemMedia) {"out/system-media"} else {"out/native"}
+$backend = if ($SystemMedia) {"/define:SYSTEM_MEDIA"} else {"/define:WITH_MPV"}
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
 Copy-Item WinTVBox.ico,deps\Microsoft.Web.WebView2.Core.dll,deps\Microsoft.Web.WebView2.Wpf.dll,deps\WebView2Loader.dll -Destination $dest -Force
 if ($SystemMedia) {
@@ -15,5 +23,14 @@ if ($Diagnostics) {
     Copy-Item PluginCheck.cjs -Destination out/diagnostics -Force
     Copy-Item deps/plugins/*,PluginHost.cjs -Destination out/diagnostics/plugins -Force
 }
-& "$framework\csc.exe" /nologo /target:winexe /win32icon:WinTVBox.ico /resource:WinTVBox.ico,WinTVBox.ico /optimize+ /platform:x64 /codepage:65001 /lib:"$framework\WPF" /resource:Player.xaml,Player.xaml /lib:deps /r:System.Xml.Linq.dll,WindowsFormsIntegration.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Net.Http.dll,System.Web.dll,System.Web.Extensions.dll,Microsoft.CSharp.dll /resource:Settings.xaml,Settings.xaml /resource:Main.xaml,Main.xaml /out:"$dest\WinTVBox.exe" Rabbit.cs ShortDrama.cs FeedLines.cs Clips.cs Ball.cs PianDi.cs Wencai.cs Gimy.cs Gz360.cs SportsReplay.cs SearchScope.cs FeedCategories.cs ChannelSearch.cs CommentImport.cs Danmaku.cs BiliTopics.cs Library.cs Jianpian.cs Wasu.cs Music.cs Cantonese.cs Drive.cs DriveSearch.cs TitleIndex.cs Lessons.cs Discovery.cs Listen.cs WebVod.cs Rooms.cs AllLive.cs PhoneReceiver.cs SixV.cs PanSou.cs PlaybackHeaders.cs LocalVideo.cs MacShares.cs ManualShares.cs SeedHub.cs SharePreview.cs Shares.cs MediaEngine.cs Subscriptions.cs T4Playback.cs DeclaredFeeds.cs Supplements.cs ConfigMirrors.cs Settings.cs CatalogCache.cs NativeVod.cs Nuomi.cs NuomiIndex.cs Aggregate.cs App.cs Vod.cs Libvio.cs Player.cs Catalog.cs
+& "$framework\csc.exe" /nologo $backend /target:winexe /win32icon:WinTVBox.ico /resource:WinTVBox.ico,WinTVBox.ico /optimize+ /platform:x64 /codepage:65001 /lib:"$framework\WPF" /resource:Player.xaml,Player.xaml /lib:deps /r:System.Xml.Linq.dll,WindowsFormsIntegration.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Net.Http.dll,System.Web.dll,System.Web.Extensions.dll,Microsoft.CSharp.dll /resource:Settings.xaml,Settings.xaml /resource:Main.xaml,Main.xaml /out:"$dest\WinTVBox.exe" Rabbit.cs ShortDrama.cs FeedLines.cs Clips.cs Ball.cs PianDi.cs Wencai.cs Gimy.cs Gz360.cs SportsReplay.cs SearchScope.cs FeedCategories.cs ChannelSearch.cs CommentImport.cs Danmaku.cs BiliTopics.cs Library.cs Jianpian.cs Wasu.cs Music.cs Cantonese.cs Drive.cs DriveSearch.cs TitleIndex.cs Lessons.cs Discovery.cs Listen.cs WebVod.cs Rooms.cs AllLive.cs PhoneReceiver.cs SixV.cs PanSou.cs PlaybackHeaders.cs LocalVideo.cs MacShares.cs ManualShares.cs SeedHub.cs SharePreview.cs Shares.cs MediaEngine.cs Subscriptions.cs T4Playback.cs DeclaredFeeds.cs Supplements.cs ConfigMirrors.cs Settings.cs CatalogCache.cs NativeVod.cs Nuomi.cs NuomiIndex.cs Aggregate.cs App.cs Vod.cs Libvio.cs Player.cs Catalog.cs
 if ($LASTEXITCODE) {exit $LASTEXITCODE}
+if ($Portable) {
+    $files = @("WinTVBox.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.Wpf.dll", "WebView2Loader.dll")
+    if (!$SystemMedia) { $files += "libmpv-2.dll" }
+    $paths = $files | ForEach-Object { Join-Path $dest $_ }
+    $archive = if ($SystemMedia) {"out/WinTVBox-SystemMedia.zip"} else {"out/WinTVBox-WithMpv.zip"}
+    Compress-Archive -LiteralPath $paths -DestinationPath $archive -Force
+    Write-Host "Archive: $archive"
+}
+Write-Host "Built: $dest/WinTVBox.exe"
