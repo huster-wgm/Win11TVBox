@@ -108,6 +108,9 @@ partial class TV {
     if(name=="聚剧联搜"){await CheckSeedCombined();continue;}
     if(name=="聚剧浏览"){await CheckSeedShelf();continue;}
     if(name=="网盘找片"||name=="聚剧频道"){await CheckSeedPosts();continue;}
+    if(name=="玩偶换源"||name=="聚剧换源"||name=="玩偶在线换源"||name=="聚剧在线换源"){
+     await CheckSeedFailure(name.StartsWith("玩偶"),name.Contains("在线"));continue;
+    }
     if(name=="玩偶找片"||name=="聚剧找片"){await CheckSeed(false,name=="玩偶找片",true);continue;}
     if(name=="玩偶网页"||name=="玩偶实测"){await CheckSeed(name=="玩偶实测",true);continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}

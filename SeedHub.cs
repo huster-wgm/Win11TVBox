@@ -292,6 +292,53 @@ partial class TV {
    button.ContextMenu=menu;menu.IsOpen=true;
   }catch(Exception){if(sharePage==page)message.Text="未能读取当前页面，请等加载完成后重试。";}
  }
+ async Task CheckSeedEpisode(){
+   for(int n=0;n<160&&sub.Searching;n++)await Task.Delay(100);
+   var film=list.SelectMany(x=>x.Versions??new[]{x}).First(x=>x.Title=="仙逆"&&x.Year=="2023"&&Origin(x)=="光影");
+   Play(film);
+   for(int n=0;n<200&&parent==null;n++)await Task.Delay(100);
+   if(parent==null)throw new IOException("未进入同名片选集");
+   await Watch(list.First(x=>EpisodeKey(x.Title)=="集2"&&Origin(x)=="光影"),true);
+   Back();
+ }
+ async Task CheckSeedFailure(bool wogg,bool online){
+  ChangeTab(true);
+  string name=wogg?"玩偶":"聚剧";
+  if(wogg?!hasWoggWeb:!hasSeed)throw new IOException("订阅没有"+name+"网页");
+  var saved=autoSwitch;
+  try{
+   parent=null;versions=null;
+   var src=sub=new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};
+   Action<CoreWebView2> deny=core=>{
+    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+    core.WebResourceRequested+=(s,e)=>e.Response=core.Environment.CreateWebResourceResponse(
+     new MemoryStream(Encoding.UTF8.GetBytes("denied")),403,"Forbidden","Content-Type: text/plain");
+   };
+   if(!online){
+    autoSwitch=false;
+    var ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await OpenSeed(src.Url,core=>{deny(core);core.NavigationCompleted+=(s,e)=>ready.TrySetResult(e.HttpStatusCode);},wogg);
+    if(await Task.WhenAny(ready.Task,Task.Delay(7000))!=ready.Task||ready.Task.Result!=403||sharePage==null||sub.Section!="cloud")
+     throw new IOException("关闭换源时未保留原站");
+    autoSwitch=true;
+    SeedFailure(sharePage,previewEntry,sub,version-1,403);
+    if(sharePage==null)throw new IOException("旧页面触发了新搜索");
+    CloseSharePreview();
+    src.Url="提取码1234";
+    await OpenSeed(src.Url,deny,wogg);await Task.Delay(200);
+    if(sharePage==null||sub.Section!="cloud")throw new IOException("提取码进入统一搜索");
+    CloseSharePreview();src.Url="仙逆";
+   }
+   autoSwitch=true;
+   await OpenSeed(src.Url,online?null:deny,wogg);
+   if(sharePage!=null||shareOrigin!=null||Find<Grid>("shareBrowser").Children.Count!=0||
+      sub!=src||sub.Section!=null||sub.Url!="仙逆"||!Find<Grid>("libraryView").IsVisible)
+    throw new IOException(name+"未触发首次失败换源，需核实站点响应");
+   await WaitShelf();
+   await CheckSeedEpisode();
+   Log("PASS "+name+(online?"原站首次打开失败":"模拟 403、关闭开关、旧请求及提取码隔离")+"，按原片名检索，光影第 2 集主窗口实播");
+  }finally{autoSwitch=saved;CloseSharePreview();}
+ }
  async Task CheckSeed(bool online,bool wogg=false,bool findFilm=false){
   if(findFilm){ChangeTab(true);await WaitShelf();}
   string name=wogg?"玩偶":"聚剧";
@@ -309,7 +356,8 @@ partial class TV {
     SeedUrl("A & B")!="https://sidhub.cc/s/A%20%26%20B/?page=1"))throw new IOException("聚剧识别或片名编码错误");
   demo["searchable"]=0;
   if(SeedSite(DefaultAddress,demo))throw new IOException("未遵循搜索开关");
-  var saved=sub;var before=list;
+  var saved=sub;var before=list;bool savedSwitch=autoSwitch;
+  if(online)autoSwitch=false;
   try{
    sub=new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};
    var bar=new StackPanel();SearchTabs(bar);
@@ -383,19 +431,13 @@ partial class TV {
     Find<Button>("shareFind").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     if(sharePage!=null||shareOrigin!=null||Find<Grid>("shareBrowser").Children.Count!=0||
        sub.Url!="仙逆"||sub.Section!=null||parent!=null)throw new IOException("预览同名搜索未释放两页或片名不匹配");
-    for(int n=0;n<160&&sub.Searching;n++)await Task.Delay(100);
-    var film=list.SelectMany(x=>x.Versions??new[]{x}).First(x=>x.Title=="仙逆"&&x.Year=="2023"&&Origin(x)=="光影");
-    Play(film);
-    for(int n=0;n<200&&parent==null;n++)await Task.Delay(100);
-    if(parent==null)throw new IOException("未进入同名片选集");
-    await Watch(list.First(x=>EpisodeKey(x.Title)=="集2"&&Origin(x)=="光影"),true);
-    Back();
+    await CheckSeedEpisode();
     Log("PASS "+name+"样例切换备用分享后按原片名检索，光影第 2 集主窗口实播");
     return;
    }
    CloseSharePreview();
    if(shareOrigin!=null||Find<Grid>("shareBrowser").Children.Count!=0||sharePage!=null||list!=before||!Find<Grid>("libraryView").IsVisible||button.IsVisible)throw new IOException("返回错误");
    Log("PASS "+name+"入口、同名影视、搜索开关、地址编码、隐私窗口、可见分享筛选、去重、夸克返回原详情、换百度分享及双页释放（本地样例）");
-  }finally{CloseSharePreview();sub=saved;}
+  }finally{autoSwitch=savedSwitch;CloseSharePreview();sub=saved;}
  }
 }

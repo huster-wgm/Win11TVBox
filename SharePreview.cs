@@ -399,9 +399,20 @@ partial class TV {
   if(Environment.GetCommandLineArgs().Contains("--test"))Log("厂长官网首次加载失败 HTTP "+code+"，转到同名影视");
   Play(card);
  }
+ void SeedFailure(WebView2 page,Entry card,Source original,int request,int code){
+  if(!autoSwitch||page!=sharePage||card!=previewEntry||shareOrigin!=null||request!=version||original!=sub||
+     activeDeck!=null||ShareSearchTerm(card)==null)return;
+  string name=card.WoggWeb?"玩偶":"聚剧";
+  string reason=code>0?"HTTP "+code:"加载失败";
+  FindShareVod(card);
+  if(sharePage!=null||sub!=original||sub.Section!=null)return;
+  Find<TextBlock>("heading").Text=original.Caption+"   ·   "+name+" "+reason+"，已切到影视";
+  if(Environment.GetCommandLineArgs().Contains("--test"))Log(name+"首次打开失败 "+reason+"，切到同名影视");
+ }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
   if(sharePage!=null||activeDeck!=null||entry==null)return;
   bool seed=entry.SeedQuery!=null;
+  var original=sub;int request=version;
   string provider=entry.WoggWeb?"玩偶":"聚剧";
   bool cz=entry.IndexId!=null;
   string pageUrl=cz?CzWebsite(entry):entry.ShareLink;
@@ -457,6 +468,7 @@ partial class TV {
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
     else message.Text=cz?"已阻止弹窗。":seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
+   var initialPage=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
    bool firstPage=true;
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
@@ -474,6 +486,8 @@ partial class TV {
      return;
     }
     if(seed){
+     bool failed=(!e.IsSuccess||e.HttpStatusCode>=400)&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled;
+     initialPage.TrySetResult(failed?e.HttpStatusCode:-1);
      message.Text=e.IsSuccess&&e.HttpStatusCode<400?provider+"   ·   选择片名后可点「本页分享」。仅支持公开网盘链接。":
       e.HttpStatusCode==403?"站点要求验证或拒绝访问。验证由站点处理，未取得结果。":provider+"加载失败，可刷新或返回其他来源。";
      return;
@@ -483,12 +497,19 @@ partial class TV {
    core.HistoryChanged+=(s,e)=>{if(page==sharePage)prev.IsEnabled=core.CanGoBack;};
    if(fixture!=null)fixture(core);
    core.Navigate(address.AbsoluteUri);
+   if(seed&&autoSwitch){
+    page.Unloaded+=(s,e)=>initialPage.TrySetResult(-1);
+    await Task.WhenAny(initialPage.Task,Task.Delay(12000));
+    int code=initialPage.Task.IsCompleted?await initialPage.Task:0;
+    if(code>=0)SeedFailure(page,entry,original,request,code);
+   }
    if(cz&&autoSwitch){
     await Task.Delay(12000);
     if(firstPage)CzFailure(page,entry,0);
    }
   }catch(Exception ex){
    if(cz&&autoSwitch){CzFailure(page,entry,0);return;}
+   if(seed&&autoSwitch)SeedFailure(page,entry,original,request,0);
    if(fixture!=null&&page==sharePage)Log("预览启动失败 "+ex.GetType().Name);
    if(page==sharePage)message.Text=cz?"厂长官网加载失败，可返回列表或搜索同名影视。":seed?"无法打开"+provider+"，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
   }

@@ -253,12 +253,12 @@ partial class TV {
     }
    }
    if(mode==WoggSection){
-    choice.ToolTip="手动将片名发送至 www.wogg.net，站点可能要求验证。";
+    choice.ToolTip="手动将片名发送至 www.wogg.net，站点可能要求验证。"+(autoSwitch?"首次加载失败时，自动用原片名搜索已启用的点播源。":"");
     choice.Click+=async(s,e)=>{if(sub!=null&&hasWoggWeb)await OpenSeed(sub.Url,null,true);};
     strip.Children.Add(choice);continue;
    }
    if(mode==SeedSection){
-    choice.ToolTip="手动将片名发送至 sidhub.cc，站点可能要求验证。";
+    choice.ToolTip="手动将片名发送至 sidhub.cc，站点可能要求验证。"+(autoSwitch?"首次加载失败时，自动用原片名搜索已启用的点播源。":"");
     choice.Click+=async(s,e)=>{if(sub!=null&&hasSeed)await OpenSeed(sub.Url);};
     strip.Children.Add(choice);continue;
    }
