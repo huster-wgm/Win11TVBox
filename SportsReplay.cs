@@ -12,8 +12,32 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string ReplayKey="sports-replay";
  static bool Replay(Catalog site){return site!=null&&site.Key==ReplayKey;}
- static string ReplayHint(Catalog site){
-  return (site.PlaybackUrl==null?"暴风公开片库   ·   多多原站未提供回放接口":new Uri(site.PlaybackUrl).Host)+"   ·   单击播放，输入球队或赛事名筛选本页";
+ static readonly ReplaySport[] ReplaySports={
+  new ReplaySport{Id=54,Key="football",Name="足球"},new ReplaySport{Id=55,Key="basketball",Name="篮球"},
+  new ReplaySport{Id=56,Key="tennis",Name="网球"},new ReplaySport{Id=57,Key="snooker",Name="斯诺克"}
+ };
+ sealed class ReplaySport{public int Id;public string Key,Name;}
+ bool CanSearchReplay{get{
+  var current=sub??section;
+  return current!=null&&Replay(current.Site)&&current.Site.PlaybackUrl==null&&parent==null;
+ }}
+ static string ReplayHint(Source src,int count){
+  if(src.Site.PlaybackUrl!=null)return new Uri(src.Site.PlaybackUrl).Host+"   ·   单击播放，输入球队或赛事名筛选本页";
+  if(count==0)return src.ReplayTerm==null?"此分类暂无回放":"此分类未找到匹配的回放，可切换运动项目或更换关键词";
+  return "暴风回放   ·   输入队名、选手或赛事筛选本页，回车搜索本类全部回放";
+ }
+ void StartReplaySearch(Source sport,string term){
+  if(!CanSearchReplay||sport.Site!=section.Site||String.IsNullOrWhiteSpace(term)||term.Length>100)return;
+  sub=new Source{Site=sport.Site,Name=sport.Name,Category="catalogReplay",Section=sport.Section,Url=sport.Url,ReplayTerm=term};
+  ShowList(1);
+ }
+ void ReplayButtons(StackPanel strip){
+  var current=sub;
+  foreach(var sport in sections.Where(x=>x.Site==current.Site)){
+   var button=new Button{Content=sport.Section,Background=current.Url==sport.Url?selected:clear,FontSize=13};
+   button.Click+=(s,e)=>{if(current==sub)StartReplaySearch(sport,current.ReplayTerm);};
+   strip.Children.Add(button);
+  }
  }
  static string ReplayEndpoint(D site){
   var ext=Field(site,"ext");
@@ -58,34 +82,80 @@ partial class TV {
   return result;
  }
  static async Task<List<Entry>> ReplayPage(Source src,int page,CancellationToken stop){
-  string url=ReplayRequest(src,page);
   if(src.Site.PlaybackUrl!=null){
+   string url=ReplayRequest(src,page);
    var root=new Uri(url).GetLeftPart(UriPartial.Authority)+"/";
    var bytes=await Get(url,desktop,stop,root);
    return ReplayItems(src,Json(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF')),page);
   }
-  string category=src.Url=="football"?"54":"55";
-  var doc=await Feed("gy","ac=detail&t="+category+"&pg="+page,stop);
+  var sport=ReplaySports.SingleOrDefault(x=>x.Key==src.Url);
+  if(sport==null||page<1)throw new IOException("回放分类或页码错误");
+  string category=sport.Id.ToString();
+  string keyword=src.ReplayTerm==null?"":"&wd="+Uri.EscapeDataString(src.ReplayTerm);
+  var doc=await Feed("gy","ac=detail&t="+category+"&pg="+page+keyword,stop);
   var items=Items(doc,"list").ToArray();
   var result=new List<Entry>();
   int last;Int32.TryParse(Read(doc,"pagecount"),out last);
   var seen=new HashSet<string>();
+  int matched=0;
   foreach(var row in items){
    if(Read(row,"type_id")!=category)continue;
    var title=Read(row,"vod_name").Trim();if(title=="")continue;
+   if(src.ReplayTerm!=null&&title.IndexOf(src.ReplayTerm,StringComparison.OrdinalIgnoreCase)<0)continue;
+   matched++;
    var film=new Entry{Title=title,Site=src.Site};
    var parts=ParseEpisodes(film,row).Where(ep=>Hls(ep.PlayId)&&seen.Add(ep.PlayId)).ToArray();
    var date=Regex.Match(title,@"(?<y>20\d\d)(?<m>\d\d)(?<d>\d\d)$");
    var stamp=date.Success?date.Groups["y"].Value+"-"+date.Groups["m"].Value+"-"+date.Groups["d"].Value:Read(row,"vod_year");
    if(date.Success)title=title.Substring(0,date.Index).TrimEnd();
+   if(!date.Success&&!Regex.IsMatch(stamp,@"^(19|20)\d\d$")){
+    var updated=Regex.Match(Read(row,"vod_time"),@"^20\d\d-\d\d-\d\d");
+    stamp=updated.Success?"更新于 "+updated.Value:"";
+   }
    foreach(var ep in parts){
     var part=parts.Length>1?"   ·   "+ep.Title:"";
-    result.Add(new Entry{Site=src.Site,Label=src.Section,Title=title,Detail=stamp+"   ·   暴风回放"+part,
+    result.Add(new Entry{Site=src.Site,Label=src.Section,Title=title,Detail=(stamp==""?"":stamp+"   ·   ")+"暴风回放"+part,
      LastPage=last,PlayId=ep.PlayId});
    }
   }
-  if(items.Length>0&&result.Count==0)throw new IOException("当前页没有可播放的赛事回放");
+  if(matched>0&&result.Count==0)throw new IOException("当前页没有可播放的赛事回放");
   return result;
+ }
+ async Task CheckReplaySearch(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>Replay(x.Site)&&x.Site.PlaybackUrl==null);
+  await WaitShelf();
+  foreach(var test in new[]{new[]{"football","曼城"},new[]{"basketball","湖人"},new[]{"tennis","网球"},new[]{"snooker","斯诺克"}}){
+   var sport=sections.Single(x=>x.Url==test[0]);
+   SelectSection(sport);await WaitShelf();
+   string term=test[1];query.Text=term;
+   Find<Button>("search").RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+   await WaitShelf();
+   if(sub==null||sub.ReplayTerm!=term||list.Any(x=>x.Label!=sport.Section||!x.Title.Contains(term))||
+      !Find<Button>("next").IsEnabled)throw new IOException("回放搜索或分页不匹配 "+term);
+   var first=list.First().PlayId;TurnPage(1);await WaitShelf();
+   if(list.Any(x=>!x.Title.Contains(term)||x.Detail.StartsWith("0   ·"))||list.First().PlayId==first||page!=2)throw new IOException("翻页丢失回放关键词");
+   Log("PASS "+sport.Section+" "+term+" 跨页检索，第 2 页 "+list.Count+" 项");
+   if(test[0]=="basketball"){
+    Action<string> click=name=>Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(b=>Equals(b.Content,name))
+     .RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+    click("足球回放");
+    if(sub.Url!="football"||sub.ReplayTerm!=term||page!=1)throw new IOException("切换回放类别丢失关键词");
+    click("篮球回放");await WaitShelf();
+    if(sub.Url!="basketball"||sub.ReplayTerm!=term||list.Any(x=>x.Label!="篮球回放"||!x.Title.Contains(term)))
+     throw new IOException("快速切换类别后出现过期结果");
+    Log("PASS 回放检索切换项目保留关键词，快速返回篮球");
+   }
+   if(test[0]=="tennis"||test[0]=="snooker"){
+    var pick=list.First();rows.SelectedItem=pick;
+    await Task.Delay(220);Capture(w,"replay-"+test[0]+".png");
+    await Watch(pick,true);
+    if(page!=2||sub.ReplayTerm!=term||rows.SelectedItem!=pick)throw new IOException("回放搜索返回错误");
+    Log("PASS "+sport.Section+" 主窗口实播 "+pick.Title);
+   }
+   Back();await WaitShelf();
+   if(sub!=null||page!=1||section!=sport)throw new IOException("未恢复原回放分类");
+  }
  }
  async Task CheckReplays(){
   var declared=new D{{"type",3},{"key","回放测试"},{"api","csp_Doubao"},{"ext",new D{{"playbackUrl","https://sports.example.org/api/replay"}}}};
@@ -102,7 +172,7 @@ partial class TV {
   ChangeTab(true);
   var menu=nav.Items.Cast<Source>().Single(x=>Replay(x.Site)&&x.Site.PlaybackUrl==null);
   nav.SelectedItem=menu;await WaitShelf();
-  if(sections.Count!=2||Providers("回放",true).Any(s=>Replay(s.Site))||Find<Button>("search").IsEnabled)throw new IOException("赛事回放未隔离");
+  if(sections.Count!=4||Providers("回放",true).Any(s=>Replay(s.Site))||!Find<Button>("search").IsEnabled)throw new IOException("赛事回放未隔离");
   var first=list.First().PlayId;
   TurnPage(1);await WaitShelf();
   if(page!=2||list.First().PlayId==first)throw new IOException("足球回放翻页失败");

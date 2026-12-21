@@ -38,8 +38,8 @@ partial class TV {
   foreach(var site in plan.Resources.Where(Clips))
    sources.Insert(index++,new Source{Category="clips",Name=site.Name,Site=site,Section="热门短视频"});
   foreach(var site in plan.Resources.Where(Replay)){
-   sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="足球回放",Url="football"});
-   sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section="篮球回放",Url="basketball"});
+   foreach(var sport in ReplaySports.Where(x=>site.PlaybackUrl==null||x.Id<=55))
+    sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section=sport.Name+"回放",Url=sport.Key});
   }
   if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted",DriveSearch=plan.DriveSearch});
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
@@ -106,6 +106,7 @@ partial class TV {
     if(name=="玩偶找片"||name=="聚剧找片"){await CheckSeed(false,name=="玩偶找片",true);continue;}
     if(name=="玩偶网页"||name=="玩偶实测"){await CheckSeed(name=="玩偶实测",true);continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
+    if(name=="回放检索"){await CheckReplaySearch();continue;}
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
     if(name=="短剧分集"){await CheckShortSeries();continue;}

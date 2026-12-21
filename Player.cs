@@ -284,7 +284,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
