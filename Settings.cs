@@ -51,10 +51,10 @@ partial class TV {
   var plan=Scan(url,sites);
   if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");
   string summary=sites.Count+" 个条目  ·  原生映射 "+plan.Mapped+"  ·  标准接口 "+plan.Feeds.Count+
-   (plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
-   "  ·  其他 "+(sites.Count-plan.Mapped-plan.Feeds.Count-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
+   (plan.Indexes>0?"  ·  仅检索 "+plan.Indexes:"")+(plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
+   "  ·  其他 "+(sites.Count-plan.Mapped-plan.Feeds.Count-plan.Indexes-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
   return new ConfigData{Url=url,JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
-   Usable=plan.Mapped+plan.Feeds.Count+plan.Alternatives+lives>0};
+   Usable=plan.Mapped+plan.Feeds.Count+plan.Alternatives+plan.Indexes+lives>0};
  }
  static async Task<ConfigData> DownloadConfig(string url){
   if(!Media(url))throw new IOException("请输入有效的 HTTP 或 HTTPS 地址。");
@@ -122,8 +122,8 @@ partial class TV {
   };
   lines.SelectionChanged+=(s,e)=>{reset();if(lines.SelectedIndex>=0)result.Text="请检测选中的线路。";};
   box.Text=configUrl;
-  var cached=CachedText(FileKey(configUrl),1440);
-  if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));result.Text=data.Summary;report.Text=data.Report;}catch(Exception){}
+  var cached=LastConfig(configUrl);
+  if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));result.Text="本地配置  ·  "+data.Summary;report.Text=data.Report;}catch(Exception){}
   check.Click+=async(s,e)=>{
    reset();int id=versionId;
    string address=lines.SelectedItem==null?box.Text.Trim():(string)((ComboBoxItem)lines.SelectedItem).Tag;

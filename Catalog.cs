@@ -58,11 +58,13 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="厂长片目"){await CheckCz();continue;}
     if(name=="急救教学"){await CheckLessons();continue;}
     if(name=="豆瓣片单"){await CheckDiscovery();continue;}
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
+    if(name=="配置缓存"){await CheckCachedConfig();continue;}
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}

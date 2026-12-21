@@ -30,9 +30,36 @@ partial class TV {
   }catch(IOException){}catch(UnauthorizedAccessException){}
   return false;
  }
+ // Keep the last usable subscription independent of the shorter catalogue TTL.
+ static string LastConfig(string url){return CachedText(FileKey(url),5256000);}
+ static string UsableConfig(ConfigData data){
+  if(data.Lines.Count>0)throw new IOException("请在设置中选择具体线路。");
+  if(!data.Usable)throw new IOException("配置中没有可用的片源，已保留本地配置。");
+  return data.JsonText;
+ }
+ static async Task<D> LoadConfig(string snapshot,bool force,Func<Task<string>> fetch){
+  D current=null;
+  if(snapshot!=null)try{current=Json(snapshot);}catch(ArgumentException){}catch(InvalidOperationException){}
+  if(current!=null&&!force)return current;
+  try{return Json(await fetch());}
+  catch(Exception){return current??new D();}
+ }
+ static async Task CheckCachedConfig(){
+  const string cached="{\"sites\":[{\"key\":\"厂长\",\"api\":\"csp_NewCzGuard\",\"type\":3}]}";
+  int calls=0;
+  Func<Task<string>> offline=()=>{calls++;throw new TaskCanceledException();};
+  var prior=await LoadConfig(cached,false,offline);
+  if(calls!=0||!Items(prior,"sites").Any())throw new IOException("未先读取缓存");
+  var restored=await LoadConfig(cached,true,offline);
+  if(calls!=1||Scan(DefaultAddress,Items(restored,"sites").ToList()).Indexes!=1)throw new IOException("刷新失败丢失配置");
+  var unusable=ParseConfig(DefaultAddress,Encoding.UTF8.GetBytes("{\"sites\":[{\"type\":3,\"api\":\"csp_Unknown\"}]}"));
+  var retained=await LoadConfig(cached,true,()=>Task.FromResult(UsableConfig(unusable)));
+  if(!Items(retained,"sites").Any(x=>Read(x,"key")=="厂长"))throw new IOException("无可用条目的订阅覆盖了缓存");
+  Log("PASS 缓存优先、更新超时与不可用配置均保留厂长检索");
+ }
  static async Task<string> FetchConfig(string url){
   var data=await DownloadConfig(url);
-  if(data.Lines.Count>0)throw new IOException("请在设置中选择具体线路。");
+  UsableConfig(data);
   SaveText(FileKey(url),data.JsonText);
   return data.JsonText;
  }

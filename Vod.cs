@@ -65,7 +65,7 @@ partial class TV {
  void Adjust(){
   Find<Button>("back").Visibility=(sub!=null||parent!=null)?Visibility.Visible:Visibility.Collapsed;
   var current=sub??section;
-  bool paged=current!=null&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
+  bool paged=!InIndex&&current!=null&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
   Find<StackPanel>("pager").Visibility=parent==null&&paged?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){

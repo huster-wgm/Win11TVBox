@@ -38,7 +38,7 @@ public class Entry {
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
- public string ShareLink;
+ public string ShareLink,IndexId;
  public bool Single;
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
@@ -79,13 +79,9 @@ partial class TV {
  List<Source> sources=new List<Source>();
  async Task Config(bool force=false){
   string key=FileKey(configUrl);
-  string json=CachedText(key,1440);
-  D obj=null;
-  if(json!=null)try{obj=Json(json);}catch(Exception){}
-  if(obj==null||force){
-   try{obj=Json(await FetchConfig(configUrl));}
-   catch{if(obj==null)obj=Json("{}");}
-  }else if(CachedText(key,30)==null)RenewConfig(configUrl);
+  string json=LastConfig(configUrl);
+  var obj=await LoadConfig(json,force,()=>FetchConfig(configUrl));
+  if(!force&&json!=null&&CachedText(key,30)==null)RenewConfig(configUrl);
   var sites=Items(obj,"sites").ToList();
   sources.Clear();
   foreach(D live in Items(obj,"lives")){
@@ -111,7 +107,8 @@ partial class TV {
    }catch(HttpRequestException){}catch(TaskCanceledException){}
    int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝",Section=names.Split('&')[k++],Category=id});
   }
-  AddVod(sites);AddLib(sites);AddCatalogs(Scan(configUrl,sites));if(sources.Count==0)throw new Exception("没有找到已适配的来源");
+  var plan=Scan(configUrl,sites);hasCz=plan.Indexes>0;
+  AddVod(sites);AddLib(sites);AddCatalogs(plan);if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
  static int Rank(Entry e){var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
@@ -180,6 +177,7 @@ partial class TV {
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
+  if(InIndex){await SearchIndex(src.Url,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
   if(homePage&&!bypassHome&&!Listening(src.Site)){
@@ -199,7 +197,7 @@ partial class TV {
  }
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
-  if(IsDiscovery(e.Site)){FindPoster(e);return;}
+  if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}
   if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
@@ -284,7 +282,7 @@ partial class TV {
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("official").Click+=(s,e)=>{if(sub!=null)Process.Start(new ProcessStartInfo("https://search.bilibili.com/all?keyword="+Uri.EscapeDataString(sub.Url)){UseShellExecute=true});};
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?"cloud":null};ShowList(1);};
+  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?"cloud":InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -307,7 +305,8 @@ partial class TV {
   bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
   bool probeAudio=args.Length==1&&args[0]=="--probe-listen";
   bool probeLessons=args.Length==1&&args[0]=="--probe-lessons";
-  bool probeShelf=probeLessons||args.Length==1&&args[0]=="--probe-shelf";
+  bool probeIndex=args.Length==1&&args[0]=="--probe-cz";
+  bool probeShelf=probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
@@ -325,7 +324,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

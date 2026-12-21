@@ -107,6 +107,14 @@ partial class TV {
    int n;return Int32.TryParse(e.Title,out n)?n:Int32.MaxValue;
   })).ToList());
  }
+ static async Task StartWebMedia(SiteParser parser){
+  try{
+   await parser.web.ExecuteScriptAsync(@"(()=>{
+    const v=document.querySelector('video');
+    if(v&&v.paused&&!v.dataset.started){v.dataset.started='1';v.muted=true;v.play().catch(()=>{})}
+   })()");
+  }catch(Exception){ /* navigation or disposal may interrupt this optional play request */ }
+ }
  async Task<string> WebVideo(Entry ep,Func<bool> cancelled,bool test){
   var origin=ep.Site.Key=="bttwoo"?BtRoot:DmRoot;
   if(!WebPath(origin==BtRoot,ep.PlayId,true))throw new IOException("无效分集地址");
@@ -127,17 +135,17 @@ partial class TV {
     if(test)Log("页面媒体 "+u.Host+" "+mime+" "+e.Response.StatusCode+" "+u.Scheme);
     if(e.Response.StatusCode==200||e.Response.StatusCode==206)found.TrySetResult(url);
    };
+   core.NavigationCompleted+=(sender,e)=>{
+    if(!parser.closed&&!e.IsSuccess&&!cancelled())found.TrySetException(new IOException("播放页加载失败 "+e.WebErrorStatus));
+   };
    core.Navigate(origin+ep.PlayId);
+   Task nudge=null;
    for(int n=0;n<36;n++){
     await Task.WhenAny(found.Task,Task.Delay(400));
     if(cancelled()||parser.closed)throw new OperationCanceledException();
     if(found.Task.IsCompleted)return await found.Task;
-    if(n%5==3){
-     await parser.web.ExecuteScriptAsync(@"(()=>{
-      const v=document.querySelector('video');
-      if(v&&v.paused&&!v.dataset.started){v.dataset.started='1';v.muted=true;v.play().catch(()=>{})}
-     })()");
-    }
+    // A pending script during navigation must not stall the media timeout or cancellation.
+    if(n%5==3&&(nudge==null||nudge.IsCompleted))nudge=StartWebMedia(parser);
    }
    throw new IOException("未获得播放地址");
   }finally{parser.Close();}

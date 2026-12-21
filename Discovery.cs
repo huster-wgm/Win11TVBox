@@ -43,7 +43,8 @@ partial class TV {
  }
  sealed class ShelfPosition {
   public List<Entry> Items;
-  public Source Source;
+  public Source Source,Search;
+  public ShelfPosition Prior;
   public Entry Poster;
   public string Filter;
   public double Offset;
@@ -53,7 +54,7 @@ partial class TV {
  const string ShelfHint="豆瓣片单   ·   点击片名即可全源搜索，返回可继续浏览";
  void FindPoster(Entry item){
   var scroll=ResultsScroll(rows);
-  shelf=new ShelfPosition{Items=list,Poster=item,Source=section,Filter=query.Text,Page=page,Offset=scroll==null?0:scroll.VerticalOffset};
+  shelf=new ShelfPosition{Items=list,Poster=item,Source=section,Search=sub,Prior=InIndex&&shelf!=null?(shelf.Search==null?shelf:shelf.Prior):null,Filter=query.Text,Page=page,Offset=scroll==null?0:scroll.VerticalOffset};
   parent=null;sub=new Source{Name=item.Title,Url=item.Title,Category="all"};
   ShowList(1);
  }
@@ -62,14 +63,14 @@ partial class TV {
   if(prior==null||section!=prior.Source)return false;
   ++version;
   if(subscriptionSearch!=null)subscriptionSearch.Cancel();
-  loading=false;sub=null;parent=null;versions=null;
-  list=prior.Items;sectionPage=page=prior.Page;
+  loading=false;sub=prior.Search;shelf=prior.Prior;parent=null;versions=null;
+  list=prior.Items;page=prior.Page;if(sub==null)sectionPage=page;
   query.Text=prior.Filter;
-  Find<TextBlock>("heading").Text=section.Caption;
+  Find<TextBlock>("heading").Text=(sub??section).Caption;
   Find<TextBlock>("page").Text="第 "+page+" 页";
   Find<Button>("prev").IsEnabled=page>1;
-  Find<Button>("next").IsEnabled=list.Count>=PosterCount;
-  status.Text=ShelfHint;
+  Find<Button>("next").IsEnabled=!InIndex&&list.Count>=PosterCount;
+  status.Text=InIndex?CzHint:ShelfHint;
   Adjust();Filter();
   rows.SelectedItem=prior.Poster;
   rows.UpdateLayout();

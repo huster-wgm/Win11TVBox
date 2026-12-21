@@ -208,6 +208,17 @@ async function probe(s){
   }
  }catch(e){events.push(clean(e));}
  finally{host?.close();}
+ if(id==='newcz'&&Number(s.searchable)){
+  events.push(await new Promise(resolve=>{
+   const child=spawn(client,['--probe-cz'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),150000);
+   child.on('error',()=>resolve('厂长片目检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'原生片目检索及其他来源实播通过，未验证厂长原站播放':'原生片目检索或其他来源实播未通过');
+   });
+  }));
+ }
  return events.join(' · ');
 }
 const rows=[];
