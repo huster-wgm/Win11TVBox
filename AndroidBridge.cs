@@ -18,17 +18,25 @@ partial class TV {
  }
  void AddPlugins(List<D> sites){
   int index=0;
-  foreach(string definition in new[]{"光影:T4Guard","热播:AppTTGuard","糯米:NmyswvGuard","韩剧:HanquanGuard","瓜子:AppgzGuard","文采:JpysGuard","厂长:NewCzGuard"}){
+  var verified=new HashSet<string>{"光影","热播","糯米","韩剧","奶酪","荐片","皮蛋","花生"};
+  bool diagnostics=Environment.GetCommandLineArgs().Contains("--test");
+  foreach(string definition in new[]{"光影:T4Guard","热播:AppTTGuard","糯米:NmyswvGuard","韩剧:HanquanGuard","奶酪:T4Guard","粤迷:MaiDuiDuiGuard","花生:HuashuGuard","荐片:JPJGuard","Dm84:Dm84Guard:巴士动漫","AiDj:AiDjGuard:AI剧","剧迷:JumiTvGuard:橘猫","皮蛋:PianDiGuard","比特:BttwooGuard","风云:FyGuard","多多:DoubaoGuard","爱刷:SsspGuard","瓜子:AppgzGuard","文采:JpysGuard","厂长:NewCzGuard"}){
    var parts=definition.Split(':');
    var row=sites.FirstOrDefault(x=>Read(x,"key")==parts[0]&&Read(x,"api")=="csp_"+parts[1]);
    if(row==null)continue;
-   var site=new Plugin{Key=parts[0],Name=parts[0]=="韩剧"?"韩迷":parts[0],Ext=Read(row,"ext")};
-   bool tested=site.Name=="热播"||site.Name=="光影"||site.Name=="糯米"||site.Name=="韩迷";
+   string ext = Read(row,"ext");
+   if(row.ContainsKey("ext")&&row["ext"] is D)ext=new JavaScriptSerializer().Serialize(row["ext"]);
+   var site=new Plugin{Key=parts[0],Name=parts.Length>2?parts[2]:parts[0]=="韩剧"?"韩迷":parts[0],Ext=ext};
+   bool tested=site.Verified=verified.Contains(site.Key);
+   if(!tested&&!IsLegacy(site.Key)&&!diagnostics)continue;
    sources.Insert(index++,new Source{Site=site,Name=site.Name+"   ·   "+(tested?"饭太硬":"测试"),Category="plugin"});
   }
  }
- static async Task<D> AndroidCall(Plugin site,string op,string id="",int page=1,string flag=""){
-  string msg=new JavaScriptSerializer().Serialize(new{key=site.Key,ext=site.Ext,op,id,page=page.ToString(),flag});
+ static Task<D> AndroidCall(Plugin site,string op,string id="",int page=1,string flag=""){
+  return HostRequest(site.Name,new{key=site.Key,ext=site.Ext,op,id,page=page.ToString(),flag});
+ }
+ static async Task<D> HostRequest(string name,object job){
+  string msg=new JavaScriptSerializer().Serialize(job);
   var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"wsl.exe"),KvmLaunch.Arguments){
    WorkingDirectory=root,CreateNoWindow=true,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
   using(var proc=Process.Start(start)){
@@ -41,7 +49,7 @@ partial class TV {
    if(obj.ContainsKey("error")){
     var message=Read(obj,"error");
     if(message.Contains("DOCTYPE"))message="片源返回了网页，无法读取节目数据。";else if(message.Contains("JSONException"))message="站点未返回有效的节目数据";
-    throw new Exception(site.Name+" · "+message.Substring(0,Math.Min(130,message.Length)));
+    throw new Exception(name+" · "+message.Substring(0,Math.Min(130,message.Length)));
    }
    return (D)obj["data"];
   }
@@ -104,9 +112,11 @@ partial class TV {
 
  async Task VerifyAndroid(string[] names){
   await Config();
-  if(names.Length==0)names=new[]{"光影","糯米","瓜子","韩迷","文采","厂长"};
-  foreach(var name in names){
+  if(names.Length==0)names=sources.Where(x=>x.Site!=null&&x.Site.Verified).Select(x=>x.Site.Name).ToArray();
+  foreach(var request in names){
+   var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="新增换源"){await CheckNewSources();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="直播"){
      list=await Load(sources.First(x=>x.Category==null),1);
@@ -115,6 +125,20 @@ partial class TV {
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
     var init=await AndroidCall(src.Site,"init");
     Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));
+    if(fields.Length==2){
+     var hits=await PluginLoad(new Source{Site=src.Site,Category="pluginSearch",Url=fields[1]},1);
+     var selected=hits.FirstOrDefault(x=>Canon(x.Title)==Canon(fields[1]))??hits.FirstOrDefault();
+     if(selected==null)throw new Exception("未检索到影片");
+     list=await ReadFilm(selected);
+     Log(name+" 搜索 "+hits.Count+" 项   "+selected.Title+"  分集 "+list.Count);
+     bool ok=false;
+     foreach(var item in list.GroupBy(x=>x.Label).Select(x=>x.First()).Take(4)){
+      try{await Watch(item,true);ok=true;Log("PASS "+name+" "+selected.Title+" "+item.Title+" "+item.Label);break;}
+      catch(Exception err){Log(name+" "+item.Label+" "+err.Message);}
+     }
+     if(!ok)throw new Exception("没有通过实播的线路");
+     continue;
+    }
     var home=await PluginLoad(src,1);
     var films=home.Where(x=>x.FilmId!=null).ToList();
     Log(name+" categories="+home.Count(x=>x.TypeId!=null)+" recommendations="+films.Count);

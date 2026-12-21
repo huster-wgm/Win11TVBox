@@ -102,7 +102,7 @@
   <DockPanel>
    <StackPanel DockPanel.Dock="Top">
     <StackPanel Orientation="Horizontal" Margin="8,0,0,24">
-     <Path Fill="#7BC6FF" Data="M0,4 Q0,0 4,2 L21,12 Q24,14 21,16 L4,26 Q0,28 0,24 Z M6,10 L6,18 L13,14 Z" VerticalAlignment="Center"/>
+     <Image Source="{Binding Icon, RelativeSource={RelativeSource AncestorType=Window}}" Width="36" Height="36" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
      <TextBlock FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="22" FontWeight="SemiBold" Margin="8,0,0,0">WinTVBox</TextBlock>
     </StackPanel>
     <Border Background="#101318" CornerRadius="8" Padding="3" Margin="0,0,4,20">

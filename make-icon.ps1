@@ -1,0 +1,30 @@
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationCore,PresentationFramework,WindowsBase
+$art=[Windows.Markup.XamlReader]::Parse((Get-Content "$PSScriptRoot/Logo.xaml" -Raw))
+$sizes=16,20,24,32,40,48,64,96,128,256
+$out=[IO.MemoryStream]::new()
+$writer=[IO.BinaryWriter]::new($out)
+$writer.Write([uint16]0)
+$writer.Write([uint16]1)
+$writer.Write([uint16]$sizes.Count)
+$payload=[IO.MemoryStream]::new()
+foreach($size in $sizes){
+ $visual=[Windows.Media.DrawingVisual]::new()
+ $ctx=$visual.RenderOpen()
+ $ctx.DrawImage($art,[Windows.Rect]::new(0,0,$size,$size))
+ $ctx.Close()
+ $bmp=[Windows.Media.Imaging.RenderTargetBitmap]::new($size,$size,96,96,[Windows.Media.PixelFormats]::Pbgra32)
+ $bmp.Render($visual)
+ $png=[Windows.Media.Imaging.PngBitmapEncoder]::new()
+ $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+ $frame=[IO.MemoryStream]::new()
+ $png.Save($frame)
+ $writer.Write([byte[]]@(($size%256),($size%256),0,0))
+ $writer.Write([uint16]1)
+ $writer.Write([uint16]32)
+ $writer.Write([uint32]$frame.Length)
+ $writer.Write([uint32](6+16*$sizes.Count+$payload.Length))
+ $frame.WriteTo($payload)
+}
+$payload.WriteTo($out)
+[IO.File]::WriteAllBytes("$PSScriptRoot/WinTVBox.ico",$out.ToArray())

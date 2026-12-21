@@ -36,6 +36,7 @@ public class Entry {
 }
 public class Plugin {
  public string Key, Name, Ext;
+ public bool Verified;
 }
 class Source {
  public Plugin Site; public string Name,Url,UA,Category;

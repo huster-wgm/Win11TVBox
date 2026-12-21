@@ -16,6 +16,22 @@ public final class Host extends Activity {
  private final Map<String,String> options=new HashMap<>();
  private static String implementation(String key){
   switch(key){
+   case "奶酪":return "T4Guard";
+   case "剧迷":return "JumiTvGuard";
+   case "风云":return "FyGuard";
+   case "粤迷":return "MaiDuiDuiGuard";
+   case "花生":return "HuashuGuard";
+   case "比特":return "BttwooGuard";
+   case "荐片":return "JPJGuard";
+   case "皮蛋":return "PianDiGuard";
+   case "Dm84":return "Dm84Guard";
+   case "AiDj":return "AiDjGuard";
+   case "seed":return "SeedhubGuard";
+   case "玩偶":return "WoGGGuard";
+   case "新6V":return "SixVGuard";
+   case "爱刷":return "SsspGuard";
+   case "多多":return "DoubaoGuard";
+   case "cc":return "XPathGuard";
    case "厂长":return "NewCzGuard";
    case "瓜子":return "AppgzGuard";
    case "热播":return "AppTTGuard";
@@ -71,65 +87,40 @@ public final class Host extends Activity {
   if(previous!=null)previous.destroy();
   return instance;
  }
- private volatile android.widget.VideoView video;
- private volatile String session="";
- private void closeVideo(){
-  android.widget.VideoView old=video;
-  video=null;session="";
-  if(old!=null){old.stopPlayback();setContentView(new android.view.View(this));}
- }
- private String nativePlay(JSONObject job,Spider target)throws Exception{
-  preparePlayback();
-  JSONObject result=new JSONObject(target.playerContent(job.getString("flag"),job.getString("id"),new ArrayList<>()));
-  android.net.Uri uri=android.net.Uri.parse(result.getString("url"));
-  if(result.optInt("parse",0)!=0||result.optInt("jx",0)!=0)throw new IOException("该线路需要额外解析");
-  boolean proxy="127.0.0.1".equals(uri.getHost())&&uri.getPort()==9978&&"/proxy".equals(uri.getPath());
-  if(proxy&&job.optString("op").equals("directTest")&&"m3u8".equals(uri.getQueryParameter("do")))
-   uri=android.net.Uri.parse(uri.getQueryParameter("url"));
-  final android.net.Uri link=uri;
-  if(!"https".equals(link.getScheme())&&!"http".equals(link.getScheme()))throw new IOException("不支持的地址");
-  Map<String,String> headers=new HashMap<>();
-  JSONObject h=result.optJSONObject("header");
-  if(h==null&&result.optString("header").startsWith("{"))h=new JSONObject(result.getString("header"));
-  if(h!=null)for(Iterator<String> it=h.keys();it.hasNext();){
-   String k=it.next(),v=h.optString(k);
-   if(k.matches("(?i)User-Agent|Referer|Accept|Icy-MetaData")&&!v.contains("\n")&&!v.contains("\r"))headers.put(k,v);
+ private final java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(5);
+ private String batch(JSONObject job)throws Exception{
+  JSONArray jobs=job.getJSONArray("jobs");
+  if(jobs.length()>5)throw new IllegalArgumentException("批量上限为五个来源");
+  Map<String,java.util.concurrent.Future<String>> pending=new LinkedHashMap<>();
+  JSONObject out=new JSONObject();
+  for(int i=0;i<jobs.length();i++){
+   JSONObject item=jobs.getJSONObject(i);
+   String key=item.getString("key");
+   if(pending.containsKey(key))continue;
+   try{
+    Spider target=select(item);
+    pending.put(key,workers.submit(()->{synchronized(target){return invoke(target,item);}}));
+   }catch(Exception e){out.put(key,JSONObject.NULL);}
   }
-  final String token=job.getString("token");
-  java.util.concurrent.ArrayBlockingQueue<String> answer=new java.util.concurrent.ArrayBlockingQueue<>(1);
-  runOnUiThread(()->{
-   closeVideo();
-   android.widget.VideoView view=new android.widget.VideoView(this);
-   session=token;video=view;
-   android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
-   frame.addView(view,new android.widget.FrameLayout.LayoutParams(-1,-1,17));setContentView(frame);
-   android.widget.MediaController controls=new android.widget.MediaController(this);
-   view.setMediaController(controls);
-   view.setOnErrorListener((mp,what,extra)->{answer.offer("MediaPlayer "+what+" / "+extra);if(video==view)closeVideo();return true;});
-   view.setOnCompletionListener(mp->{if(video==view)closeVideo();});
-   view.setOnPreparedListener(mp->{if(!job.optString("op").equals("native"))mp.setVolume(0,0);});
-   view.setOnInfoListener((mp,what,extra)->{
-    if(what==android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
-     answer.offer("OK "+mp.getVideoWidth()+"x"+mp.getVideoHeight());
-    return false;
-   });
-   view.setVideoURI(link,headers);view.start();
-  });
-  String state=answer.poll(19,java.util.concurrent.TimeUnit.SECONDS);
-  boolean success=state!=null&&state.startsWith("OK ");
-  if(!success||!job.optString("op").startsWith("nativeWindow")&&!job.optString("op").equals("native"))runOnUiThread(()->{if(session.equals(token))closeVideo();});
-  if(!success)throw new IOException(state==null?"Android 播放超时":state);
-  return new JSONObject().put("session",token).put("video",state).toString();
+  long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(job.optString("op").equals("searchBatch")?8:18);
+  for(String key:pending.keySet()){
+   java.util.concurrent.Future<String> f=pending.get(key);
+   try{
+    String value=f.get(Math.max(0,deadline-System.nanoTime()),java.util.concurrent.TimeUnit.NANOSECONDS);
+    out.put(key,value==null||value.trim().isEmpty()?new JSONObject():new JSONObject(value));
+   }catch(Exception e){f.cancel(true);out.put(key,JSONObject.NULL);}
+  }
+  return out.toString();
  }
  private String call(JSONObject job)throws Exception{
-  if("endNative".equals(job.optString("op"))){
-   runOnUiThread(()->{if(session.equals(job.optString("id")))closeVideo();});return "{}";
-  }
+  if("searchBatch".equals(job.optString("op"))||"batch".equals(job.optString("op")))return batch(job);
   Spider target=select(job);
+  synchronized(target){return invoke(target,job);}
+ }
+ private String invoke(Spider target,JSONObject job)throws Exception{
   String id=job.optString("id"),pg=job.optString("page","1");
   switch(job.getString("op")){
    case "status":{JSONObject status=new JSONObject();for(String host:new String[]{"www.4kcz.com","www.cz4k.com","czzy.top"}){java.net.HttpURLConnection c=(java.net.HttpURLConnection)new java.net.URL("https://"+host+"/movie/3825.html").openConnection();c.setConnectTimeout(4500);c.setReadTimeout(4500);try{status.put(host,c.getResponseCode());}catch(Exception ex){status.put(host,ex.getClass().getSimpleName());}finally{c.disconnect();}}return status.toString();}
-   case "native":case "nativeWindowTest":case "nativeTest":case "directTest":return nativePlay(job,target);
    case "init":return new JSONObject().put("className",target.getClass().getName()).put("arch",System.getProperty("os.arch")).toString();
    case "home":return target.homeContent(true);
    case "recommend":return target.homeVideoContent();
@@ -162,5 +153,5 @@ public final class Host extends Activity {
    }
   },"WinTVBox").start();
  }
- protected void onDestroy(){done=true;closeVideo();if(proxy!=null)proxy.stop();super.onDestroy();}
+ protected void onDestroy(){done=true;workers.shutdownNow();if(proxy!=null)proxy.stop();super.onDestroy();}
 }

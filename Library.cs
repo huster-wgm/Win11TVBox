@@ -16,9 +16,10 @@ partial class TV {
  static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
  static void DarkTitle(Window window){
   window.SourceInitialized+=(sender,args)=>{
-   var drawing=new GeometryDrawing(new SolidColorBrush(Color.FromRgb(123,198,255)),null,
-    Geometry.Parse("M0,4 Q0,0 4,2 L21,12 Q24,14 21,16 L4,26 Q0,28 0,24 Z M6,10 L6,18 L13,14 Z"));
-   window.Icon=new DrawingImage(drawing);
+   using(var icon=typeof(TV).Assembly.GetManifestResourceStream("WinTVBox.ico")){
+    var decoder=new IconBitmapDecoder(icon,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+    window.Icon=decoder.Frames.First(f=>f.PixelWidth==48);
+   }
    int yes=1;
    DwmSetWindowAttribute(new WindowInteropHelper(window).Handle,20,ref yes,4);
   };
