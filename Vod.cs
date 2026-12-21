@@ -71,7 +71,7 @@ partial class TV {
  void Back(){
   if(parent==null){sub=null;ShowList(1);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??(Source)nav.SelectedItem).Name;status.Text="选择节目查看分集";
+  Find<TextBlock>("heading").Text=(sub??(Source)nav.SelectedItem).Caption;status.Text="选择节目查看分集";
  }
  void Official(Entry e,string reason){
   string path=e.EP!=null?"bangumi/play/ep"+e.EP:e.Season!=null?"bangumi/play/ss"+e.Season:"video/"+e.BV+"?p="+e.Part;

@@ -1,0 +1,141 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+partial class TV {
+ [DllImport("dwmapi.dll")]
+ static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
+ static void DarkTitle(Window window){
+  window.SourceInitialized+=(sender,args)=>{
+   var drawing=new GeometryDrawing(new SolidColorBrush(Color.FromRgb(123,198,255)),null,
+    Geometry.Parse("M0,4 Q0,0 4,2 L21,12 Q24,14 21,16 L4,26 Q0,28 0,24 Z M6,10 L6,18 L13,14 Z"));
+   window.Icon=new DrawingImage(drawing);
+   int yes=1;
+   DwmSetWindowAttribute(new WindowInteropHelper(window).Handle,20,ref yes,4);
+  };
+ }
+ readonly Brush selected=new SolidColorBrush(Color.FromRgb(45,61,79)),clear=Brushes.Transparent;
+ bool loading,compact,wall;
+ string line;
+ bool EpisodeGrid{get{return parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null);}}
+ List<Entry> categories=new List<Entry>();
+ void SetupLibrary(){
+  DarkTitle(w);
+  w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width);
+  w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height);
+  rows.SizeChanged+=(s,e)=>{SizeArt();Shortcuts();};
+  Find<Button>("view").Click+=(s,e)=>{compact=!compact;Filter();};
+  Find<Button>("retry").Click+=(s,e)=>{if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
+  w.PreviewKeyDown+=(s,e)=>{
+   if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){query.Focus();query.SelectAll();e.Handled=true;}
+   if((e.Key==Key.System&&e.SystemKey==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt)||e.Key==Key.Escape){
+    if(query.Text!="")query.Clear();
+    else if(sub!=null||parent!=null)Back();
+    e.Handled=true;
+   }
+  };
+ }
+ void SizeArt(){
+  if(!wall)return;
+  double available=Math.Max(300,rows.ActualWidth-28);
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/180)));
+  rows.Resources["TileWidth"]=width;
+  rows.Resources["ArtHeight"]=Math.Floor((width-14)*1.39);
+ }
+ void Shortcuts(){
+  var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
+  if(EpisodeGrid){
+   var lines=list.Select(x=>x.Label).Distinct().ToList();
+   var route=new Button{Content="播放线路    "+line+"  ▾",Background=selected,ToolTip="切换线路"};
+   route.Click+=(s,e)=>{
+    var menu=new ContextMenu{PlacementTarget=route,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+    foreach(var name in lines){
+     var item=new MenuItem{Header=name,IsChecked=line==name};
+     item.Click+=(sender,ev)=>{line=name;Filter();};menu.Items.Add(item);
+    }
+    menu.IsOpen=true;
+   };
+   strip.Children.Add(route);return;
+  }
+  if(parent!=null||categories.Count==0||!OnPlugin||sub!=null&&sub.Category!="pluginCategory"){
+   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null&&sub.Url!=null?"搜索结果":OnPlugin?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   return;
+  }
+  double space=rows.ActualWidth-210;
+  foreach(var type in new Entry[]{null}.Concat(categories)){
+   bool active=type==null?sub==null:sub!=null&&sub.Url==type.TypeId;
+   var button=new Button{Content=type==null?"推荐":type.Title,Background=active?selected:clear,FontSize=13,Padding=new Thickness(12,6,12,6)};
+   button.Click+=(s,e)=>{if(type==null){sub=null;ShowList(1);}else Play(type);};
+   strip.Children.Add(button);button.Measure(new Size(double.PositiveInfinity,36));space-=button.DesiredSize.Width;
+   if(space<0){strip.Children.Remove(button);break;}
+  }
+ }
+ void Filter(){
+  var src=nav.SelectedItem as Source;
+  var term=query.Text.Trim();
+  var candidates=list;
+  if(EpisodeGrid){
+   if(line==null||!list.Any(x=>x.Label==line))line=list.First().Label;
+   candidates=list.Where(x=>x.Label==line).ToList();
+  }else line=null;
+  if(sub==null&&parent==null)categories=list.Where(x=>x.TypeId!=null).ToList();
+  bool shortcuts=OnPlugin&&parent==null&&categories.Count>0&&(sub==null||sub.Category=="pluginCategory");
+  if(shortcuts&&list.Any(x=>x.FilmId!=null))candidates=list.Where(x=>x.TypeId==null).ToList();
+  Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
+  Shortcuts();
+  var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
+  bool canSearch=src!=null&&src.Category!=null&&parent==null&&!Char.IsDigit(src.Category[0]);
+  string hint = canSearch?"搜索"+(OnPlugin?src.Site.Name:OnLib?"立播":"B 站"):parent!=null?"筛选分集":"筛选当前列表";
+  Find<TextBlock>("hint").Text=query.Text==""?hint:"";
+  Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
+  Find<Button>("search").IsEnabled=canSearch;
+  bool hasArt=parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
+  var view=Find<Button>("view");view.Visibility=hasArt?Visibility.Visible:Visibility.Collapsed;
+  wall=hasArt&&!compact;
+  view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":"切换到海报";
+  SizeArt();
+  rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
+  rows.ItemContainerStyle=(Style)w.Resources[EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
+  rows.ItemTemplate=(DataTemplate)w.Resources[EpisodeGrid?"Episode":wall?"Poster":"Line"];
+  rows.ItemsSource=filtered;
+  if(filtered.Count>0)rows.ScrollIntoView(filtered[0]);
+  rows.SelectedIndex=-1;
+  Find<TextBlock>("count").Text=loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
+  Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
+  Find<Button>("retry").Visibility=!loading&&term==""?Visibility.Visible:Visibility.Collapsed;
+  Find<TextBlock>("emptyText").Text=loading?"正在加载…":term!=""?(canSearch?"当前列表无匹配，按回车搜索片名":"当前列表无匹配"):status.Text;
+ }
+ static void Capture(Window window,string file){
+  var visual=(FrameworkElement)window.Content;
+  visual.UpdateLayout();
+  var bmp=new RenderTargetBitmap((int)visual.ActualWidth,(int)visual.ActualHeight,96,96,PixelFormats.Pbgra32);
+  bmp.Render(visual);
+  var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
+  using(var stream=File.Create(Path.Combine(root,file)))encoder.Save(stream);
+ }
+ async Task Preview(){
+  await Refresh();
+  for(int n=0;n<300&&loading;n++)await Task.Delay(200);
+  await Task.Delay(3800);
+  Capture(w,"library.png");
+  if(list.Any(x=>x.FilmId!=null)){
+   Play(list.First(x=>x.FilmId!=null));
+   for(int n=0;n<100&&parent==null;n++)await Task.Delay(200);
+   await Task.Delay(400);
+   Capture(w,"episodes.png");
+   Back();w.Width=w.MinWidth;w.Height=w.MinHeight;
+   await Task.Delay(500);Capture(w,"compact.png");
+   Find<Button>("view").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   await Task.Delay(350);Capture(w,"list.png");
+  }
+ }
+}

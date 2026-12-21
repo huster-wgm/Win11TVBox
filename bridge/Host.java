@@ -26,7 +26,21 @@ public final class Host extends Activity {
    default:throw new IllegalArgumentException("未支持的插件");
   }
  }
+ // The optional ARM danmaku renderer crashes Android's x86 native bridge
+ // with SIGILL. mpv plays the media independently. Reserve only this cache
+ // entry on translated devices, leaving the original plugin archive intact.
+ private void preparePlayback() throws IOException {
+  String[] abis=android.os.Build.SUPPORTED_ABIS;
+  if(abis.length==0||!abis[0].startsWith("x86"))return;
+  File slot=new File(getCacheDir(),"danMugo_v8.so");
+  if(slot.isFile()&&!slot.renameTo(new File(getCacheDir(),"danMugo_v8.so.disabled")))
+   throw new IOException("无法隔离不兼容的弹幕库");
+  File marker=new File(slot,"no-danmaku");
+  if(!marker.isDirectory()&&!marker.mkdirs())
+   throw new IOException("无法初始化无弹幕播放模式");
+ }
  private void startPlugin() throws Exception {
+  preparePlayback();
   File file=new File(getFilesDir(),"source.jar");
   try(InputStream in=getAssets().open("source.jar")) {
    Files.copy(in,file.toPath(),StandardCopyOption.REPLACE_EXISTING);
@@ -67,7 +81,9 @@ public final class Host extends Activity {
    case "category":return target.categoryContent(id,pg,false,new HashMap<>());
    case "search":return "1".equals(pg)?target.searchContent(id,false):target.searchContent(id,false,pg);
    case "detail":return target.detailContent(new ArrayList<>(Collections.singletonList(id)));
-   case "play":return target.playerContent(job.getString("flag"),id,new ArrayList<>());
+   case "play":
+    preparePlayback();
+    return target.playerContent(job.getString("flag"),id,new ArrayList<>());
    default:throw new IllegalArgumentException("Unknown request");
   }
  }

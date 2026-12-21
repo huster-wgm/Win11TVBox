@@ -12,7 +12,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  bool OnPlugin{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="plugin";}}
  static string PluginHint(Plugin site){
-  if(site.Name=="瓜子")return "瓜子   ·   测试中，选择影片后可能无法获取播放地址。";
+  if(site.Name=="瓜子")return "瓜子  ·  分集可查，部分播放服务器返回 403。";
   if(site.Name=="厂长")return "厂长   ·   搜索可用，部分影片暂无分集。";
   return site.Name+"   /   饭太硬原版插件   ·   选择分类或影片，按回车搜索片名。";
  }
@@ -40,7 +40,7 @@ partial class TV {
    var obj=Json(text);
    if(obj.ContainsKey("error")){
     var message=Read(obj,"error");
-    if(message.Contains("DOCTYPE")||message.Contains("JSONException"))message="站点未返回有效的节目数据";
+    if(message.Contains("DOCTYPE"))message="片源返回了网页，无法读取节目数据。";else if(message.Contains("JSONException"))message="站点未返回有效的节目数据";
     throw new Exception(site.Name+" · "+message.Substring(0,Math.Min(130,message.Length)));
    }
    return (D)obj["data"];
@@ -55,7 +55,7 @@ partial class TV {
   var data=await AndroidCall(src.Site,"home");
   var entries=Items(data,"class").Select(x=>new Entry{Site=src.Site,Title=Read(x,"type_name"),Label="分类",TypeId=Read(x,"type_id"),Detail="饭太硬   /   "+src.Site.Name}).ToList();
   var films=PluginFilms(src.Site,data);
-  if(films.Count==0&&entries.Count==0)films=PluginFilms(src.Site,await AndroidCall(src.Site,"recommend"));
+  if(films.Count==0&&(entries.Count==0||src.Site.Name=="瓜子"))films=PluginFilms(src.Site,await AndroidCall(src.Site,"recommend"));
   films.AddRange(entries);return films;
  }
  static async Task<List<Entry>> PluginEpisodes(Entry film){
@@ -85,9 +85,11 @@ partial class TV {
   }
   if(!Media(url)||Read(result,"parse","0")=="1"||Read(result,"jx","0")=="1")throw new Exception(ep.Site.Name+" 返回的线路需要额外解析，暂不能交给 mpv。");
   D headers=null;if(result.ContainsKey("header")){headers=result["header"] as D;if(headers==null&&Read(result,"header").TrimStart().StartsWith("{"))headers=Json(Read(result,"header"));}
-  ep.UA=ep.Ref=null;
+  ep.UA=ep.Ref=null;ep.AcceptAll=ep.Icy=false;
   if(headers!=null)foreach(var item in headers){
    string val=Convert.ToString(item.Value);
+   if(item.Key.Equals("Accept",StringComparison.OrdinalIgnoreCase)&&val=="*/*")ep.AcceptAll=true;
+   if(item.Key.Equals("Icy-MetaData",StringComparison.OrdinalIgnoreCase)&&val=="1")ep.Icy=true;
    if(item.Key.Equals("User-Agent",StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(val,@"\A[\x20-\x21\x23-\x5B\x5D-\x7E]{1,512}\z"))ep.UA=val;
    if(item.Key.Equals("Referer",StringComparison.OrdinalIgnoreCase)&&Media(Convert.ToString(item.Value)))ep.Ref=Convert.ToString(item.Value);
   }
@@ -96,9 +98,13 @@ partial class TV {
 
  async Task VerifyAndroid(string[] names){
   await Config();
-  if(names.Length==0)names=new[]{"光影","糯米","瓜子","韩迷","文采"};
+  if(names.Length==0)names=new[]{"光影","糯米","瓜子","韩迷","文采","厂长"};
   foreach(var name in names){
    try{
+    if(name=="直播"){
+     list=await Load(sources.First(x=>x.Category==null),1);
+     await Watch(list.First(),true);continue;
+    }
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
     var init=await AndroidCall(src.Site,"init");
     Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));
