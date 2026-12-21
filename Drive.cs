@@ -149,7 +149,12 @@ partial class TV {
    finally{section.DriveSearch=true;Filter();}
    query.Text="样片 01";rows.UpdateLayout();
    var selected=rows.Items.Cast<Entry>().Single();rows.SelectedItem=selected;
-   await Watch(selected,true);
+   if(HasMpv)await Watch(selected,true);
+   else{
+    var deck=new Deck(this,selected,true);
+    try{await deck.Start(true);await deck.VerifyLocalOverlay();}
+    finally{deck.Close();}
+   }
    if(!InDrive||activeDeck!=null||query.Text!="样片 01"||rows.SelectedItem!=selected)throw new Exception("播放后目录丢失");
    Back();await WaitShelf();
    if(driveFolder!=root||list.Single().FolderPath!=child)throw new Exception("上级目录错误");

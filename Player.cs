@@ -150,6 +150,12 @@ partial class TV {
   }
   void Send(params object[] cmd){
    if((string)cmd[0]=="seek"||cmd.Length>1&&Equals(cmd[1],"pause"))watch.Reset();
+   if(localLayer!=null){
+    if(Equals(cmd[0],"sub-remove")){SetLocalOverlay(null);return;}
+    if(cmd.Length>2&&Equals(cmd[1],"sub-visibility")){
+     localLayer.Visibility=(bool)cmd[2]?Visibility.Visible:Visibility.Collapsed;DrawLocalComments();return;
+    }
+   }
    if(preview!=null){CancelPdTrial();if(!preview.closed)previewCommands.Add(cmd);return;}
    if(bookPlayer!=null){if(!bookPlayer.closed)audioCommands.Add(cmd);return;}
    if(engine==null)return;
@@ -231,7 +237,7 @@ partial class TV {
     if(name=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";return;}
     switch(name){
      case "duration":length=Convert.ToDouble(val);seek.Maximum=length;break;
-     case "time-pos":if(Convert.ToDouble(val)>pos)streamError=null;pos=Convert.ToDouble(val);if(!drag)seek.Value=pos;break;
+     case "time-pos":if(Convert.ToDouble(val)>pos)streamError=null;pos=Convert.ToDouble(val);if(localLayer!=null)DrawLocalComments();if(!drag)seek.Value=pos;break;
      case "pause":paused=Convert.ToBoolean(val);play.Content=paused?"\uE768":"\uE769";break;
      case "mute":muted=Convert.ToBoolean(val);mute.Content=muted?"\uE74F":"\uE767";break;
      case "width":width=Convert.ToInt32(val);break;
@@ -486,6 +492,7 @@ partial class TV {
     systemVideo=true;
     await StartSystemVideo(ep,url,run);
     if(closed||generation!=run)return;
+    if(!live&&!audioOnly)EnableComments(ep);
     if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }else{
@@ -505,7 +512,7 @@ partial class TV {
    // The event reader and its completion source can finish on the same dispatcher turn.
    if(!playback.IsCompleted)throw new Exception(streamError??(finished==reading?"媒体在播放前已结束":audioOnly?"音频加载超时，请重试":"视频加载超时，请尝试其他线路"));
    await playback;if(test)Log((engine is SystemPlayer?"Windows 媒体":"libmpv")+" 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
-   if(engine is MediaEngine)EnableComments(ep);
+   EnableComments(ep);
   }
   async Task VerifyControls(Entry ep){
    if(live){

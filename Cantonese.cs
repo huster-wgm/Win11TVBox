@@ -73,6 +73,46 @@ partial class TV {
  const string SystemOrigin="about:blank";
  partial class Deck {
   SiteParser preview;
+  // Runs only in the application's empty direct-video document. No markup comes from the XML.
+  const string SystemComments=@"(()=>{
+    let canvas,ctx,rows=[],visible=false,last=-1,frame=0;
+    function draw(){
+     if(!visible)return;
+     frame=requestAnimationFrame(draw);
+     const now=video.currentTime*100;
+     if(now===last)return;
+     last=now;ctx.clearRect(0,0,1280,720);
+     let lo=0,hi=rows.length,shown='';
+     while(lo<hi){const m=(lo+hi)>>1;if(rows[m].At<now-1900)lo=m+1;else hi=m;}
+     for(let i=lo;i<rows.length&&rows[i].At<=now;i++){
+      const r=rows[i];if(r.End<=now)continue;
+      const moving=r.Mode<4;
+      const x=moving?1280-(now-r.At)*(1280+r.Width)/(r.End-r.At):640;
+      const y=moving?66+r.Lane*42:r.Mode===4?549:18;
+      ctx.textAlign=moving?'left':'center';
+      ctx.fillStyle='#'+r.Color.toString(16).padStart(6,'0');
+      ctx.strokeText(r.Text,x,y);ctx.fillText(r.Text,x,y);
+      if(!shown)shown=r.Text;
+     }
+     canvas.shown=shown;
+    }
+    window.track=(op,k,val)=>{
+     if(op==='overlay'){
+      rows=k;val=true;
+      if(!canvas){
+       canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;
+       canvas.style='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
+       holder.appendChild(canvas);ctx=canvas.getContext('2d');
+       ctx.font='31px Microsoft YaHei UI, sans-serif';ctx.textBaseline='top';
+       ctx.lineWidth=3;ctx.lineJoin='round';ctx.globalAlpha=.9;
+      }
+     }else if(op==='sub-remove'){rows=[];val=false;}
+     else if(k!=='sub-visibility')return;
+     if(!canvas)return;
+     cancelAnimationFrame(frame);visible=!!val;canvas.hidden=!visible;last=-1;canvas.shown='';draw();
+    };
+    window.trackState=()=>({visible,text:visible?canvas.shown:''});
+   })();";
   async Task StartSystemVideo(Entry ep,string url,int run){
    if(!Media(url))throw new IOException("系统视频地址无效");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
@@ -83,6 +123,17 @@ partial class TV {
    core.Settings.AreDefaultContextMenusEnabled=false;
    core.Settings.AreBrowserAcceleratorKeysEnabled=false;
    core.Settings.AreDevToolsEnabled=false;
+   // Bili API media requests carry the same site referrer as the full player, never on redirects to other URLs.
+   if(ep.Cid!=null||ep.EP!=null){
+    var media=new Uri(url);
+    core.AddWebResourceRequestedFilter("*",Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Media);
+    core.WebResourceRequested+=(sender,args)=>{
+     if(player.closed||generation!=run)return;
+     Uri target;
+     if(Uri.TryCreate(args.Request.Uri,UriKind.Absolute,out target)&&target==media)
+      args.Request.Headers.SetHeader("Referer","https://www.bilibili.com/");
+    };
+   }
    var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    core.NavigationCompleted+=(s,e)=>loaded.TrySetResult(e.IsSuccess);
    core.Navigate("about:blank");
@@ -92,6 +143,7 @@ partial class TV {
     const holder=document.createElement('div');holder.id='direct';document.body.appendChild(holder);
     const video=document.createElement('video');video.style='width:100%;height:100%;object-fit:contain';
     video.muted=true;video.autoplay=true;holder.appendChild(video);
+    "+SystemComments+@"
     video.src="+new JavaScriptSerializer().Serialize(url)+";void 0");
    if(closed||generation!=run)return;
    Get<TextBlock>("sourceName").Text=Origin(ep)+" · 系统视频";
@@ -154,7 +206,7 @@ partial class TV {
    var timer=System.Diagnostics.Stopwatch.StartNew();
    Task pendingRecovery=null;
    bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
-   var serializer=new JavaScriptSerializer();
+   var serializer=new JavaScriptSerializer{MaxJsonLength=5000000};
    string selectEpisode=pd?PdSelect(ep):"";
    bool started=false,waitingForVideo=false;double? firstPosition=null;
    try{
@@ -211,6 +263,7 @@ partial class TV {
        v.dataset.started='1';if(v.paused)v.play().catch(()=>{});
       }
       for(const [op,k,val] of "+cmds+@"){
+       if(direct&&(op==='overlay'||op==='sub-remove'||k==='sub-visibility'))window.track(op,k,val);
        if(op==='seek'&&v.seekable.length)v.currentTime=Math.max(0,Math.min(v.duration,(val==='relative'?v.currentTime:0)+k));
        if(k==='pause'){
         if(op==='cycle'?!v.paused:val)v.pause();else v.play().catch(()=>{});
@@ -219,7 +272,7 @@ partial class TV {
        if(k==='volume')v.volume=Math.min(1,val/100);
        if(k==='mute')v.muted=op==='cycle'?!v.muted:val;
       }
-      return {pos:v.currentTime,length:v.duration||0,paused:v.paused,muted:v.muted,width:v.videoWidth,height:v.videoHeight,end:v.ended,error:!!v.error,fit:panel.clientWidth>=innerWidth-2}
+      return {track:direct&&"+(testingDeck?"true":"false")+@"?window.trackState():null,pos:v.currentTime,length:v.duration||0,paused:v.paused,muted:v.muted,width:v.videoWidth,height:v.videoHeight,end:v.ended,error:!!v.error,fit:panel.clientWidth>=innerWidth-2}
      })()");
      while(!read.IsCompleted){
       if(await Task.WhenAny(read,Task.Delay(400))==read)break;
@@ -233,6 +286,10 @@ partial class TV {
       if(testingDeck&&blockedPreview!=null)missingSamples++;
      }else{
       var state=Json(result);
+      if(direct&&testingDeck){
+       var track=Field(state,"track");
+       screenVisible=Read(track,"visible")=="True"?"yes":"no";screenText=Read(track,"text");
+      }
       if(state.ContainsKey("moved")){
        if(!started){await Task.Delay(180);continue;}
        player.web.CoreWebView2.IsMuted=true;
