@@ -19,30 +19,28 @@ partial class TV {
   }catch(IOException){}catch(UnauthorizedAccessException){}
   return null;
  }
- static void SaveText(string name,string text){
+ static bool SaveText(string name,string text){
   try{
    Directory.CreateDirectory(cachePath);
    string path=Path.Combine(cachePath,name),tmp=path+"."+Guid.NewGuid().ToString("N");
    File.WriteAllText(tmp,text,new UTF8Encoding(false));
    try{if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);}
    finally{if(File.Exists(tmp))File.Delete(tmp);}
+   return true;
   }catch(IOException){}catch(UnauthorizedAccessException){}
+  return false;
  }
- static async Task<string> FetchConfig(){
-  var data=await Get("https://www.xn--sss604efuw.cc/tv","curl/8.12.1");
-  var raw=Encoding.ASCII.GetString(data);
-  string json=raw.TrimStart().StartsWith("{")?Encoding.UTF8.GetString(data):Encoding.UTF8.GetString(Convert.FromBase64String(raw.Substring(raw.LastIndexOf("**",StringComparison.Ordinal)+2)));
-  json=System.Text.RegularExpressions.Regex.Replace(json,@"(?m)^\s*//.*$","");
-  var obj=Json(json);
-  if(!obj.ContainsKey("sites")||!obj.ContainsKey("lives"))throw new IOException("片源配置格式错误");
-  SaveText("sources.json",json);
-  return json;
+ static async Task<string> FetchConfig(string url){
+  var data=await DownloadConfig(url);
+  if(data.Lines.Count>0)throw new IOException("请在设置中选择具体线路。");
+  SaveText(FileKey(url),data.JsonText);
+  return data.JsonText;
  }
- static async void RenewConfig(){
-  try{await FetchConfig();}catch(Exception){ /* keep last usable snapshot */ }
+ static async void RenewConfig(string url){
+  try{await FetchConfig(url);}catch(Exception){ /* keep last usable snapshot */ }
  }
- static async void FetchCategories(string url){
-  try{SaveText("rabbit.txt",Encoding.UTF8.GetString(await Get(url)));}
+ static async void FetchCategories(string url,string key){
+  try{SaveText(key,Encoding.UTF8.GetString(await Get(url)));}
   catch(Exception){ /* optional provider; keep built-in categories */ }
  }
  static string HomeKey(Catalog site){

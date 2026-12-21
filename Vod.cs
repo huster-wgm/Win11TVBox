@@ -27,7 +27,7 @@ partial class TV {
    s.Add(new Source{Name="B 站",Section=k.Substring(1),Category="pg",Url=k.Substring(0,1)});
   foreach(var key in new[]{"Bili","Biliych","MTV","少儿教育","小学课堂","初中课堂","高中教育"}){
    var site=sites.FirstOrDefault(x=>Read(x,"api")=="csp_BiliGuard"&&Read(x,"key")==key);
-   if(site==null||!(site["ext"] is D))continue;
+   if(site==null||!site.ContainsKey("ext")||!(site["ext"] is D))continue;
    string url=Read((D)site["ext"],"json");
    if(url.StartsWith("https://nos.netease.com/"))s.Add(new Source{Name="B 站",Section=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
   }

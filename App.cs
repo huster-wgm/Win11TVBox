@@ -63,17 +63,18 @@ partial class TV {
  }
  List<Source> sources=new List<Source>();
  async Task Config(bool force=false){
-  string json=force?null:CachedText("sources.json",1440);
+  string key=FileKey(configUrl);
+  string json=CachedText(key,1440);
   D obj=null;
   if(json!=null)try{obj=Json(json);}catch(Exception){}
-  if(obj==null||!obj.ContainsKey("sites")||!obj.ContainsKey("lives")){
-   try{obj=Json(await FetchConfig());}catch{obj=Json("{\"sites\":[],\"lives\":[]}");}
-  }
-  else if(CachedText("sources.json",30)==null)RenewConfig();
-  var sites=((System.Collections.IEnumerable)obj["sites"]).Cast<D>().ToList();
+  if(obj==null||force){
+   try{obj=Json(await FetchConfig(configUrl));}
+   catch{if(obj==null)obj=Json("{}");}
+  }else if(CachedText(key,30)==null)RenewConfig(configUrl);
+  var sites=Items(obj,"sites").ToList();
   sources.Clear();
-  foreach(D live in (System.Collections.IEnumerable)obj["lives"]){
-   string url=Direct(Read(live,"url")),ua=Read(live,"ua","Mozilla/5.0");
+  foreach(D live in Items(obj,"lives")){
+   string url=Direct(AbsoluteUrl(configUrl,Read(live,"url"))),ua=Read(live,"ua","Mozilla/5.0");
    if(Media(url))sources.Add(new Source{Name="直播   "+Read(live,"name"),Url=url,UA=Regex.IsMatch(ua,@"^[\w./-]{1,90}$")?ua:"Mozilla/5.0"});
   }
   var rabbit=sites.FirstOrDefault(x=>Uri.UnescapeDataString(Read(x,"ext")).EndsWith("/兔小贝.js"));
@@ -81,9 +82,10 @@ partial class TV {
    // Interpret only the category fields in this provider's rule. Never run remote scripts.
    string names="儿歌&故事&国学&启蒙",ids="2&3&4&25";
    try{
-    var rule=force?null:CachedText("rabbit.txt",1440);
+    string ruleKey="rabbit-"+key+".txt";
+    var rule=force?null:CachedText(ruleKey,1440);
     if(rule==null){
-     FetchCategories(Direct(Read(rabbit,"ext")));rule="";
+     var ruleUrl=AbsoluteUrl(configUrl,Read(rabbit,"ext"));if(ruleUrl!="")FetchCategories(Direct(ruleUrl),ruleKey);rule="";
     }
     var n=Regex.Match(rule,@"class_name:\s*'([^']+)'");var i=Regex.Match(rule,@"class_url:\s*'([\d&]+)'");
     if(n.Success&&i.Success&&n.Groups[1].Value.Split('&').Length==i.Groups[1].Value.Split('&').Length){names=n.Groups[1].Value;ids=i.Groups[1].Value;}
@@ -141,11 +143,12 @@ partial class TV {
  bool bypassHome;
 
  async Task Refresh(bool force=false){
+  w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;
   recent.Clear();bypassHome=force;
-  ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取饭太硬配置…";
+  ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
   try{await Config(force);ChangeTab(true);}
   catch(Exception ex){loading=false;status.Text="配置加载失败，请重试。"+ex.Message;Filter();}
-  finally{Find<Button>("reload").IsEnabled=true;}
+  finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
   var src=sub??section;if(src==null)return;
@@ -168,7 +171,7 @@ partial class TV {
   bypassHome=false;
   status.Text=OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=data.Count>0;
-   status.Text=OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"饭太硬  /  立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"饭太硬分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
  async void Play(Entry e){
@@ -185,14 +188,16 @@ partial class TV {
  }
  void ChangeTab(bool vod){
   if(sources.Count==0)return;
+  if(!vod&&!sources.Any(x=>x.Category==null)){status.Text="当前配置没有可用直播列表，请在设置中更换配置地址。";return;}
   nav.ItemsSource=vod?VodNavigation():sources.Where(x=>x.Category==null).ToList();nav.SelectedIndex=0;
-  Find<TextBlock>("info").Text="饭太硬    /    "+(vod?"点播源":"直播源")+"   "+nav.Items.Count;
+  Find<TextBlock>("info").Text=ConfigName(configUrl)+"    /    "+(vod?"点播源":"直播源")+"   "+nav.Items.Count;
   Find<Button>("vod").Background=vod?selected:clear;Find<Button>("live").Background=vod?clear:selected;
  }
  void Init(){
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   SetupLibrary();
+  Find<Button>("settings").Click+=(s,e)=>Settings();
 
 
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
