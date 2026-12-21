@@ -33,7 +33,7 @@ partial class TV {
  // Keep the last usable subscription independent of the shorter catalogue TTL.
  static string LastConfig(string url){return CachedText(FileKey(url),5256000);}
  static string UsableConfig(ConfigData data){
-  if(data.Lines.Count>0)throw new IOException("请在设置中选择具体线路。");
+  if(!data.Usable&&data.Lines.Count>0)throw new IOException("请在设置中选择具体线路。");
   if(!data.Usable)throw new IOException("配置中没有可用的片源，已保留本地配置。");
   return data.JsonText;
  }
@@ -58,7 +58,7 @@ partial class TV {
   Log("PASS 缓存优先、更新超时与不可用配置均保留厂长检索");
  }
  static async Task<string> FetchConfig(string url){
-  var data=await DownloadConfig(url);
+  var data=IsFtyHttps(url)?await MirroredConfig(url,SecureConfig,1500):await DownloadConfig(url);
   UsableConfig(data);
   SaveText(FileKey(url),data.JsonText);
   return data.JsonText;

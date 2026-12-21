@@ -15,7 +15,7 @@
    <TextBlock Name="result" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="#99D3FF"/>
   </StackPanel>
   <DockPanel Grid.Row="1" Margin="0,12,0,12">
-   <TextBlock DockPanel.Dock="Bottom" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#AAB5C3" FontSize="12" Text="按配置识别，未逐站试播。不运行远程插件或脚本。仅使用可信地址，优先选择 HTTPS。"/>
+   <TextBlock DockPanel.Dock="Bottom" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#AAB5C3" FontSize="12" Text="检测只检查所选地址，不逐站试播。应用饭太硬 HTTPS 预设后，刷新时 .cc 和 .net 互为备用。请仅使用可信地址。"/>
    <TextBox Name="report" Background="#111419" Foreground="#D6E1ED" BorderBrush="#303942" Padding="10,6" IsReadOnly="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" FontSize="13" TextBlock.LineHeight="24" />
   </DockPanel>
   <DockPanel Grid.Row="2">

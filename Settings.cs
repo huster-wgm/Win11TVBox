@@ -13,11 +13,14 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  const string DefaultAddress="https://www.xn--sss604efuw.cc/tv";
- static readonly string[] presetUrls={DefaultAddress,"http://www.饭太硬.net/tv","http://www.饭太硬.com/tv/","http://www.饭太硬.com/tv","http://饭太硬.top/tv","http://fty.xxooo.cf/tv","http://肥猫.com","http://tv.nxog.top/m/","https://fm.t4tv.hz.cz/json/config.json","https://raw.githubusercontent.com/FongMi/TV/refs/heads/release/json/config.json"};
- static readonly string[] presetNames={"饭太硬 · 默认 HTTPS","饭太硬 · .net","饭太硬 · .com /tv/","饭太硬 · .com /tv","饭太硬 · .top","饭太硬 · xxooo","肥猫","讴歌多线","FongMi","FongMi · GitHub"};
+ const string MirrorAddress="https://www.xn--sss604efuw.net/tv";
+ static readonly string[] presetUrls={DefaultAddress,MirrorAddress,"http://www.饭太硬.com/tv/","http://www.饭太硬.com/tv","http://饭太硬.top/tv","http://fty.xxooo.cf/tv","http://肥猫.com","http://tv.nxog.top/m/","https://fm.t4tv.hz.cz/json/config.json","https://raw.githubusercontent.com/FongMi/TV/refs/heads/release/json/config.json","http://www.饭太硬.net/tv"};
+ static readonly string[] presetNames={"饭太硬 · 默认 HTTPS","饭太硬 · 备用 HTTPS (.net)","饭太硬 · .com /tv/","饭太硬 · .com /tv","饭太硬 · .top","饭太硬 · xxooo","肥猫","讴歌多线","FongMi","FongMi · GitHub","饭太硬 · .net HTTP"};
  static string ConfigName(string url){
-  int i=Array.IndexOf(presetUrls,url);
-  return i<0?"自定义":i<6?"饭太硬":i<8?presetNames[i]:"FongMi";
+  int i=PresetIndex(url);
+  if(i<0)return "自定义";
+  if(presetNames[i].StartsWith("饭太硬"))return "饭太硬";
+  return presetNames[i].StartsWith("FongMi")?"FongMi":presetNames[i];
  }
  static string FileKey(string url){
   if(url==DefaultAddress)return "sources.json";
@@ -59,6 +62,7 @@ partial class TV {
  }
  static async Task<ConfigData> DownloadConfig(string url){
   if(!Media(url))throw new IOException("请输入有效的 HTTP 或 HTTPS 地址。");
+  if(IsFtyHttps(url))return await SecureConfig(url,System.Threading.CancellationToken.None);
   var uri=new Uri(url);
   var wire=new UriBuilder(uri){Host=uri.IdnHost};
   return ParseConfig(url,await Get(wire.Uri.AbsoluteUri,"curl/8.12.1"));
@@ -89,15 +93,22 @@ partial class TV {
     Log(presetUrls[i]+" "+result.Text);
     if(!apply.IsEnabled)throw new Exception("检测未通过");
    }
+   var input=(TextBox)dialog.FindName("address");
+   input.Text="https://www.饭太硬.net/tv";
+   if(presets.SelectedIndex!=1||apply.IsEnabled||input.Text!="https://www.饭太硬.net/tv")throw new IOException("中文域名选择错误");
+   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   while(!check.IsEnabled)await Task.Delay(100);
+   if(!apply.IsEnabled||!result.Text.Contains("原生映射"))throw new IOException("中文域名检测失败");
+   Log("PASS 中文域名原生规则和设置预览");
    Capture(dialog,"settings.png");
    var mirror=(TextBox)dialog.FindName("wogg");
    if(mirror.IsVisible){
-    var stored=CachedText(WoggSetting(presetUrls[1]),5256000);
+    var stored=CachedText(WoggSetting(input.Text),5256000);
     mirror.Text="http://example.org";
     if(apply.IsEnabled)throw new Exception("接受明文玩偶站点");
     mirror.Text="https://example.org/";
     if(!apply.IsEnabled||!((TextBox)dialog.FindName("report")).Text.Contains("玩偶 · example.org"))throw new Exception("未更新玩偶站点预览");
-    if(stored!=CachedText(WoggSetting(presetUrls[1]),5256000))throw new Exception("预览写入站点配置");
+    if(stored!=CachedText(WoggSetting(input.Text),5256000))throw new Exception("预览写入站点配置");
     Log("PASS 玩偶站点编辑、地址校验和不落盘预览");
    }
    ((TextBox)dialog.FindName("address")).Text="invalid";
@@ -142,14 +153,19 @@ partial class TV {
   presets.ItemsSource=labels;
   presets.SelectionChanged+=(s,e)=>{
    if(presets.SelectedIndex<0)return;
-   if(presets.SelectedIndex<presetUrls.Length)box.Text=presetUrls[presets.SelectedIndex];
+   if(presets.SelectedIndex<presetUrls.Length){
+    if(PresetIndex(box.Text)!=presets.SelectedIndex)box.Text=presetUrls[presets.SelectedIndex];
+   }
    else{box.Focus();box.SelectAll();}
   };
   box.TextChanged+=(s,e)=>{
    reset();woggRow.Visibility=Visibility.Collapsed;lines.Visibility=Visibility.Collapsed;lines.Items.Clear();
-   int i=Array.IndexOf(presetUrls,box.Text);presets.SelectedIndex=i<0?presetUrls.Length:i;
+   int i=PresetIndex(box.Text);presets.SelectedIndex=i<0?presetUrls.Length:i;
   };
-  lines.SelectionChanged+=(s,e)=>{reset();if(lines.SelectedIndex>=0)result.Text="请检测选中的线路。";};
+  lines.SelectionChanged+=(s,e)=>{
+   reset();woggRow.Visibility=Visibility.Collapsed;
+   if(lines.SelectedIndex>=0)result.Text="请检测选中的线路。";
+  };
   box.Text=configUrl;
   var cached=LastConfig(configUrl);
   if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));showWogg(data);result.Text="本地配置  ·  "+data.Summary;report.Text=data.Report;}catch(Exception){}
@@ -162,11 +178,15 @@ partial class TV {
     if(id!=versionId)return;
     if(data.Lines.Count>0){
      lines.Items.Clear();
+     if(data.Usable)lines.Items.Add(new ComboBoxItem{Content="当前配置   "+address,Tag=address});
      foreach(var line in data.Lines){
       var target=AbsoluteUrl(address,Read(line,"url"));
       lines.Items.Add(new ComboBoxItem{Content=Read(line,"name")+"   "+target,Tag=target});
      }
-     lines.Visibility=Visibility.Visible;lines.SelectedIndex=0;return;
+     lines.Visibility=Visibility.Visible;lines.SelectedIndex=0;
+     if(data.Usable){showWogg(data);preview(data);}
+     else woggRow.Visibility=Visibility.Collapsed;
+     return;
     }
     showWogg(data);preview(data);
    }catch(Exception ex){if(id==versionId)result.Text="检测失败    "+ex.Message;}

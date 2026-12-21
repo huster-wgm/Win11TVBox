@@ -130,6 +130,7 @@ partial class TV {
     if(name=="T4多线"){await CheckT4();continue;}
     if(name=="播放请求"){await CheckPlaybackHeaders();continue;}
     if(name=="媒体错误"){await CheckMediaErrors();continue;}
+    if(name=="配置备用"){await CheckMirrors();continue;}
     if(name=="配置缓存"){await CheckCachedConfig();continue;}
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
