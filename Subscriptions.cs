@@ -15,6 +15,34 @@ partial class TV {
   {"光影","csp_T4Guard"},{"热播","csp_AppTTGuard"},{"奶酪","csp_T4Guard"},
   {"韩剧","csp_HanquanGuard"},{"糯米","csp_NmyswvGuard"}
  };
+ async Task CheckPluginNames(){
+  var original=Items(Json(LastConfig(configUrl)??await FetchConfig(configUrl)),"sites").ToList();
+  var plain=original.Select(site=>{
+   var copy=new D(site);
+   var api=Read(site,"api");
+   if(api.EndsWith("Guard",StringComparison.Ordinal)&&plainPlugins.Contains(api.Substring(0,api.Length-5)))copy["api"]=api.Substring(0,api.Length-5);
+   return copy;
+  }).ToList();
+  var expected=Scan(configUrl,original);var actual=Scan(configUrl,plain);
+  if(!expected.Details.SequenceEqual(actual.Details)||!expected.NativeScope.OrderBy(x=>x.Key).SequenceEqual(actual.NativeScope.OrderBy(x=>x.Key)))
+   throw new IOException("插件别名改变适配结果");
+  Log("PASS 当前 "+original.Count+" 项配置在 "+original.Zip(plain,(a,b)=>Read(a,"api")!=Read(b,"api")).Count(x=>x)+" 项移除 Guard 后映射与开关一致");
+  var renamed=siteRules.Select(r=>new D{{"type",3},{"key","备用"+r.Key},{"api",r.Api},{"changeable",0}}).ToList();
+  renamed.Add(new D{{"type",3},{"api","csp_AppTT"},{"key","新热播"},{"searchable",0}});
+  renamed.Add(new D{{"type",3},{"api","csp_T4"},{"key","未知"}});
+  renamed.Add(new D{{"type",3},{"api","csp_Jpys"},{"key","瓜子"}});
+  var mapped=Scan(DefaultAddress,renamed);
+  if(mapped.Resources.Count!=siteRules.Length||mapped.Resources.Any(x=>x.Changeable)||mapped.NativeScope["热播"]!=0||
+    mapped.Unsupported!=2||Scan("https://example.org/",renamed).Mapped!=0)throw new IOException("改名、冲突或站点隔离失败");
+  const string topic="{'json':{'class':[{'type_id':'示例','type_name':'测试专题'},{'type_id':'peizhi','type_name':'说明'}]}}";
+  var pretty=topic.Replace("'","\"").Replace("{","{\n ");
+  foreach(var field in new object[]{Json(topic),topic,Convert.ToBase64String(Encoding.UTF8.GetBytes(topic)),Convert.ToBase64String(Encoding.UTF8.GetBytes(pretty))}){
+   var row=new D{{"type",3},{"api","csp_Bili"},{"key","示例"},{"ext",field}};
+   var src=BiliSource(PluginSite(row));
+   if(src==null||src.Url!=null||(await Catalog(src,1)).Single().Keyword!="示例"||Read(row,"api")!="csp_Bili")throw new IOException("内嵌专题解析错误 "+field.ToString().Substring(0,3));
+  }
+  Log("PASS 改名、冲突隔离、共享 T4 不猜测、内嵌专题对象、JSON 字符串与 Base64");
+ }
  async Task CheckImport(bool fallback=false){
   var conf=Json(LastConfig(configUrl)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
@@ -74,10 +102,54 @@ partial class TV {
    Log("PASS 通用接口导入及实播");
   }finally{sources=original;cloudSites=savedCloud;manualSites=savedManual;}
  }
- static string BiliFeed(D site){
-  if(Read(site,"api")!="csp_BiliGuard"||!site.ContainsKey("ext")||!(site["ext"] is D))return "";
-  var link=Read((D)site["ext"],"json");
-  return link.StartsWith("https://nos.netease.com/")&&Media(link)?link:"";
+ // Normalize data declarations only. Unknown plugin classes remain untouched.
+ static readonly HashSet<string> plainPlugins=new HashSet<string>(StringComparer.Ordinal){
+  "csp_Bili","csp_Libvio","csp_Alllive","csp_SixV","csp_Bttwoo","csp_Dm84","csp_YueTing",
+  "csp_YpanSo","csp_BpanSo","csp_T4","csp_AppTT","csp_Hanquan","csp_Nmyswv"
+ };
+ static D PluginSite(D raw){
+  if(Read(raw,"type")!="3")return raw;
+  string api=Read(raw,"api").Trim();
+  if(!api.StartsWith("csp_",StringComparison.Ordinal))return raw;
+  object field;
+  string text=raw.TryGetValue("ext",out field)?field as string:null;
+  D ext=null;
+  if(text!=null&&text.Length<=1048576){
+   text=text.Trim();
+   try{
+    if(text.Length>=4&&text[0]=='e'&&text[1]>='w'&&text[1]<='z') // Base64 of a leading {, including pretty-printed JSON
+     text=new UTF8Encoding(false,true).GetString(Convert.FromBase64String(text)).Trim();
+    if(text.StartsWith("{")&&text.EndsWith("}"))ext=Json(text);
+   }catch(FormatException){}catch(ArgumentException){}catch(InvalidOperationException){}
+  }
+  if(plainPlugins.Contains(api))api+="Guard";
+  if(api==Read(raw,"api")&&ext==null)return raw;
+  var result=new D(raw);result["api"]=api;
+  if(ext!=null)result["ext"]=ext;
+  return result;
+ }
+ static string NativeLabel(string key,string api){
+  string expected;
+  if(nativeRules.TryGetValue(key,out expected))return api==expected?(key=="韩剧"?"韩迷":key):null;
+  if(siteRules.Any(x=>x.Key==key))return null;
+  // T4 is shared by several incompatible catalogues. Never infer it from the class alone.
+  var candidates=nativeRules.Where(x=>x.Value==api).Select(x=>x.Key).ToArray();
+  return candidates.Length==1?(candidates[0]=="韩剧"?"韩迷":candidates[0]):null;
+ }
+ static Source BiliSource(D site){
+  if(Read(site,"type")!="3"||Read(site,"api")!="csp_BiliGuard")return null;
+  var ext=Field(site,"ext");
+  var data=Field(ext,"json");
+  if(data.Count==0)data=ext;
+  string link=Read(ext,"json",Read(site,"ext")).Trim();
+  string key=Read(site,"key").Trim();
+  string label=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key;
+  if(label=="")label=Read(site,"name","专题");
+  var source=new Source{Name="B 站",Section=label,Category="bv"};
+  if(Items(data,"class").Any(ValidBiliTopic))source.TopicData=data;
+  else if(link.StartsWith("https://nos.netease.com/",StringComparison.Ordinal)&&Media(link))source.Url=link;
+  else return null;
+  return source;
  }
  class ImportPlan{
   public readonly List<Catalog> Resources=new List<Catalog>();
@@ -94,7 +166,7 @@ partial class TV {
    Key=key;Api=api;Id=id;Label=label;Description=description;
   }
   public bool Matches(string key,string api){
-   return Key==key&&(api==Api||api==Api+"Guard");
+   return (api==Api||api==Api+"Guard")&&(Key==key||!siteRules.Any(x=>x.Key==key)&&!nativeRules.ContainsKey(key));
   }
  }
  static readonly SiteRule[] siteRules={
@@ -108,7 +180,7 @@ partial class TV {
   if(sites.Any(x=>Read(x,"type")=="3"&&(Read(x,"api")=="csp_MyDrive"||Read(x,"api")=="csp_MyDriveGuard")))used.Add("我的云盘");
   var urls=new HashSet<string>();
   D fy=null;
-  foreach(var site in sites){
+  foreach(var site in sites.Select(PluginSite)){
    var key=Read(site,"key").Trim();
    var name=Read(site,"name").Trim();
    if(name=="")name=key;
@@ -173,8 +245,8 @@ partial class TV {
     plan.Details.Add(name+"    /    ZPan · 已接入 PanSou，原站待验证"+(enabled?" · 仅手动明文 HTTP":" · 已关闭搜索"));
     continue;
    }
-   if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api){
-    string label=key=="韩剧"?"韩迷":key;
+   if(type=="3"&&(rule=NativeLabel(key,api))!=null&&(nativeRules.ContainsKey(key)||ConfigName(address)=="饭太硬")){
+    string label=rule;
     int mode=Read(site,"searchable","1")=="0"?0:Read(site,"changeable","1")=="0"?1:2;
     plan.NativeScope[label]=mode;
     reason="内置片库 · "+label+" · 订阅建议"+(mode==0?"仅浏览":mode==1?"仅搜索":"搜索和换源");
@@ -193,7 +265,7 @@ partial class TV {
     }else reason="重复片源，已合并";
    }
    else if(type=="3"&&(api=="csp_PushGuard"||api=="csp_Push"))reason="手机推送 · Ctrl+O · 媒体直链、网盘分享和 B 站分集";
-   else if(BiliFeed(site)!="")reason="B 站专题";
+   else if(BiliSource(site)!=null)reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
@@ -323,7 +395,7 @@ partial class TV {
  }
  static bool IsRabbit(D site){return Uri.UnescapeDataString(Read(site,"ext")).EndsWith("/兔小贝.js");}
  static bool IsLibSite(D site){
-  return Read(site,"key")=="立播"&&Read(site,"api")=="csp_LibvioGuard"&&site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl").TrimEnd('/')==lib;
+  return Read(site,"type")=="3"&&Read(site,"api")=="csp_LibvioGuard"&&site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl").TrimEnd('/')==lib;
  }
  static D XmlFeed(string text){
   var options=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=8000000};

@@ -25,10 +25,7 @@ partial class TV {
   var s=new List<Source>();
   foreach(var k in new[]{"2电影","5电视剧","3纪录片","4国创","1番剧","7综艺"})
    s.Add(new Source{Name="B 站",Section=k.Substring(1),Category="pg",Url=k.Substring(0,1)});
-  foreach(var site in sites.Where(x=>BiliFeed(x)!="")){
-   string key=Read(site,"key"),url=BiliFeed(site);
-   s.Add(new Source{Name="B 站",Section=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
-  }
+  s.AddRange(sites.Select(BiliSource).Where(x=>x!=null));
   s.AddRange(sources.OrderBy(x=>x.Category==null?1:0));sources=s;
  }
  static string Cover(string url){
@@ -41,8 +38,10 @@ partial class TV {
    return Items(data,"list").Select(x=>new Entry{Title=Read(x,"title"),Label="片单",Season=Read(x,"season_id"),Image=Cover(Read(x,"cover")),Detail=Read(x,"index_show")+"   "+Read(x,"badge")+"   "+Read(x,"subTitle")+"   "+Read(x,"order")}).ToList();
   }
   if(src.Category=="bv"){
-   var data=Json(Encoding.UTF8.GetString(await Get(src.Url,desktop)));
-   return BiliTopics(src,data);
+   var data=src.TopicData??Json(Encoding.UTF8.GetString(await Get(src.Url,desktop)).TrimStart('\uFEFF'));
+   var topics=BiliTopics(src,data);
+   if(topics.Count>0)src.TopicData=data;
+   return topics;
   }
   return await BiliSearch(src,p,System.Threading.CancellationToken.None);
  }

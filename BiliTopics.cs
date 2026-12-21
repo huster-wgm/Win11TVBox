@@ -100,9 +100,13 @@ partial class TV {
    }
   }
  }
+ static bool ValidBiliTopic(D row){
+  string word=Read(row,"type_id").Trim();
+  return word.Length>0&&word.Length<=100&&word!="peizhi"&&!word.Any(Char.IsControl)&&!String.IsNullOrWhiteSpace(Read(row,"type_name"));
+ }
  static List<Entry> BiliTopics(Source src,D data){
   var filters=Field(data,"filters");
-  return Items(data,"class").Where(x=>Read(x,"type_id")!="peizhi"&&Read(x,"type_id")!=""&&Read(x,"type_id").Length<=100)
+  return Items(data,"class").Where(ValidBiliTopic).Take(1000)
    .Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id"),
     BiliFilters=Items(filters,Read(x,"type_id")).Where(f=>new[]{"tid","duration","order"}.Contains(Read(f,"key"))).Take(3).ToArray()}).ToList();
  }

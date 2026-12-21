@@ -48,7 +48,7 @@ partial class TV {
   }
   raw=Regex.Replace(raw,@"(?m)^\s*//.*$","");
   var obj=Json(raw);
-  var sites=Items(obj,"sites").ToList();
+  var sites=Items(obj,"sites").Select(PluginSite).ToList();
   var lives=LiveSources(url,obj).Count();
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
   var plan=Scan(url,sites,wogg);

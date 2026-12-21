@@ -86,6 +86,7 @@ class Source {
  internal bool InlineChannels;
  internal DateTime ChannelsUntil;
  internal List<Entry> Channels;
+ internal D TopicData;
  internal D[] BiliFilters;
  internal Entry SearchPick;
  internal string SearchSummary;
@@ -126,7 +127,7 @@ partial class TV {
   string json=LastConfig(configUrl);
   var obj=await LoadConfig(json,force,()=>FetchConfig(configUrl));
   if(!force&&json!=null&&CachedText(key,30)==null)RenewConfig(configUrl);
-  var sites=Items(obj,"sites").ToList();
+  var sites=Items(obj,"sites").Select(PluginSite).ToList();
   sources.Clear();
   sources.AddRange(LiveSources(configUrl,obj));
   foreach(var item in sites.Where(x=>RoomRule(x)!=null).GroupBy(RoomRule).Select(g=>g.First())){

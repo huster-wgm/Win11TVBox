@@ -98,6 +98,7 @@ partial class TV {
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="扩展接口"){await CheckDeclared();continue;}
+    if(name=="插件别名"){await CheckPluginNames();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="分享直搜"){await CheckSeedPosts(true);continue;}
     if(name=="网盘找片"||name=="聚剧频道"){await CheckSeedPosts();continue;}
