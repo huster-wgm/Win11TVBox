@@ -209,6 +209,7 @@
    <Button Name="shareReturn" Content="‹  返回列表" Background="#293948" Padding="14,9" ToolTip="返回分享链接 (Esc)"/>
    <Button Name="shareCopy" DockPanel.Dock="Right" Content="复制链接" Background="#264966"/>
    <Button Name="shareRefresh" DockPanel.Dock="Right" Content="刷新" Margin="4,0,10,0"/>
+   <Button Name="seedShares" DockPanel.Dock="Right" Margin="6,0,0,0" Content="本页分享" Visibility="Collapsed" ToolTip="列出当前页面显示的网盘分享链接"/>
    <Button Name="sharePrev" DockPanel.Dock="Right" Content="上一页" IsEnabled="False"/>
    <TextBlock Name="shareProvider" TextTrimming="CharacterEllipsis" Margin="16,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
   </DockPanel>

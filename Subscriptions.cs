@@ -75,7 +75,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public bool DriveSearch;
+  public bool DriveSearch,Seed;
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites,string wogg=null){
@@ -127,6 +127,11 @@ partial class TV {
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
+   else if(SeedSite(address,site)){
+    plan.Seed=true;
+    plan.Unsupported++;
+    reason="聚剧 · 网盘与磁力中可手动打开 SeedHub，原插件未适配";
+   }
    else if(type=="3"&&WoggApi(api)){
     string endpoint=WoggRoot(site,wogg??CachedText(WoggSetting(address),5256000)),label=key==""?name:key;
     if(endpoint==null){

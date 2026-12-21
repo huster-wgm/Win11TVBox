@@ -50,6 +50,7 @@ public class Entry {
  public bool DirectInput,LiveInput;
  internal Entry[] DirectParts;
  public string ShareLink,IndexId;
+ internal string SeedQuery;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
  internal string LocalFile,FolderPath;
  public bool Single;
@@ -136,7 +137,7 @@ partial class TV {
    }catch(HttpRequestException){}catch(TaskCanceledException){}
    int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝",Section=names.Split('&')[k++],Category=id});
   }
-  var plan=Scan(configUrl,sites);hasCz=plan.Indexes>0;
+  var plan=Scan(configUrl,sites);hasCz=plan.Indexes>0;hasSeed=plan.Seed;
   AddVod(sites);AddLib(sites);AddCatalogs(plan);if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};

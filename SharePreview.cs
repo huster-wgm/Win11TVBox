@@ -40,11 +40,16 @@ partial class TV {
   }));
   Find<Button>("shareReturn").Click+=(s,e)=>CloseSharePreview();
   Find<Button>("shareCopy").Click+=(s,e)=>CopyShare(previewEntry,Find<TextBlock>("shareStatus"));
+  Find<Button>("seedShares").Click+=async(s,e)=>await SeedMenu();
   Find<Button>("sharePrev").Click+=(s,e)=>{
    if(sharePage!=null&&sharePage.CoreWebView2!=null&&sharePage.CoreWebView2.CanGoBack)sharePage.CoreWebView2.GoBack();
   };
   Find<Button>("shareRefresh").Click+=async(s,e)=>{
    if(sharePage==null)return;
+   if(previewEntry.SeedQuery!=null){
+    if(sharePage.CoreWebView2!=null)sharePage.CoreWebView2.Reload();
+    return;
+   }
    var saved=previewEntry;
    CloseSharePreview();
    await OpenSharePreview(saved);
@@ -55,6 +60,10 @@ partial class TV {
   var page=sharePage;
   if(page==null)return;
   sharePage=null;previewEntry=null;
+  var seedButton=Find<Button>("seedShares");
+  if(seedButton.ContextMenu!=null)seedButton.ContextMenu.IsOpen=false;
+  seedButton.ContextMenu=null;seedButton.Visibility=Visibility.Collapsed;
+  Find<Button>("shareCopy").Visibility=Visibility.Visible;
   Find<Grid>("shareBrowser").Children.Remove(page);
   page.Dispose();
   Find<Grid>("shareView").Visibility=Visibility.Collapsed;
@@ -162,7 +171,9 @@ partial class TV {
   }
  }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
-  if(sharePage!=null||activeDeck!=null||entry==null||!CanPreviewShare(entry.ShareLink))return;
+  if(sharePage!=null||activeDeck!=null||entry==null)return;
+  bool seed=entry.SeedQuery!=null;
+  if(seed?(!hasSeed||entry.ShareLink!=SeedUrl(entry.SeedQuery)||entry.ShareLink==null):!CanPreviewShare(entry.ShareLink))return;
   if(!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
   var address=new Uri(entry.ShareLink);
   var message=Find<TextBlock>("shareStatus");
@@ -173,9 +184,11 @@ partial class TV {
   Find<Grid>("libraryView").Visibility=Visibility.Collapsed;
   Find<Grid>("shareView").Visibility=Visibility.Visible;
   Find<Grid>("shareBrowser").Children.Add(page);
-  Find<TextBlock>("shareProvider").Text="网盘预览   ·   "+address.IdnHost;
+  Find<TextBlock>("shareProvider").Text=(seed?"聚剧   ·   ":"网盘预览   ·   ")+address.IdnHost;
+  Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
+  Find<Button>("shareCopy").Visibility=seed?Visibility.Collapsed:Visibility.Visible;
   prev.IsEnabled=false;
-  message.Text="正在打开网盘官网…";
+  message.Text=seed?"正在打开 SeedHub…":"正在打开网盘官网…";
   Find<Button>("shareReturn").Focus();
   try{
    var env=await CoreWebView2Environment.CreateAsync(null,ShareFolder);
@@ -185,6 +198,7 @@ partial class TV {
    await page.EnsureCoreWebView2Async(env,options);
    if(sharePage!=page)return;
    var core=page.CoreWebView2;
+   if(seed)core.IsMuted=true;
    core.Settings.AreDefaultScriptDialogsEnabled=false;
    core.Settings.AreHostObjectsAllowed=false;
    core.Settings.IsWebMessageEnabled=false;
@@ -198,16 +212,23 @@ partial class TV {
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
    core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;message.Text="已阻止打开外部应用。";};
    core.NavigationStarting+=(s,e)=>{
-    if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text="已阻止离开当前网盘站点。";}
-    else message.Text="正在加载分享页…";
+    if(page!=sharePage){e.Cancel=true;return;}
+    if(seed){var button=Find<Button>("seedShares");if(button.ContextMenu!=null)button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
+    if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
+    else message.Text=seed?"正在加载聚剧…":"正在加载分享页…";
    };
    core.NewWindowRequested+=(s,e)=>{
     e.Handled=true;
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
-    else message.Text="已阻止弹窗。预览范围由网盘决定。";
+    else message.Text=seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
+    if(seed){
+     message.Text=e.IsSuccess&&e.HttpStatusCode<400?"聚剧   ·   选择片名后可点「本页分享」。仅支持公开网盘链接。":
+      e.HttpStatusCode==403?"站点要求验证或拒绝访问。验证由站点处理，未取得结果。":"聚剧加载失败，可刷新或返回其他来源。";
+     return;
+    }
     message.Text=e.IsSuccess&&e.HttpStatusCode<400?"仅在当前窗口预览。网盘可能要求登录或限制播放，可复制链接。":"分享页加载失败，可刷新或复制链接。";
    };
    core.HistoryChanged+=(s,e)=>{if(page==sharePage)prev.IsEnabled=core.CanGoBack;};
@@ -215,7 +236,7 @@ partial class TV {
    core.Navigate(address.AbsoluteUri);
   }catch(Exception ex){
    if(fixture!=null&&page==sharePage)Log("预览启动失败 "+ex.GetType().Name);
-   if(page==sharePage)message.Text="无法打开预览，请检查系统 WebView2，或复制链接。";
+   if(page==sharePage)message.Text=seed?"无法打开聚剧，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
   }
  }
 }
