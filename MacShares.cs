@@ -20,18 +20,38 @@ partial class TV {
  static string WoggAddress(string value){
   return PanEndpoint(new D{{"ext",new D{{"siteUrl",value}}}});
  }
+ static string[] WoggAddresses(string text){
+  var values=Regex.Split((text??"").Trim(),@"[\s,，;；|]+");
+  if(values.Length>12)return new string[0];
+  var urls=values.Select(WoggAddress).Distinct().ToArray();
+  return urls.Length>3||urls.Contains(null)?new string[0]:urls;
+ }
  static bool NeedsWoggAddress(D site){
   var ext=Field(site,"ext");
-  return Read(ext,"siteUrl").Trim()==""&&Read(ext,"login")==""&&Read(ext,"searchApi")==""&&Read(ext,"host")==""&&!Read(site,"ext").Contains("$$$");
+  return !new[]{"siteUrl","siteUrls","baseUrl","host","login","searchApi"}.Any(k=>Read(ext,k).Trim()!="")&&
+   !Read(site,"ext").Contains("$$$")&&!Read(site,"ext").TrimStart().StartsWith("http",StringComparison.OrdinalIgnoreCase);
  }
- static string WoggRoot(D site,string fallback){
+ static string[] WoggRoots(D site,string fallback){
   var ext=Field(site,"ext");
-  if(Read(ext,"siteUrl").Trim()!="")return PanEndpoint(site);
-  if(Read(ext,"login")!=""||Read(ext,"searchApi")!=""||Read(ext,"host")!="")return null;
+  if(Read(ext,"login")!=""||Read(ext,"searchApi")!="")return new string[0];
+  var fields=new List<string>();
+  foreach(string key in new[]{"siteUrl","siteUrls","baseUrl"}){
+   object val;
+   if(!ext.TryGetValue(key,out val)||val==null)continue;
+   if(val is string){if(!String.IsNullOrWhiteSpace((string)val))fields.Add((string)val);}
+   else if(val is System.Collections.IEnumerable&&!(val is D)){
+    foreach(object raw in ((System.Collections.IEnumerable)val).Cast<object>().Take(13)){
+     if(!(raw is string))return new string[0];
+     fields.Add((string)raw);
+    }
+   }else return new string[0];
+  }
+  if(fields.Count>0)return WoggAddresses(String.Join(" ",fields));
+  if(Read(ext,"host")!="")return new string[0];
   // Legacy format contains local credential paths. Read only the separate public site field.
   var legacy=Read(site,"ext").Split(new[]{"$$$"},StringSplitOptions.None);
-  if(legacy.Length>1)return WoggAddress(legacy[1]);
-  return NeedsWoggAddress(site)?WoggAddress(fallback??""):null;
+  if(legacy.Length>1)return WoggAddresses(legacy[1]);
+  return WoggAddresses(NeedsWoggAddress(site)?fallback:legacy[0]);
  }
  static string ShareMirror(string address,string api,D site){
   bool kk=api=="csp_KkSsGuard"||api=="csp_KkSs";
@@ -76,7 +96,36 @@ partial class TV {
    }
   }
  }
- static async Task<List<Entry>> MacSharePage(Source src,int page,CancellationToken stop){
+ static Task<List<Entry>> MacSharePage(Source src,int page,CancellationToken stop){
+  var site=src.Site;
+  if(site.WoggMirrors==null)return MacShareSingle(src,page,stop);
+  return WoggPage(src,page,stop,MacShareSingle);
+ }
+ static async Task<List<Entry>> WoggPage(Source src,int page,CancellationToken stop,
+    Func<Source,int,CancellationToken,Task<List<Entry>>> load){
+  var site=src.Site;
+  var routes=site.WoggMirrors.OrderByDescending(x=>x==site.WoggActive).ToArray();
+  for(int i=0;i<routes.Length;i++){
+   stop.ThrowIfCancellationRequested();
+   var candidate=new Source{Site=routes[i],Url=src.Url};
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    limit.CancelAfter(i+1<routes.Length?3200:5000);
+    try{
+     var rows=await load(candidate,page,limit.Token);
+     limit.Token.ThrowIfCancellationRequested();
+     // Results retain the exact site which issued each ID, even after a later failover.
+     site.WoggActive=candidate.Site;
+     src.MoreShares=candidate.MoreShares;
+     return rows;
+    }catch(Exception ex){
+     stop.ThrowIfCancellationRequested();
+     if(!(ex is IOException||ex is System.Net.Http.HttpRequestException||ex is OperationCanceledException))throw;
+    }
+   }
+  }
+  throw new IOException("玩偶站点均未返回有效搜索页");
+ }
+ static async Task<List<Entry>> MacShareSingle(Source src,int page,CancellationToken stop){
   string term=Uri.EscapeDataString(src.Url);
   string path=page==1?"search.html?wd="+term:"search/page/"+page+"/wd/"+term+".html";
   byte[] data;
@@ -137,6 +186,41 @@ partial class TV {
   if(Scan(DefaultAddress,sites,"").Resources.Any()||!NeedsWoggAddress(row))throw new IOException("缺少玩偶站点时误启用");
   foreach(var invalid in new[]{"http://example.org/","https://127.0.0.1/","https://a.local/","https://example.org/?id=1","https://user@example.org/"})
    if(WoggAddress(invalid)!=null)throw new IOException("未拒绝无效站点");
+  string primary="https://example.org/";
+  var mirrors=Scan(DefaultAddress,sites,primary+" "+KkMirror+" "+primary).Resources.Single();
+  if(mirrors.WoggMirrors.Length!=2||WoggAddresses(primary+" http://example.net").Length!=0||
+    WoggAddresses(primary+" https://a.example.org https://b.example.org https://c.example.org").Length!=0)
+    throw new IOException("玩偶多站点校验失败");
+  ext["siteUrls"]=new[]{primary,KkMirror};
+  if(NeedsWoggAddress(row)||!WoggRoots(row,"https://example.net").SequenceEqual(new[]{primary,KkMirror}))
+   throw new IOException("订阅备站顺序错误");
+  ext.Remove("siteUrls");
+  var mirrorQuery=new Source{Site=mirrors,Url="仙逆"};
+  int calls=0;
+  var found=await WoggPage(mirrorQuery,1,CancellationToken.None,async (candidate,p,token)=>{
+   calls++;
+   if(candidate.Site.PanRoot==primary)throw new System.Net.Http.HttpRequestException("模拟首站失败");
+   return await MacShareSingle(candidate,p,token);
+  });
+  if(calls!=2||found.Count==0||found.Any(x=>x.Site.PanRoot!=KkMirror))throw new IOException("备用检索失败");
+  var selected=found.First(x=>x.Title.Contains("仙逆"));
+  var empty=await WoggPage(mirrorQuery,2,CancellationToken.None,(candidate,p,token)=>{
+   calls++;
+   if(candidate.Site.PanRoot!=KkMirror)throw new IOException("翻页未复用备站");
+   return Task.FromResult(new List<Entry>());
+  });
+  if(empty.Count!=0||calls!=3)throw new IOException("空页误切换");
+  mirrors.WoggActive=mirrors.WoggMirrors[0];
+  if((await ShareRows(selected)).Count==0)throw new IOException("详情未绑定原站");
+  using(var cancel=new CancellationTokenSource()){
+   try{
+    await WoggPage(mirrorQuery,1,cancel.Token,(candidate,p,token)=>{
+     calls++;cancel.Cancel();throw new IOException("模拟取消");
+    });
+    throw new IOException("未取消请求");
+   }catch(OperationCanceledException){if(calls!=4)throw new IOException("取消后仍然换站");}
+  }
+  Log("PASS 玩偶多站点模拟首站失败、抠搜兼容站检索和详情、翻页复用、空页及取消隔离");
   var site=Scan(DefaultAddress,sites,KkMirror).Resources.Single();
   if(!site.Wogg||!site.Cloud||!MacShare(site)||site.Changeable||!site.Searchable)throw new IOException("玩偶资源分类错误");
   ext["siteUrl"]="https://example.org";

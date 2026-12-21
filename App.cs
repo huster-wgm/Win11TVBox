@@ -72,6 +72,8 @@ public class Catalog {
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
  internal bool Wogg,ClassicSearch;
+ internal Catalog[] WoggMirrors;
+ internal Catalog WoggActive;
  internal DateTime NuomiRetry,NuomiMapUntil;
  internal List<Entry> NuomiMap;
  internal string Agent,Referer;

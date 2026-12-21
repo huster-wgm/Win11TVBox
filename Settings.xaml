@@ -10,7 +10,7 @@
    <ComboBox Name="lines" Visibility="Collapsed" Margin="0,8,0,0" Height="32" Padding="8,4"/>
    <DockPanel Name="woggRow" Visibility="Collapsed" Margin="0,8,0,0">
     <TextBlock Text="玩偶站点（可选）" VerticalAlignment="Center" Margin="0,0,8,0"/>
-    <TextBox Name="wogg" Background="#101318" BorderBrush="#3C4550" Foreground="White" CaretBrush="White" Padding="8,6" MaxLength="2048" ToolTip="仅在订阅未指定玩偶站点时使用。填写可信的 HTTPS 首页，留空停用。"/>
+    <TextBox Name="wogg" Background="#101318" BorderBrush="#3C4550" Foreground="White" CaretBrush="White" Padding="8,6" MaxLength="2048" ToolTip="仅在订阅未指定玩偶站点时使用。最多填写 3 个可信的 HTTPS 首页，用空格分隔，按顺序尝试。留空停用。"/>
    </DockPanel>
    <DockPanel Margin="0,10,0,0">
     <Button Name="addFeeds" Content="补充片库…" IsEnabled="False" DockPanel.Dock="Left" ToolTip="检测主配置后，可从本地 TVBox JSON 批量添加 HTTPS 点播接口"/>

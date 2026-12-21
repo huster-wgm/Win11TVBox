@@ -276,7 +276,8 @@ partial class TV {
     continue;
    }
    else if(type=="3"&&WoggApi(api)){
-    string endpoint=WoggRoot(site,wogg??CachedText(WoggSetting(address),5256000)),label=key==""?name:key;
+    var endpoints=WoggRoots(site,wogg??CachedText(WoggSetting(address),5256000));
+    string endpoint=endpoints.FirstOrDefault(),label=key==""?name:key;
     if(endpoint==null){
      bool web=NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&Read(site,"searchable","1")!="0";
      plan.WoggWeb|=web;
@@ -286,8 +287,9 @@ partial class TV {
     }
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
      var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Wogg=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     if(endpoints.Length>1)pan.WoggMirrors=endpoints.Select(root=>new Catalog{Key=MacShareKey+FileKey(root),Name=label,PanRoot=root,Cloud=true,Wogg=true,Searchable=pan.Searchable,Changeable=false}).ToArray();
      plan.Resources.Add(pan);
-     reason="玩偶 · "+new Uri(endpoint).Host+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
+     reason="玩偶 · "+String.Join(" → ",endpoints.Select(x=>new Uri(x).Host))+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
     }else reason="重复盘搜或名称无效";
    }
    else if(type=="3"&&ShareMirror(address,api,site)!=null){

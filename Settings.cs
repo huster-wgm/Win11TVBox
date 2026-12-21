@@ -106,8 +106,8 @@ partial class TV {
     var stored=CachedText(WoggSetting(input.Text),5256000);
     mirror.Text="http://example.org";
     if(apply.IsEnabled)throw new Exception("接受明文玩偶站点");
-    mirror.Text="https://example.org/";
-    if(!apply.IsEnabled||!((TextBox)dialog.FindName("report")).Text.Contains("玩偶 · example.org"))throw new Exception("未更新玩偶站点预览");
+    mirror.Text="https://example.org/ https://example.net/";
+    if(!apply.IsEnabled||!((TextBox)dialog.FindName("report")).Text.Contains("玩偶 · example.org → example.net"))throw new Exception("未更新玩偶站点预览");
     if(stored!=CachedText(WoggSetting(input.Text),5256000))throw new Exception("预览写入站点配置");
     Log("PASS 玩偶站点编辑、地址校验和不落盘预览");
    }
@@ -153,8 +153,8 @@ partial class TV {
     extras=SavedSupplements(data.Url);extraFor=data.Url;edited=false;
    }
    add.IsEnabled=data.Usable;clear.IsEnabled=extras.Count>0;
-   if(data.NeedsWogg&&wogg.Text.Trim()!=""&&WoggAddress(wogg.Text.Trim())==null){
-    apply.IsEnabled=false;report.Clear();result.Text="玩偶站点需填写 HTTPS 首页地址或留空。";return;
+   if(data.NeedsWogg&&wogg.Text.Trim()!=""&&WoggAddresses(wogg.Text).Length==0){
+    apply.IsEnabled=false;report.Clear();result.Text="玩偶站点最多 3 个，用空格分隔 HTTPS 首页地址，或留空。";return;
    }
    if(data.NeedsWogg)data=ParseConfig(data.Url,Encoding.UTF8.GetBytes(data.JsonText),wogg.Text.Trim());
    string summary="";

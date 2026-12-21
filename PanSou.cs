@@ -123,7 +123,7 @@ partial class TV {
  }
  // Retry one stalled, read-only request within SearchAll's existing 12 s deadline.
  static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
-  if(!stop.CanBeCanceled||src.Site.DiskType!=null||ManualShare(src.Site))return await ReadPanPage(src,page,stop);
+  if(!stop.CanBeCanceled||src.Site.DiskType!=null||src.Site.WoggMirrors!=null||ManualShare(src.Site))return await ReadPanPage(src,page,stop);
   using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
    attempt.CancelAfter(5200);
    try{return await ReadPanPage(src,page,attempt.Token);}
