@@ -98,6 +98,7 @@
  </DataTemplate>
 </Window.Resources>
 <Grid Name="shell" Background="#08090B">
+ <Canvas Name="siteHost" ClipToBounds="True" IsHitTestVisible="False" Focusable="False"/>
 <Grid Name="libraryView" Background="#111317"><Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
  <Border Background="#191C22" Padding="14,22,10,12" BorderBrush="#292D35" BorderThickness="0,0,1,0">
   <DockPanel>

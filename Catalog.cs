@@ -61,6 +61,7 @@ partial class TV {
     if(name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="直链"){
