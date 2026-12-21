@@ -19,8 +19,9 @@ partial class TV {
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable).ToArray();
-  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x))).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
+  foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
   foreach(var site in plan.Resources.Where(IsDiscovery))sources.InsertRange(1,DiscoverSections(site).OrderBy(x=>x.Section=="热门电影"?0:x.Section=="热门剧集"?1:x.Section=="综艺"?2:3));
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -57,6 +58,7 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="急救教学"){await CheckLessons();continue;}
     if(name=="豆瓣片单"){await CheckDiscovery();continue;}
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}

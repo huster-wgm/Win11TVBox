@@ -253,7 +253,7 @@ partial class TV {
     if(test)Log("听友 FM 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
-   string url=roomUrl!=null?roomUrl:ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   string url=roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;

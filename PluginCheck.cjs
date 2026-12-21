@@ -55,13 +55,16 @@ async function checkSports(host,categories){
  return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
 }
 async function probe(s){
- if(Number(s.type)===3&&['csp_DouDou','csp_DouDouGuard'].includes(s.api)){
+ if(Number(s.type)===3&&s.api==='csp_XPathGuard'&&s.key==='cc'&&s.name==='请勿信视频中任何广告'&&!('ext' in s))return '订阅提示 · 不参与播放';
+ const lesson=['csp_FirstAid','csp_FirstAidGuard'].includes(s.api);
+ if(Number(s.type)===3&&(lesson||['csp_DouDou','csp_DouDouGuard'].includes(s.api))){
   return new Promise(resolve=>{
-   const child=spawn(client,['--probe-shelf'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,[lesson?'--probe-lessons':'--probe-shelf'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),180000);
-   child.on('error',()=>resolve('片单检查未启动'));
+   child.on('error',()=>resolve(lesson?'教学检查未启动':'片单检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
+    if(lesson)return resolve(code===0?'公开替代 · 深圳市卫健委教学及宣传视频，分类、翻页、主窗口实播和返回通过':'公开替代片库检查未通过，查看 check.log');
     resolve(code===0?'豆瓣片单 · 分类、翻页、星际穿越全源搜索、主窗口实播和返回通过':'片单检索或实播未通过，查看 check.log');
    });
   });
