@@ -119,6 +119,7 @@ partial class TV {
    else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=style;win.ResizeMode=resize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
   void Send(params object[] cmd){
+   if(preview!=null){previewCommands.Add(cmd);return;}
    if(bookPlayer!=null){audioCommands.Add(cmd);return;}
    if(engine==null)return;
    try{engine.Send(cmd);}
@@ -129,6 +130,7 @@ partial class TV {
   }
   void Stop(){
    if(opened!=null)opened.TrySetCanceled();
+   if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
    if(bookPlayer!=null){bookPlayer.Close();bookPlayer=null;audioCommands.Clear();}
    if(engine!=null){engine.Dispose();engine=null;}
   }
@@ -186,7 +188,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -248,6 +250,7 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+   if(IsMdd(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)){
     bookPlayer=new SiteParser(tv);
     await StartListening(bookPlayer,ep,()=>closed||generation!=run);
@@ -284,7 +287,7 @@ partial class TV {
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log((bookPlayer!=null?"听书 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    Log((preview!=null?"官网试看 "+width+"x"+height:bookPlayer!=null?"听书 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
     if(bookPlayer!=null){
      Send("set","mute",true);await WaitFor(()=>muted,3000,"mute");
      Send("set","mute",false);await WaitFor(()=>!muted,3000,"unmute");

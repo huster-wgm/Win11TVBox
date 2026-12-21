@@ -74,5 +74,5 @@
    <ListBox Name="episodes" DisplayMemberPath="Title" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
   </DockPanel>
  </Border>
- <host:WindowsFormsHost Name="surface" Focusable="False"/>
+ <Grid Name="mediaHost"><host:WindowsFormsHost Name="surface" Focusable="False"/></Grid>
 </DockPanel>

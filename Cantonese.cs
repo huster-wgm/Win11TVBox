@@ -1,0 +1,176 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Web.Script.Serialization;
+
+partial class TV {
+ const string MddRoot="https://www.mddcloud.com.cn";
+ const string MddHint="埋堆堆官网试看   ·   搜索覆盖精选、电视剧和综艺在列的片目，播放范围由原站决定";
+ static bool IsMdd(Catalog site){return site!=null&&site.Key=="mdd-preview";}
+ static readonly Dictionary<string,string> mddTabs=new Dictionary<string,string>{
+  {"/","精选"},{"/tab/820fb1eaf0f411e78c9a246e967656d2","电视剧"},{"/tab/ff8080816775403b01677d06c9e00d36","综艺"}};
+ static async Task<List<Entry>> MddListing(Catalog site,string path){
+  if(!mddTabs.ContainsKey(path))throw new IOException("未知的粤迷分类");
+  Tuple<DateTime,List<Entry>> cached;
+  if(site.WebCache.TryGetValue(path,out cached)&&cached.Item1>DateTime.UtcNow)return cached.Item2;
+  var html=Encoding.UTF8.GetString(await Get(MddRoot+path,desktop));
+  var films=new List<Entry>();
+  var seen=new HashSet<string>();
+  foreach(Match m in Regex.Matches(html,@"<a title=""([^""]{1,180})""[^>]*href=""/video/([a-f0-9]{32})\.html[^""]*""[^>]*>(.*?)</a>",RegexOptions.Singleline)){
+   string id=m.Groups[2].Value,inner=m.Groups[3].Value;
+   if(!inner.Contains("data-src=")||!seen.Add(id))continue;
+   var title=RoomText(m.Groups[1].Value);
+   var score=Regex.Match(title,@"\s+([0-9]\.[0-9])$");
+   if(score.Success)title=title.Substring(0,score.Index);
+   var cover=WebAttr(inner,"data-src");
+   if(!Regex.IsMatch(cover,@"^https?://(?:qiniufile\.mddcloud\.com\.cn/prod/image|(?:live|test)-1254361794\.file\.myqcloud\.com/images)/[\w%./-]+\.(?:png|jpe?g)$",RegexOptions.IgnoreCase))cover=null;
+   else cover="https://"+new Uri(cover).Host+new Uri(cover).AbsolutePath;
+   var status=RoomText(Regex.Match(inner,@"<span[^>]*>([^<]{1,30})</span>").Groups[1].Value);
+   films.Add(new Entry{Site=site,FilmId=id,Title=title,Label=site.Name,Image=cover,Detail="官网试看   "+status+(score.Success?"   "+score.Groups[1].Value+" 分":"")});
+  }
+  if(films.Count==0)throw new IOException("埋堆堆未返回片目");
+  site.WebCache[path]=Tuple.Create(DateTime.UtcNow.AddMinutes(10),films);
+  return films;
+ }
+ static async Task<List<Entry>> MddPage(Source src,int p){
+  if(p!=1&&src.Category=="catalogSearch")return new List<Entry>();
+  if(src.Category=="catalogSearch"){
+   var pages=await Task.WhenAll(mddTabs.Keys.Select(async path=>{
+    try{return await MddListing(src.Site,path);}catch(Exception){return null;}
+   }));
+   if(pages.All(x=>x==null))throw new IOException("粤迷片目暂不可用");
+   var term=Canon(src.Url);
+   return pages.Where(x=>x!=null).SelectMany(x=>x).Where(x=>Canon(x.Title).Contains(term))
+    .GroupBy(x=>x.FilmId).Select(g=>g.First().CopyWebRow()).ToList();
+  }
+  bool home=src.Category=="catalog";
+  var all=await MddListing(src.Site,home?"/":src.Url);
+  src.MoreMdd=p*PosterCount<all.Count;
+  var result=all.Skip((p-1)*PosterCount).Take(PosterCount).ToList();
+  if(home)foreach(var tab in mddTabs.Where(x=>x.Key!="/"))
+   result.Add(new Entry{Site=src.Site,TypeId=tab.Key,Title=tab.Value,Label="分类",Detail="官网试看"});
+  return result;
+ }
+ static async Task<List<Entry>> MddEpisodes(Entry film){
+  if(!Regex.IsMatch(film.FilmId,@"\A[a-f0-9]{32}\z"))throw new IOException("片目编号无效");
+  var path="/video/"+film.FilmId+".html";
+  var html=Encoding.UTF8.GetString(await Get(MddRoot+path,desktop));
+  var title=RoomText(Regex.Match(html,@"<title>([^<]+?)第\d*集-埋堆堆").Groups[1].Value);
+  var numbers=Regex.Matches(html,Regex.Escape(path)+@"\?num=(\d{1,5})</li>").Cast<Match>()
+   .Select(m=>Int32.Parse(m.Groups[1].Value)).Where(n=>n>0).Distinct().OrderBy(n=>n);
+  var result=numbers.Select(n=>new Entry{Site=film.Site,Series=title==""?film.Title:title,Title="第"+n+"集",Label="官网试看",
+   PlayId=path+"?num="+n,Detail="埋堆堆 · 试看范围以官网为准"}).ToList();
+  if(result.Count==0)throw new IOException("官网暂未列出可选分集");
+  return result;
+ }
+ partial class Deck {
+  SiteParser preview;
+  readonly List<object[]> previewCommands=new List<object[]>();
+  async Task StartPreview(Entry ep,int run){
+   if(!Regex.IsMatch(ep.PlayId,@"\A/video/[a-f0-9]{32}\.html\?num=[0-9]{1,5}\z"))throw new IOException("无效试看地址");
+   var host=Get<Grid>("mediaHost");
+   Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+   var player=preview=new SiteParser(tv,host);
+   await player.Start(MddRoot);
+   if(closed||generation!=run)return;
+   Get<TextBlock>("sourceName").Text="粤迷  ·  官网试看";
+   opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+   player.web.CoreWebView2.Navigate(MddRoot+ep.PlayId);
+   var ready=opened.Task;
+   var monitor=ReadPreview(player,run);
+   await Task.WhenAny(ready,monitor,Task.Delay(18000));
+   if(closed||generation!=run)return;
+   if(!ready.IsCompleted)throw new IOException("埋堆堆未开放此集试看或加载超时");
+   await ready;
+   if(testingDeck){
+    if(!player.web.IsVisible||Window.GetWindow(player.web)!=win||player.web.ActualWidth<240)throw new Exception("官网播放器未嵌入");
+    var bounds=await player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('#mddMainVideo video'),r=v.getBoundingClientRect();return [innerWidth,innerHeight,r.x,r.y,r.width,r.height,v.videoWidth,v.videoHeight,document.body.innerText.includes('试看中')];})()");
+    Log("粤迷可视区域 "+bounds);
+   }
+  }
+  async Task ReadPreview(SiteParser player,int run){
+   var serializer=new JavaScriptSerializer();
+   bool started=false;double? firstPosition=null;
+   try{
+    while(!closed&&generation==run&&!player.closed){
+     var cmds=serializer.Serialize(previewCommands);previewCommands.Clear();
+     var result=await player.web.ExecuteScriptAsync(@"(()=>{
+      const v=document.querySelector('#mddMainVideo video');
+      if(!v)return;
+      const panel=v.closest('.player-left');
+      if(!panel)return;
+      if(!panel.dataset.fitted){
+       Object.assign(panel.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:100});
+       document.documentElement.style.overflow='hidden';
+       panel.dataset.fitted='1';
+      }
+      for(const [op,k,val] of "+cmds+@"){
+       if(op==='seek'&&v.seekable.length)v.currentTime=Math.max(0,Math.min(v.duration,(val==='relative'?v.currentTime:0)+k));
+       if(k==='pause'){
+        if(op==='cycle'?!v.paused:val)v.pause();else v.play().catch(()=>{});
+       }
+       if(k==='speed')v.playbackRate=val;
+       if(k==='volume')v.volume=Math.min(1,val/100);
+       if(k==='mute')v.muted=op==='cycle'?!v.muted:val;
+      }
+      return {pos:v.currentTime,length:v.duration||0,paused:v.paused,muted:v.muted,width:v.videoWidth,height:v.videoHeight,end:v.ended,error:!!v.error,fit:panel.clientWidth>=innerWidth-2}
+     })()");
+     if(closed||generation!=run||player.closed)return;
+     if(result!="null"){
+      var state=Json(result);
+      if((bool)state["error"])throw new IOException("官网未能播放该集");
+      if(!started){
+       started=true;
+       Send("set","volume",volume.Value);Send("set","mute",muted);Send("set","speed",rates[rate]);
+       player.web.CoreWebView2.IsMuted=testingDeck;
+      }
+      pos=Convert.ToDouble(state["pos"]);length=Convert.ToDouble(state["length"]);
+      width=Convert.ToInt32(state["width"]);height=Convert.ToInt32(state["height"]);
+      paused=(bool)state["paused"];muted=(bool)state["muted"];
+      play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
+      if((bool)state["end"]){clock.Text="试看结束";return;}
+      if(length>0){
+       seek.Maximum=length;if(!drag)seek.Value=pos;
+       clock.Text=Stamp(pos)+" / "+Stamp(length);
+       resolution.Text=width+" × "+height;
+       if(width>0&&!paused&&!firstPosition.HasValue)firstPosition=pos;
+       if(pos>firstPosition+.5&&width>0&&!paused&&(bool)state["fit"])opened.TrySetResult(true);
+      }
+     }
+     await Task.Delay(180);
+    }
+   }catch(Exception ex){if(generation==run&&!closed&&!opened.TrySetException(ex))clock.Text="试看结束";}
+  }
+ }
+ async Task CheckMdd(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(s=>IsMdd(s.Site));
+  await WaitShelf();
+  if(sections.Count!=3||!section.MoreMdd)throw new Exception("粤迷首页分类错误");
+  var first=list.First();
+  TurnPage(1);await WaitShelf();
+  if(list.Contains(first)||page!=2)throw new Exception("粤迷翻页错误");
+  SelectSection(sections.Single(s=>s.Section=="电视剧"));await WaitShelf();
+  await Task.Delay(1500);Capture(w,"mdd.png");
+  if(Providers("粤有诗意",false).Any(s=>IsMdd(s.Site)))throw new Exception("试看误入换源");
+  query.Text="粤有诗意";Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  await WaitShelf();
+  var film=list.First(x=>IsMdd(x.Site)&&x.Title.Contains("粤有诗意"));
+  if(film.Versions!=null||!film.Detail.Contains("试看"))throw new Exception("试看未单独标明");
+  var previous=list;
+  Play(film);
+  for(int i=0;i<220&&parent==null;i++)await Task.Delay(100);
+  if(parent==null||!EpisodeGrid)throw new Exception("粤迷无法打开选集");
+  Log("粤迷 "+list.First().Series+" "+list.Count+" 集");
+  await Watch(list.First(),true);
+  Back();
+  if(activeDeck!=null||list!=previous||sub==null||sub.Url!="粤有诗意")throw new Exception("粤迷未返回搜索结果");
+  Log("PASS 粤迷分类翻页、统一搜索、选集、主窗口官网试看及返回");
+ }
+}

@@ -1,6 +1,6 @@
 # Win11TVBox
 
-Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C# 并行检索公开片库，libmpv 在客户端进程内负责解码。立播使用 WebView2 加载站内列表。
+Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C# 并行检索公开片库，常规视频由 libmpv 在客户端进程内解码，粤迷使用主窗口内的官网试看。立播使用 WebView2 加载站内列表。
 
 ## 配置地址
 
@@ -17,6 +17,12 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 - type 3 优先识别明确声明的 MacCMS 接口，再匹配内置规则。支持直接接口地址、CSP 的 ext 文本、JSON 对象或数组、Base64 编码的 JSON 对象或地址。可识别 api、url、urls、host、site 字段中的标准路径，例如 `/api.php/provide/vod/`、`/api.php/provide/vod/at/xml/`、`/inc/apijson.php`。每个条目最多取 8 个标准接口，按地址去重并区分同名来源，分集编号仅在对应来源内使用。普通网页、远程脚本和不含标准地址的插件名不会自动推断为片库。
 - 运行 `--test 扩展接口` 用构造的配置和两个在线片库检查扩展字段、相对地址、搜索和换源开关、同片聚合和主窗口实播。该测试独立于默认订阅。
 - 可用 `--test 批量 配置` 生成订阅清单，并用独立样例检查 XML、重复接口、检索、换源开关及实播。`--test 接口换源` 在验证开关后仅为测试开启第二个样例接口的换源权限，模拟首条地址失效，再实播第二个接口的同一集。
+
+### 粤迷
+
+配置含 `csp_MaiDuiDuiGuard` 或 `csp_MaiDuiDui` 时，可浏览埋堆堆的精选、电视剧、综艺，片单缓存 10 分钟。统一搜索仅覆盖这三页公开片目。标有「官网试看」的结果单独显示，不参与自动换源。选集后在主窗口内用系统 WebView2 显示原站播放器，WPF 提供暂停、跳转和全屏等控制。可播集数、时长和跳转范围由官网决定。未实现会员登录或完整插件功能。
+
+运行 `--test 粤迷` 检查分类、翻页、搜索、选集、《粤有诗意》第一集官网试看和返回搜索结果。
 
 ### 我的云盘
 
@@ -40,7 +46,7 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 ## 运行环境与可选批测
 
-WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，视频由随附的 libmpv-2.dll 在主窗口内播放。比特、巴士动漫、立播和斗鱼使用系统 WebView2 加载公开页面。有声小说通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理，听书不参与影视换源。
+WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，常规视频由随附的 libmpv-2.dll 在主窗口内播放。比特、巴士动漫、立播和斗鱼使用系统 WebView2 加载公开页面。有声小说通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理，听书不参与影视换源。
 
 仅开发者批测使用 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。诊断工具与许可位于 out/diagnostics，客户端不加载该目录。
 

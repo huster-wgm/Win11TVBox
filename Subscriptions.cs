@@ -19,7 +19,7 @@ partial class TV {
   var conf=Json(LastConfig(configUrl)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
   var actual=Scan(configUrl,rows);
-  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 未适配 "+actual.Unsupported);
+  Log("配置 "+rows.Count+" 原生映射 "+actual.Mapped+" 标准 "+actual.Feeds.Count+" 公开替代 "+actual.Alternatives+" 挂载目录 "+actual.Mounted+" 官网试看 "+actual.Previews+" 仅检索 "+actual.Indexes+" 提示 "+actual.Notices+" 未适配 "+actual.Unsupported);
   foreach(var text in actual.Details)Log(text);
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
@@ -75,7 +75,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public int FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
+  public int Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites){
   var plan=new ImportPlan();
@@ -151,7 +151,12 @@ partial class TV {
      reason="有声小说 · 听友 FM · 仅浏览和收听";
     }else reason="重复片源，已合并";
    }
-   if(type=="3"&&(api=="csp_MyDriveGuard"||api=="csp_MyDrive")){
+   if(type=="3"&&(api=="csp_MaiDuiDuiGuard"||api=="csp_MaiDuiDui")){
+    if(used.Add("粤迷"))plan.Resources.Add(new Catalog{Key="mdd-preview",Name="粤迷",Changeable=false,Searchable=Read(site,"searchable","1")!="0"});
+    reason="埋堆堆官网试看 · 仅手动选择";
+    plan.Previews++;
+   }
+   else if(type=="3"&&(api=="csp_MyDriveGuard"||api=="csp_MyDrive")){
     plan.Mounted++;
     reason="Windows 目录模式 · 已同步或挂载的网盘 · 不读取插件凭据";
    }

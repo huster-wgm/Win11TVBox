@@ -12,7 +12,7 @@ partial class TV {
  Entry[] versions;
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
-  foreach(var g in all.GroupBy(f=>f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
+  foreach(var g in all.GroupBy(f=>IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
    var rows=g.ToArray();
    if(rows.Length<2||g.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length||
       rows.Select(f=>f.Year).Where(y=>y!="").Distinct().Count()>1){
@@ -185,7 +185,7 @@ partial class TV {
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
   catch(Exception){
-   if(!autoSwitch||cancel()||Listening(film.Site))throw;
+   if(!autoSwitch||cancel()||IsMdd(film.Site)||Listening(film.Site))throw;
   }
   status.Text="原来源暂无分集，正在并行查找其他来源…";
   List<Entry> found=null;

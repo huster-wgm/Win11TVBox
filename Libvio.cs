@@ -23,13 +23,14 @@ partial class TV {
  bool OnLib{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="lib";}}
  // Keep the parser in the main visual tree without a second top-level HWND.
  sealed class SiteParser {
-  readonly Canvas host;
+  readonly Panel host;
   readonly Window main;
   public readonly WebView2 web=new WebView2{Width=1120,Height=760,Focusable=false,IsHitTestVisible=false};
   public bool closed;
-  public SiteParser(TV tv){
-   host=tv.Find<Canvas>("siteHost");main=tv.w;
-   Canvas.SetLeft(web,-1200);
+  public SiteParser(TV tv,Grid visible=null){
+   host=(Panel)visible??tv.Find<Canvas>("siteHost");main=tv.w;
+   if(visible==null)Canvas.SetLeft(web,-1200);
+   else{web.Width=web.Height=Double.NaN;}
    host.Children.Add(web);
    main.Closed+=OnClosed;
   }
@@ -40,7 +41,7 @@ partial class TV {
    host.Children.Remove(web);web.Dispose();
   }
   public async Task Start(string origin=lib){
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":"Douyu"));
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":"Douyu"));
    if(closed)throw new OperationCanceledException();
    await web.EnsureCoreWebView2Async(env);
    if(closed)throw new OperationCanceledException();
