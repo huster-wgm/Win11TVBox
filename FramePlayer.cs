@@ -45,7 +45,7 @@ partial class TV {
  }
  static readonly Dictionary<string,DateTime> frameRetry=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
  static bool TryFrames(Entry ep,string url,string agent,string referer){
-  if(ep.Site==null||ep.Site.Key=="糯米"||!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||
+  if(ep.Site==null||!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||
      !(NativeHls(ep)||ep.Site.Api!=null))return false;
   DateTime retry;
   return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;

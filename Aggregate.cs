@@ -351,10 +351,25 @@ partial class TV {
   return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
    (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||ep.Site.Key=="荐片")&&Hls(ep.PlayId);
  }
+ // Different catalogues can publish the very same stream. Keep query and request headers distinct.
+ static string HlsKey(string url,string agent,string referer){
+  return "hls\n"+new Uri(url).AbsoluteUri+"\n"+agent+"\n"+referer;
+ }
+ static string PlaybackKey(Entry ep){
+  if(NativeHls(ep))return HlsKey(ep.PlayId,ep.UA,ep.Referer);
+  if(ep.Site!=null&&ep.Site.Api!=null&&(ep.Site.Format=="0"||ep.Site.Format=="1")&&
+     ep.PlayId!=null&&FeedMedia(ep.PlayId)){
+   var headers=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
+   var path=FeedStream(ep,headers);
+   if(Hls(path))return HlsKey(path,headers.Agent,headers.Referer);
+  }
+  return Origin(ep)+"|"+ep.Label+"|"+(ep.PlayId??ep.LibPath??ep.Url)+(ep.Label=="LIVE"?"\n"+ep.UA+"\n"+ep.Referer:"");
+ }
  // Race metadata and manifests, but serialize decoder access. Keep unverified routes for a final retry.
  static async Task<WarmRoute> ProbeEpisodes(Entry first,IEnumerable<Func<CancellationToken,Task<List<Entry>>>> jobs,
-    Func<Entry,CancellationToken,Task<byte[]>> fetch,Func<Entry,Task<bool>> attempt,Func<bool> cancel){
+    Func<Entry,CancellationToken,Task<byte[]>> fetch,Func<Entry,Task<bool>> attempt,Func<bool> cancel,HashSet<string> attempted=null){
   var deferred=new List<WarmRoute>();
+  var checkedUrls=attempted==null?new HashSet<string>():new HashSet<string>(attempted);
   WarmRoute winner=null;
   var checks=jobs.Select(job=>new Func<CancellationToken,Task<WarmRoute>>(async stop=>{
    var rows=await job(stop);
@@ -367,6 +382,7 @@ partial class TV {
      stop.ThrowIfCancellationRequested();
      var route=new WarmRoute{Selected=ep,Pool=pool};
      if(!NativeHls(ep))return route;
+     lock(checkedUrls)if(!checkedUrls.Add(PlaybackKey(ep)))continue;
      if(!limit.IsCancellationRequested){
       try{if(HlsManifest(await fetch(ep,limit.Token)))return route;}
       catch(Exception){stop.ThrowIfCancellationRequested();}
@@ -394,9 +410,10 @@ partial class TV {
     Func<Entry,CancellationToken,Task<byte[]>> fetch){
   if(stop.IsCancellationRequested)return;
   var jobs=new List<Func<CancellationToken,Task<WarmRoute>>>();
-  var seen=new HashSet<string>(StringComparer.Ordinal){first.PlayId};
+  var seen=new HashSet<string>(StringComparer.Ordinal);
+  if(NativeHls(first))seen.Add(PlaybackKey(first));
   Func<Entry[],CancellationToken,Task<WarmRoute>> check=async (pool,token)=>{
-   foreach(var ep in pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)&&seen.Add(x.PlayId)).Take(2)){
+   foreach(var ep in pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)&&seen.Add(PlaybackKey(x))).Take(2)){
     token.ThrowIfCancellationRequested();
     try{
      if(HlsManifest(await fetch(ep,token)))return new WarmRoute{Selected=ep,Pool=pool};
@@ -449,7 +466,7 @@ partial class TV {
  async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue,WarmRoute ready=null,Func<Entry[],Task<Entry>> race=null){
   Exception last=null;
   var tried=new HashSet<string>();int count=0;
-  Func<Entry,string> key=e=>Origin(e)+"|"+e.Label+"|"+(e.PlayId??e.LibPath??e.Url)+(e.Label=="LIVE"?"\n"+e.UA+"\n"+e.Referer:"");
+  Func<Entry,string> key=PlaybackKey;
   Func<Entry,Task<bool>> attempt=async candidate=>{
    if(cancel())throw new OperationCanceledException();
    if(!tried.Add(key(candidate)))return false;
@@ -510,7 +527,7 @@ partial class TV {
    }
    status.Text="正在并行查找同名分集…";
    var jobs=AlternativeJobs(first,first.Series,parent!=null?versions:null,cancel);
-   var winner=await ProbeEpisodes(first,jobs,(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),attempt,cancel);
+   var winner=await ProbeEpisodes(first,jobs,(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),attempt,cancel,tried);
    if(winner!=null){changeQueue(winner.Pool);return winner.Selected;}
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
@@ -797,6 +814,30 @@ partial class TV {
     e=>Task.FromResult(e==eps[1]),()=>false);
    if(winner==null||winner.Selected!=eps[1])throw new Exception("清单预检失败后未保留原线路");
    Log("PASS 跨源清单并行检查、取消慢请求、单次打开与预检失败回退");
+   var duplicate=new Entry{Site=new Catalog{Key="糯米",Name="糯米"},Series=first.Series,Title=first.Title,
+    Year=first.Year,Label="线路2",PlayId=first.PlayId};
+   var different=new Entry{Site=duplicate.Site,Series=first.Series,Title=first.Title,Year=first.Year,
+    Label="线路2",PlayId=first.PlayId,Referer="https://example.org/"};
+   var repeated=new[]{first,duplicate,different};
+   var declared=new Entry{Site=new Catalog{Key="external",Api="https://example.org/api",Format="1"},PlayId=first.PlayId};
+   if(PlaybackKey(declared)!=PlaybackKey(first))throw new Exception("标准片库未识别共享线路");
+   declared.PlayId+="?v=2";
+   if(PlaybackKey(declared)==PlaybackKey(first))throw new Exception("忽略了清单查询参数");
+   declared.PlayId=first.PlayId+"|User-Agent=Second";
+   if(PlaybackKey(declared)==PlaybackKey(first))throw new Exception("忽略了清单请求头");
+   opens=0;
+   active=await TryRoutes(first,repeated,e=>{
+    opens++;if(e!=different)throw new Exception("HTTP 404");
+    return Task.FromResult(true);
+   },()=>false,true,q=>queue=q);
+   if(active!=different||opens!=2||queue!=repeated)throw new Exception("同地址去重或请求头区分错误");
+   checks=opens=0;
+   var batch=new[]{new Func<CancellationToken,Task<List<Entry>>>(t=>Task.FromResult(repeated.ToList()))};
+   winner=await ProbeEpisodes(first,batch,(ep,t)=>{
+    checks++;return Task.FromResult(System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:5,\n1.ts"));
+   },e=>{opens++;return Task.FromResult(true);},()=>false,new HashSet<string>{PlaybackKey(first)});
+   if(winner==null||winner.Selected!=different||checks!=1||opens!=1)throw new Exception("同地址重复检查");
+   Log("PASS 不同片库共享 HLS 地址只检查和打开一次，独立请求头仍可重试");
    Log("PASS 同集预检跳过错年、错集和网页，优先切到其他来源完整队列");
    Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}

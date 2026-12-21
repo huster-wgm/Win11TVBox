@@ -10,6 +10,40 @@ using System.Threading.Tasks;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ partial class Deck {
+  public void AssertNuomiSwitch(Entry initial,Entry expected){
+   AssertFrames();
+   if(queue[current]!=expected||!MatchEpisode(initial,expected)||episodes.SelectedItem!=expected||
+      queue.Any(e=>e.Site!=expected.Site||e.Label!=expected.Label)||queue.Length!=pool.Count(e=>e.Site==expected.Site&&e.Label==expected.Label))
+    throw new Exception("糯米自动切线分集或队列错误");
+  }
+ }
+ async Task CheckNuomiNative(){
+  var origin=new Uri("https://example.org/a/master.m3u8");
+  if(PlaylistLocation(origin,302,new Uri("index.m3u8?x=1",UriKind.Relative))!="https://example.org/a/index.m3u8?x=1"||
+     PlaylistLocation(origin,200,null)!=origin.AbsoluteUri||PlaylistLocation(origin,503,null)!=null||
+     new[]{"http://example.org/v.m3u8","https://127.0.0.1/v.m3u8","https://example.org/index.html","file:///a.m3u8"}
+      .Any(x=>PlaylistLocation(origin,302,new Uri(x))!=null))throw new Exception("清单跳转地址检查错误");
+  foreach(int code in new[]{404,410}){
+   try{PlaylistLocation(origin,code,null);throw new Exception("清单失效状态未识别");}catch(System.IO.IOException){}
+  }
+  Log("PASS 清单跳转、相对地址、查询参数、异常状态与无效地址");
+  var old=list;bool enabled=autoSwitch;
+  try{
+   autoSwitch=true;
+   var site=sources.Single(s=>s.Name=="糯米").Site;
+   var films=await NativePage(new Source{Site=site,Category="catalogSearch",Url="心诉"},1);
+   list=await ReadFilm(films.First(f=>f.Title=="心诉"));
+   var initial=list.First(e=>e.Label=="线路2"&&EpisodeKey(e.Title)==EpisodeKey("1"));
+   var expected=list.First(e=>e.Label=="线路1"&&MatchEpisode(initial,e));
+   var deck=new Deck(this,initial,true);
+   try{
+    await deck.Start(true,true);
+    deck.AssertNuomiSwitch(initial,expected);
+    Log("PASS 糯米 心诉 第1集 线路2 -> 线路1，Windows 原生播放和队列");
+   }finally{deck.Close();}
+  }finally{list=old;autoSwitch=enabled;}
+ }
  async Task CheckNuomiIndex(){
   var site=new Catalog{Key="糯米",Name="糯米"};
   var home=await NuomiPage(new Source{Site=site,Category="catalog"},1);

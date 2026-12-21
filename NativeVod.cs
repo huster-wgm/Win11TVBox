@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Net.Http;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
@@ -126,6 +127,28 @@ partial class TV {
  static bool Hls(string url){
   return Media(url)&&new Uri(url).AbsolutePath.EndsWith(".m3u8",StringComparison.OrdinalIgnoreCase);
  }
+ static readonly HttpClient playlistClient=new HttpClient(new HttpClientHandler{UseProxy=false,UseCookies=false,AllowAutoRedirect=false});
+ static string PlaylistLocation(Uri origin,int code,Uri location){
+  if(code==404||code==410)throw new System.IO.IOException("播放清单已失效 (HTTP "+code+")");
+  if(code>=200&&code<300)return origin.AbsoluteUri;
+  Uri target;
+  if((code==301||code==302||code==303||code==307||code==308)&&location!=null&&
+     Uri.TryCreate(origin,location,out target)&&Hls(target.AbsoluteUri)&&ExtraEndpoint(target.AbsoluteUri))return target.AbsoluteUri;
+  return null;
+ }
+ // Read only the initial response headers. Let the decoder fetch the redirected playlist once.
+ static async Task<string> PlaylistTarget(string url){
+  if(!Hls(url)||!ExtraEndpoint(url))return url;
+  using(var limit=new CancellationTokenSource(1400))
+  using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
+   req.Headers.UserAgent.ParseAdd(mobile);
+   try{
+    using(var reply=await playlistClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,limit.Token).ConfigureAwait(false))
+     return PlaylistLocation(req.RequestUri,(int)reply.StatusCode,reply.Headers.Location);
+   }catch(OperationCanceledException){}catch(HttpRequestException){}
+  }
+  return null;
+ }
  async Task<List<Entry>> NativeEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   if(Music(film.Site))return await MusicAlbum(film);
   if(Pd(film.Site))return await PdEpisodes(film,stop);
@@ -167,6 +190,15 @@ partial class TV {
   if(!joined.SequenceEqual(new[]{a,c})||HasNextPage(joined,3)||!HasNextPage(joined,2)||
      JoinRebo(left,new List<Entry>{d},2).Count!=2||JoinRebo(left,new List<Entry>{b,b},2).Count!=3)
    throw new Exception("热播重名或页码处理错误");
+  var slow=new TaskCompletionSource<D>();
+  var exact=new D{{"list",new[]{new D{{"vod_name","同名"},{"vod_year","2023"}},new D{{"vod_name","同名"},{"vod_year","2024"}}}}};
+  int retries=0;
+  Func<CancellationToken,Task<D>> lookup=t=>{retries++;return Task.FromResult(exact);};
+  Func<D,bool> match=x=>Read(x,"vod_name")==a.Title&&Read(x,"vod_year")==a.Year;
+  if((await ReboMatches(slow.Task,lookup,match,CancellationToken.None)).Count!=1||slow.Task.IsCompleted||
+     (await ReboMatches(Task.FromResult(exact),lookup,match,CancellationToken.None)).Count!=1||retries!=1)
+   throw new Exception("热播慢片库补查或已完成结果复用失败");
+  Log("PASS 热播慢查询补位、同名年份区分、复用已完成请求");
   var timer=System.Diagnostics.Stopwatch.StartNew();
   List<Entry> preview=null;
   var films=await ReboSearch(src,1,CancellationToken.None,rows=>{
@@ -188,19 +220,42 @@ partial class TV {
   await Watch(list[0],true);
   Log("PASS 热播 lz 第 3 页 "+target.Title+" 精确补查 ff 同年同名并实播");
  }
+ // The broad lookup is shared with other results. Only cancel our own exact-title request.
+ static async Task<List<D>> ReboMatches(Task<D> broad,Func<CancellationToken,Task<D>> exact,Func<D,bool> match,CancellationToken stop){
+  var pending=new List<Task<D>>{broad};
+  using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   limit.CancelAfter(2500);
+   var done=Task.Delay(Timeout.Infinite,limit.Token);
+   try{
+    await Task.WhenAny(broad,Task.Delay(450,limit.Token));
+    while(!limit.IsCancellationRequested){
+     foreach(var candidate in pending.Where(t=>t.IsCompleted).ToArray()){
+      pending.Remove(candidate);
+      if(candidate.Status!=TaskStatus.RanToCompletion||candidate.Result==null)continue;
+      var hits=Items(candidate.Result,"list").Where(match).ToList();
+      if(hits.Count!=0)return hits;
+     }
+     if(exact!=null){pending.Add(exact(limit.Token));exact=null;}
+     if(pending.Count==0)break;
+     await Task.WhenAny(pending.Cast<Task>().Concat(new[]{done}));
+    }
+   }finally{limit.Cancel();}
+  }
+  stop.ThrowIfCancellationRequested();
+  return new List<D>();
+ }
  static async Task<List<Entry>> ExtraLine(Entry film,string line,string year,CancellationToken stop){
   try{
-   var data=await (film.OtherFeed!=null&&!film.OtherFeed.IsCanceled?film.OtherFeed:OptionalFeed(line,"ac=detail&wd="+Uri.EscapeDataString(film.Title),stop));
+   if(String.IsNullOrEmpty(year))return new List<Entry>();
    Func<D,bool> same=x=>!Read(x,"type_name").Contains("短剧")&&Canon(Read(x,"vod_name"))==Canon(film.Title)&&
-    !String.IsNullOrEmpty(year)&&year==YearOf(Read(x,"vod_year"));
-   var matches = data==null?new List<D>():Items(data,"list").Where(same).ToList();
-   // LZ and FF paginate independently. An FF match may be several pages away.
-   if(line=="ff"&&film.OtherFeed!=null&&!film.OtherFeed.IsCanceled&&matches.Count==0&&!String.IsNullOrEmpty(year)){
-    using(var retry=CancellationTokenSource.CreateLinkedTokenSource(stop)){
-     retry.CancelAfter(2300);
-     var exact=await OptionalFeed("ff","ac=detail&pg=1&wd="+Uri.EscapeDataString(film.Title),retry.Token);
-     if(exact!=null)matches=Items(exact,"list").Where(same).ToList();
-    }
+    year==YearOf(Read(x,"vod_year"));
+   List<D> matches;
+   var query="ac=detail&wd="+Uri.EscapeDataString(film.Title);
+   if(line=="ff"&&film.OtherFeed!=null){
+    matches=await ReboMatches(film.OtherFeed,t=>OptionalFeed(line,query,t),same,stop);
+   }else{
+    var data=await (film.OtherFeed!=null&&!film.OtherFeed.IsCanceled?film.OtherFeed:OptionalFeed(line,query,stop));
+    matches=data==null?new List<D>():Items(data,"list").Where(same).ToList();
    }
    if(matches.Count==1){
     var eps=ParseEpisodes(film,matches[0]).Where(x=>Hls(x.PlayId)).ToList();

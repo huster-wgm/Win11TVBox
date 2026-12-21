@@ -166,6 +166,7 @@ partial class TV {
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}
+    if(name=="糯米原生"){await CheckNuomiNative();continue;}
     if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="弹幕导入"){await CheckImportedComments();continue;}

@@ -541,19 +541,26 @@ partial class TV {
      agent=ep.Room==Douyu?dyMobile:desktop;
     }
    }
+   var target=url;
+   if(NativeHls(ep)&&String.IsNullOrEmpty(agent)&&String.IsNullOrEmpty(referer)&&
+      (ep.Site.Key=="糯米"||ep.Site.Key=="热播"&&ep.Label=="lz")){
+    target=await PlaylistTarget(url);
+    if(closed||generation!=run)return;
+    if(test&&target!=null&&target!=url)Log("已定位 HLS 播放清单 "+new Uri(target).IdnHost);
+   }
 #if WITH_MPV
    if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
    else
 #endif
    if(ep.LocalFile==null||Webm(ep)){
     int remaining=15000;
-    if(!live&&!audioOnly&&stations==null&&TryFrames(ep,url,agent,referer)){
+    if(!live&&!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
      var nativeTime=Stopwatch.StartNew();
      Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
      try{
       engine=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
       if(rate!=0)Send("set","speed",rates[rate]);
-      Send("loadfile",url,"replace");
+      Send("loadfile",target,"replace");
       var events=ReadEvents(engine,run);
       var start=opened.Task;
       await tv.WaitForMedia(ep,pool,standby,start,events,5500);
@@ -563,7 +570,7 @@ partial class TV {
      }catch(Exception ex){
       if(closed||generation!=run)return;
       if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
-      DelayFrames(url);
+      DelayFrames(target);
       remaining-=Math.Min(5500,(int)nativeTime.ElapsedMilliseconds);
       run=++generation;Stop();
       opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
