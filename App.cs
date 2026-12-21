@@ -37,7 +37,7 @@ public class Entry {
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
- public string Key, Name, Api, Format;
+ public string Key, Name, Api, Format, Plugin;
  public bool Searchable=true, Changeable=true;
 }
 class Source {

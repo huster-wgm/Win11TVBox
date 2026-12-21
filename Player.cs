@@ -24,6 +24,7 @@ partial class TV {
   static readonly double[] rates={1,1.25,1.5,2,.75};
   Button play,skip,previous,mute,speed,full;
   ListBox episodes; Border drawer;
+  bool audioOnly;
   string streamError; bool live,changing; Slider seek,volume; StackPanel bar;
   TextBlock clock,resolution;
   Process mpv; StreamWriter writer; NamedPipeClientStream pipe;
@@ -135,7 +136,7 @@ partial class TV {
     }
     if(length>0)clock.Text=Stamp(pos)+"  /  "+Stamp(length);
     if(width>0&&height>0)resolution.Text=width+" × "+height;
-    if(pos>0.7&&width>0&&(live||length>0)){opened.TrySetResult(true);}
+    if(pos>0.7&&(audioOnly||width>0)&&(live||length>0)){opened.TrySetResult(true);}
    }}catch(Exception ex){if(run==generation&&!closed)opened.TrySetException(ex);}
   }
   int recoveries;
@@ -166,7 +167,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&(initial.Site==null||initial.Site.Plugin!="yueting")&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -185,14 +186,21 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep){
    bool test=testingDeck;int run=++generation;Stop();
-   streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text="";
+   audioOnly=ep.Site!=null&&ep.Site.Plugin=="yueting";
+   if(audioOnly){
+    if(panel.Controls.Count==0)panel.Controls.Add(new System.Windows.Forms.Label{
+     Dock=System.Windows.Forms.DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
+     ForeColor=System.Drawing.Color.White,Font=new System.Drawing.Font("Microsoft YaHei UI",16),UseMnemonic=false});
+    panel.Controls[0].Text="♫   "+ep.Series+"\n\n"+ep.Title;
+   }
+   streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
    win.Title=Origin(ep)+"   ·   "+ep.Detail+"   "+ep.Title+"    ·    WinTVBox";
    Get<TextBlock>("trackTitle").Text=ep.Series==""?ep.Title:ep.Series+"   "+ep.Title;
    Get<TextBlock>("trackInfo").Text=ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   string url=ep.PlayId!=null?(ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
+   string url=ep.PlayId!=null?(ep.Site.Plugin!=null?await PluginStream(ep):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep):await Resolve(ep);
    if(closed||generation!=run)return;
    string name="WinTVBox-"+Guid.NewGuid().ToString("N");
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

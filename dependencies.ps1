@@ -15,3 +15,18 @@ if ($LASTEXITCODE) {throw 'mpv extraction failed'}
 tar.exe -xf deps/wv.zip -C deps lib/net462 runtimes/win-x64/native/WebView2Loader.dll
 if ($LASTEXITCODE) {throw 'WebView2 extraction failed'}
 Copy-Item deps/lib/net462/Microsoft.Web.WebView2.Core.dll,deps/lib/net462/Microsoft.Web.WebView2.Wpf.dll,deps/runtimes/win-x64/native/WebView2Loader.dll -Destination deps -Force
+
+# Standalone Windows runtime with pinned upstream workers and a data-only plugin snapshot.
+$marco='https://raw.githubusercontent.com/Pilipala9919/MarcoMovie/36217989b80e7b3398a03cfcc95b1c288cd3604e/'
+New-Item -ItemType Directory -Force deps/plugins | Out-Null
+foreach ($row in Get-Content plugins.sha256) {
+    $hash,$name=$row.Split(' ')
+    $url=switch ($name) {
+        'node.exe' {'https://nodejs.org/dist/v24.24.0/win-x64/node.exe'}
+        'Node-LICENSE.txt' {'https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE'}
+        'Marco-LICENSE.txt' {$marco+'LICENSE'}
+        'source.jpg' {'https://xiuxiu-pro-new.meitudata.com/posters/5312ec01c85c9bf9c6c4f39260520c5d.jpg'}
+        default {$marco+'shared/catpaw/'+$name}
+    }
+    Get-VerifiedArchive $url "deps/plugins/$name" $hash
+}

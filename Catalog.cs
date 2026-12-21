@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(site.Plugin!=null)return site.Name+"  ·  Windows 插件";
   if(site.Api!=null)return site.Name+"  ·  订阅片库";
   if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
   return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
@@ -15,7 +16,7 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  foreach(var site in builtins.Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Plugins).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -56,6 +57,7 @@ partial class TV {
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}
+    if(name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="直播"){
@@ -63,7 +65,7 @@ partial class TV {
      await Watch(list.First(),true);continue;
     }
     var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
-    Log(name+" Windows C#");
+    Log(name+(src.Site.Plugin==null?" Windows C#":" Windows 插件"));
     if(fields.Length==2){
      var timer=Stopwatch.StartNew();
      var hits=await NativePage(new Source{Site=src.Site,Category="catalogSearch",Url=fields[1]},1);

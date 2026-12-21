@@ -50,7 +50,7 @@ partial class TV {
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
   var plan=Scan(url,sites);
   if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");
-  string summary=sites.Count+" 个站点    ·    原生适配 "+plan.Mapped+"    ·    标准接口 "+plan.Feeds.Count+"    ·    其他 "+(sites.Count-plan.Mapped-plan.Feeds.Count)+"    ·    直播列表 "+lives;
+  string summary=sites.Count+" 个站点    ·    原生适配 "+(plan.Mapped-plan.Plugins.Count)+"    ·    插件 "+plan.Plugins.Count+"    ·    标准接口 "+plan.Feeds.Count+"    ·    其他 "+(sites.Count-plan.Mapped-plan.Feeds.Count)+"    ·    直播列表 "+lives;
   return new ConfigData{Url=url,JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
    Usable=plan.Mapped+plan.Feeds.Count+lives>0};
  }

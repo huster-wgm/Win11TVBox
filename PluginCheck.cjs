@@ -1,0 +1,102 @@
+'use strict';
+// Offline inventory, then bounded online probes of recognized adapters only.
+const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
+const {open}=require('./plugins/PluginHost.cjs');
+const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
+const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
+const groups={
+ '点播':'jpys jpj newcz jumitv dm84 bttwoo appgz fy',
+ '直播或音频':'alllive doubao livegz yueting',
+ '网盘或资源':'seedhub szps ypanso bpanso kkss uuss'
+};
+function decode(p,audio=false){
+ const u=new URL(p.url);
+ if(!['http:','https:'].includes(u.protocol)||u.username||u.password||String(p.parse??0)!=='0')throw Error('no_direct_stream');
+ return new Promise((resolve,reject)=>{
+  const args=['--no-config','--load-scripts=no','--no-ytdl','--no-load-unsafe-playlists',...(audio?['--ao=null','--no-video','--length=2']:['--vo=null','--no-audio','--frames=24']),'--network-timeout=8','--term-playing-msg=READY'];
+  const agent=p.header?.['User-Agent'];
+  if(agent&&/^[\x20-\x7e]{1,512}$/.test(agent))args.push('--user-agent='+agent);
+  const child=spawn(path.join(__dirname,'mpv.com'),[...args,'--',u.href],{windowsHide:true,stdio:['ignore','pipe','ignore']});
+  const timer=setTimeout(()=>child.kill(),18000);
+  let out='';
+  child.stdout.on('data',b=>{if(out.length<50000)out+=b});
+  child.on('error',()=>reject(Error('mpv_error')));
+  child.on('close',code=>{
+   clearTimeout(timer);
+   if(code===0&&out.includes('READY')&&out.includes(audio?'AO:':'VO:'))resolve();
+   else reject(Error('mpv_failed'));
+  });
+ });
+}
+const clean=e=>/^(guard_|drpy_|mpv_|no_direct_stream)[a-z_]*$/.test(e.message)?e.message:'请求失败';
+async function probe(s){
+ const id=s.api.toLowerCase().replace(/^csp_/,'').replace(/guard$/,'').replace(/^s_zps$/,'szps');
+ const group=Object.keys(groups).find(k=>groups[k].split(' ').includes(id));
+ if(!group)return s.api.startsWith('csp_')?'无对应适配器，未联网':'外部脚本，未执行';
+ const events=[group];
+ let host;
+ try{
+  const ext=typeof s.ext==='string'?s.ext:JSON.stringify(s.ext||'');
+  host=await open(id,ext);
+  events.push('已初始化');
+  if(!Number(s.searchable)){
+   const j=await host.call('home',false);
+   events.push('首页分类 '+(j.class?.length||0));
+   if(j.class?.length){
+    const cat=await host.call('category',String(j.class[0].type_id),1,false,{});
+    events.push('首分类 '+(cat.list?.length||0)+' 条');
+    if(cat.list?.length){
+     const d=(await host.call('detail',String(cat.list[0].vod_id))).list?.[0];
+     if(!d?.vod_play_url)events.push('无可播分集');
+     else{
+      const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
+      const p=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
+      await decode(p,id==='yueting');
+      events.push(id==='yueting'?'mpv 音频通过':'mpv 视频通过');
+     }
+    }
+   }
+   return events.join(' · ');
+  }
+
+  for(const word of ['仙逆','唐']){
+   let phase='检索';
+   try{
+    const start=Date.now();
+    const hits=(await host.call('search',word,false,1)).list||[];
+    events.push(word+' '+hits.length+' 条 '+(Date.now()-start)+'ms');
+    if(!hits.length)continue;
+    if(group!=='点播')break;
+    phase='详情';
+    const film=hits.find(h=>h.vod_name===word)||hits[0];
+    const d=(await host.call('detail',String(film.vod_id))).list[0];
+    const flag=d.vod_play_from.split('$$$')[0];
+    const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
+    if(!ep)throw Error();
+    events.push('有分集');
+    phase='解析';
+    const p=await host.call('play',flag,ep.slice(ep.indexOf('$')+1),[]);
+    phase='mpv';
+    await decode(p);
+    events.push('mpv 视频通过');
+    break;
+   }catch(e){events.push(phase+' '+clean(e));}
+  }
+ }catch(e){events.push(clean(e));}
+ finally{host?.close();}
+ return events.join(' · ');
+}
+const rows=[];
+let next=0;
+async function run(){
+ while(next<sites.length){
+  const i=next++,s=sites[i],r=await probe(s);
+  const name=String(s.key).replace(/[^\p{L}\p{N}_-]/gu,'');
+  rows[i]='| '+name+' | '+r+' |';
+  console.log(rows[i]);
+ }
+}
+Promise.all(Array.from({length:4},run)).then(()=>{
+ fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。直播及音频抽查首分类首项，网盘仅查检索。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ process.exit(0);
+});
