@@ -106,7 +106,10 @@
      <TextBlock Text="{Binding ChannelGroup}" Foreground="#8FCEFF" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
     <TextBlock Text="{Binding HomeTeam}" TextTrimming="CharacterEllipsis" FontSize="15" FontWeight="SemiBold"/>
-    <TextBlock Text="VS" Foreground="#91A4BA" FontSize="11" Margin="0,4"/>
+    <DockPanel Margin="0,4">
+     <TextBlock Text="{Binding MatchState}" DockPanel.Dock="Right" Foreground="#9ACDEB" FontSize="11"/>
+     <TextBlock Text="VS" Foreground="#91A4BA" FontSize="11"/>
+    </DockPanel>
     <TextBlock Text="{Binding AwayTeam}" TextTrimming="CharacterEllipsis" FontSize="15" FontWeight="SemiBold"/>
    </StackPanel>
   </Border>

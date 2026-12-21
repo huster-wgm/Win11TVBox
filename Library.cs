@@ -231,7 +231,7 @@ partial class TV {
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
   rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips?"BiliCard":"Poster":"Line"];
   if(InRooms){
-   liveQueue=filtered;rows.ItemsSource=filtered;
+   liveQueue=matchCards?filtered.Where(x=>!x.Upcoming).ToList():filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;
    Find<Button>("prev").IsEnabled=!loading&&page>1;
    Find<Button>("next").IsEnabled=!loading&&section.MoreRooms;

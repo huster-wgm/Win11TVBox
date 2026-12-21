@@ -111,6 +111,8 @@ partial class TV {
     if(name=="短剧片库"){await CheckShortDrama();continue;}
     if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
+    if(name=="赛事开播"){await CheckBall(false,true);continue;}
+    if(name=="赛事日程"){await CheckSchedule();continue;}
     if(name=="体育直播"||name=="赛事换线"){await CheckBall(name=="赛事换线");continue;}
     if(name=="片帝冷启"){await CheckPdCold();continue;}
     if(name=="片帝换源"){await CheckPdRoute();continue;}

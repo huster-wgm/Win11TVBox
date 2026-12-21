@@ -11,7 +11,20 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string BallRoot="https://www.88kanqiu.one";
  const string BallLabel="88 看球";
- static readonly string[] ballTabs={"当前赛事","近一小时开赛"};
+ static readonly string[] ballTabs={"当前赛事","近一小时开赛","足球","篮球","未来 24 小时"};
+ static string BallHint(int group,int count){
+  if(group==4)return count==0?"未来 24 小时暂无赛程":"北京时间   ·   点击待开赛场次检查直播信号，开播后在当前窗口播放";
+  return count==0?"此分类暂无直播，可查看未来 24 小时赛程":"88 看球   ·   公开替代线路   ·   可筛选球队或赛事，部分场次暂无信号";
+ }
+ static int MatchSport(string league){
+  if(Regex.IsMatch(league,@"^(?:NBA|WNBA|CBA|NCAA|NBL|WCBA|FIBA)|篮球|男篮|女篮",RegexOptions.IgnoreCase))return 3;
+  if(Regex.IsMatch(league,@"^(?:英超|英冠|西甲|意甲|德甲|法甲|欧冠|欧联|欧协联|中超|中甲|亚冠|美职联|足总杯|世预赛|荷甲|葡超|西乙|德乙|意乙|日职联|韩K联)|足球|男足|女足"))return 2;
+  return 0;
+ }
+ static Entry LiveMatch(Entry scheduled,List<Entry> matches){
+  return matches.FirstOrDefault(x=>!x.Upcoming&&x.Room==BallLabel&&x.Id==scheduled.Id&&
+   x.Title==scheduled.Title&&x.ChannelGroup==scheduled.ChannelGroup&&Math.Abs((x.MatchStart-scheduled.MatchStart).TotalHours)<6);
+ }
  static bool BallAlternative(D site){
   return Read(site,"type")=="3"&&Regex.IsMatch(Read(site,"api"),@"\Acsp_(LiveGz|K9580)(Guard)?\z");
  }
@@ -24,27 +37,34 @@ partial class TV {
   }
  }
  static async Task<List<Entry>> BallPage(int group){
-  var html=await BallRead("/");
-  var now=DateTime.UtcNow.AddHours(8);
+  return BallSchedule(await BallRead("/"),group,DateTime.UtcNow.AddHours(8));
+ }
+ static List<Entry> BallSchedule(string html,int group,DateTime now){
   var rows=new List<Entry>();var seen=new HashSet<string>();
   string day="";
   foreach(Match li in Regex.Matches(html,@"(?s)<li class=""list-group-item (live-list-group-time|group-game-item)"">(.*?)</li>")){
    string item=li.Groups[2].Value;
    string line=RoomText(Regex.Replace(item,"<[^>]*>"," "));
    if(li.Groups[1].Value=="live-list-group-time"){day=line;continue;}
-   var m=Regex.Match(line,@"^(\d\d:\d\d) (\S+) (.+?) VS (.+?) 直播中$");
+   var m=Regex.Match(line,@"^(\d\d:\d\d) (\S+) (.+?) VS (.+?) (直播中|暂无|未开始|待开赛)$");
    if(!m.Success)continue;
    DateTime start;
    if(!DateTime.TryParseExact(day+" "+m.Groups[1].Value,"yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out start))continue;
    var elapsed=(now-start).TotalMinutes;
-   if(elapsed< -15||elapsed>(group==1?60:150))continue;
+   bool upcoming=m.Groups[5].Value!="直播中"||elapsed< -15;
+   if(group==4){
+    if(!upcoming||elapsed>=0||elapsed< -1440)continue;
+   }else{
+    if(upcoming||elapsed>(group==1?60:150))continue;
+    if(group>=2&&MatchSport(m.Groups[2].Value)!=group)continue;
+   }
    string id=Regex.Match(item,@"/live/(\d{1,12})/play").Groups[1].Value;
    if(id==""||!seen.Add(id))continue;
    string league=m.Groups[2].Value,title=m.Groups[3].Value+" VS "+m.Groups[4].Value;
-   rows.Add(new Entry{Room=BallLabel,Number=m.Groups[1].Value,ChannelGroup=league,Title=title,HomeTeam=m.Groups[3].Value,AwayTeam=m.Groups[4].Value,Detail=league+"   "+m.Groups[1].Value,
+   rows.Add(new Entry{Room=BallLabel,MatchStart=start,Upcoming=upcoming,Number=upcoming?start.ToString("MM-dd HH:mm"):m.Groups[1].Value,ChannelGroup=league,Title=title,HomeTeam=m.Groups[3].Value,AwayTeam=m.Groups[4].Value,Detail=league+"   "+(upcoming?start.ToString("MM-dd HH:mm")+"   点击检查是否开播":m.Groups[1].Value),
     Id=id,Label="LIVE",Url=BallRoot+"/live/"+id+"/play",UA=desktop});
   }
-  return rows.AsEnumerable().Reverse().ToList();
+  return group==4?rows.OrderBy(x=>x.MatchStart).ToList():rows.OrderByDescending(x=>x.MatchStart).ToList();
  }
  static readonly string[] ballHosts={"sphscdnct.inter.71edge.com","pullal-ibo.njyg56.com","rrty-sound.hunbiad.cn","hello.ooo0ooo.top","www.rtmpcdn.com"};
  static List<string> BallLinks(D data){
@@ -85,7 +105,37 @@ partial class TV {
   // The public feed wraps its base64 JSON in a six-character prefix and a two-character suffix.
   return BallLinks(Json(Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(6,payload.Length-8)))));
  }
- async Task CheckBall(bool testSwitch){
+ async Task CheckSchedule(){
+  const string sample="<li class=\"list-group-item live-list-group-time\">2026-12-22</li>"+
+   "<li class=\"list-group-item group-game-item\">08:00 NBA常规赛 甲 VS 乙 <a href='/live/100/play'>暂无</a></li>"+
+   "<li class=\"list-group-item group-game-item\">07:45 英超 丙 VS 丁 <a href='/live/101/play'>直播中</a></li>";
+  var now=new DateTime(2026,12,22,7,50,0);
+  var next=BallSchedule(sample,4,now).Single();
+  var live=sample.Replace("暂无","直播中");
+  if(!next.Upcoming||BallSchedule(sample,2,now).Single().Id!="101"||BallSchedule(sample,3,now).Any()||
+    BallSchedule(live,3,now).Single().Id!="100"||LiveMatch(next,BallSchedule(live,0,now))==null||
+    LiveMatch(next,BallSchedule(live.Replace("甲 VS","戊 VS"),0,now))!=null||BallSchedule(sample,4,now.AddDays(-1)).Single().Id!="101"||BallSchedule(sample,4,now.AddDays(-2)).Any())
+   throw new IOException("赛程分类或场次匹配错误");
+  Log("PASS 模拟开赛、时间范围、队名变化与比赛编号隔离");
+  ChangeTab(false);nav.SelectedItem=sources.Single(x=>x.Room==BallLabel);
+  for(int i=0;i<160&&loading;i++)await Task.Delay(100);
+  foreach(int group in new[]{4,2,3}){
+   Find<System.Windows.Controls.StackPanel>("shortcuts").Children.OfType<System.Windows.Controls.Button>()
+    .Single(x=>Equals(x.Content,ballTabs[group])).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+   for(int i=0;i<160&&loading;i++)await Task.Delay(100);
+   if(loading||section.RoomGroup!=group||list.Any(x=>group==4?!x.Upcoming:x.Upcoming||MatchSport(x.ChannelGroup)!=group))throw new IOException("赛事分类切换错误");
+   Log(ballTabs[group]+" "+list.Count+" 场");
+   if(group==4){
+    if(liveQueue.Count!=0||list.Count==0||!list.SequenceEqual(list.OrderBy(x=>x.MatchStart)))throw new IOException("待开赛队列错误");
+    await Task.Delay(300);Capture(w,"ball-schedule.png");
+    var match=list.Last();Play(match);
+    for(int i=0;i<160&&status.Text.StartsWith("正在检查");i++)await Task.Delay(100);
+    if(activeDeck!=null||!status.Text.Contains("暂无直播信号"))throw new IOException("未开赛时状态错误 "+status.Text);
+    Log("PASS 待开赛不启动播放器且不加入直播队列");
+   }
+  }
+ }
+ async Task CheckBall(bool testSwitch,bool transition=false){
   var open=new D{{"url","https://play.88player.top/m3u8.html?url=https://www.rtmpcdn.com/live.m3u8"},{"shareLock",0}};
   var sample=new D{{"shareStatus",0},{"links",new[]{open}}};
   if(BallLinks(sample).Count!=1)throw new Exception("公开线路未识别");
@@ -120,6 +170,16 @@ partial class TV {
    finally{deck.Close();}
    return;
   }
-  await WatchRooms(BallLabel,list.OrderByDescending(e=>e.ChannelGroup=="西甲").ToList());
+  if(!transition){await WatchRooms(BallLabel,list.OrderByDescending(e=>e.ChannelGroup=="西甲").ToList());return;}
+  var currentMatch=list.OrderByDescending(e=>e.ChannelGroup=="西甲").First();
+  var earlier=currentMatch.CopyWebRow();earlier.Upcoming=true;
+  var started=LiveMatch(earlier,list);
+  if(started!=currentMatch)throw new IOException("开赛匹配失败");
+  var priorQueue=liveQueue;
+  try{
+   liveQueue=new List<Entry>();
+   await Watch(started,true);
+   Log("PASS 模拟待开赛转直播，原窗口实播 "+started.Title);
+  }finally{liveQueue=priorQueue;}
  }
 }
