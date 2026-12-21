@@ -163,11 +163,12 @@ partial class TV {
    };
    strip.Children.Add(route);return;
   }
-  if(parent==null&&sub!=null&&sub.Category=="all"&&(hasSeed||cloudSites.Length>0||manualSites.Length>0||hasCz||CanSearchDrive)){
+  if(parent==null&&sub!=null&&sub.Category=="all"&&(hasSeed||hasWoggWeb||cloudSites.Length>0||manualSites.Length>0||hasCz||CanSearchDrive)){
    SearchTabs(strip);return;
   }
   if(parent!=null||sub!=null||sections.Count<2){
    strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":InMusic?"专辑曲目":"选择分集"):sub!=null?"搜索结果":InClips?"热门 · 3 分钟以内":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   if(parent!=null&&CloudResults)ShareVodButton(strip);
    return;
   }
   if(FeedShortcuts(strip))return;

@@ -14,7 +14,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  const string SeedSection="seed-web",SeedLabel="聚剧 · 网页";
- bool hasSeed;
+ const string WoggSection="wogg-web",WoggLabel="玩偶 · 网页";
+ bool hasSeed,hasWoggWeb;
  const string SeedPosts="seed-posts",SeedPostsLabel="聚剧 · 频道";
  const string SeedFeed="https://t.me/s/seedhub_pro";
  static readonly Catalog seedCatalog=new Catalog{Key=SeedPosts,Name="聚剧",PanRoot=SeedFeed,Cloud=true,Changeable=false};
@@ -92,7 +93,7 @@ partial class TV {
    }
   }
  }
- async Task CheckSeedPosts(){
+ async Task CheckSeedPosts(bool direct=false){
   string config="{\"sites\":[{\"key\":\"seed\",\"api\":\"csp_SeedhubGuard\",\"type\":3,\"name\":\"聚剧\",\"searchable\":1}]}";
   if(!ParseConfig(DefaultAddress,Encoding.UTF8.GetBytes(config)).Usable||
    ParseConfig(DefaultAddress,Encoding.UTF8.GetBytes(config.Replace("able\":1","able\":0"))).Usable)
@@ -103,7 +104,7 @@ partial class TV {
   ChangeTab(true);
   sub=new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};parent=null;
   var bar=new StackPanel();SearchTabs(bar);
-  bar.Children.OfType<Button>().Single(b=>Equals(b.Content,SeedPostsLabel)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  bar.Children.OfType<Button>().Single(b=>(Equals(b.Content,SeedPostsLabel)||Equals(b.Content,"聚剧频道"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   await WaitShelf();
   if(!CloudResults||sub.Section!=SeedPosts||list.Any(x=>!x.Title.Contains("仙逆")||x.PanShares.Any(s=>!CanPreviewShare(s.ShareLink))))throw new IOException("聚剧结果校验失败");
   var first=list;
@@ -119,6 +120,11 @@ partial class TV {
   }
   await OpenShare(list[0],playing,version);
   if(parent!=first||list.Count==0||list.Any(x=>!CanPreviewShare(x.ShareLink)))throw new IOException("聚剧分享列表无效");
+  if(direct){
+   await CheckShareVod(list.Last(),true);Back();
+   if(list!=first)throw new IOException("未恢复聚剧结果");
+   return;
+  }
   var entry=list.First(x=>x.Label=="夸克");
   var ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
   try{
@@ -152,15 +158,16 @@ partial class TV {
   return ConfigName(address)=="饭太硬"&&Read(site,"type")=="3"&&Read(site,"key")=="seed"&&
    (api=="csp_SeedhubGuard"||api=="csp_Seedhub")&&Read(site,"searchable","1")!="0";
  }
- static string SeedUrl(string word){
+ static string SeedUrl(string word,bool wogg=false){
   if(String.IsNullOrWhiteSpace(word)||word.Length>100||word=="."||word==".."||
     word.IndexOfAny(new[]{'/','\\'})>=0||word.Any(Char.IsControl))return null;
+  if(wogg)return "https://www.wogg.net/index.php/vodsearch/-------------.html?wd="+Uri.EscapeDataString(word);
   return "https://www.seedhub.cc/s/"+Uri.EscapeDataString(word)+"/?page=1";
  }
- Task OpenSeed(string word,Action<CoreWebView2> fixture=null){
-  var url=SeedUrl(word);
+ Task OpenSeed(string word,Action<CoreWebView2> fixture=null,bool wogg=false){
+  var url=SeedUrl(word,wogg);
   if(url==null){status.Text="请使用不含斜杠的片名。";return Task.CompletedTask;}
-  return OpenSharePreview(new Entry{DirectInput=true,ShareLink=url,SeedQuery=word},fixture);
+  return OpenSharePreview(new Entry{DirectInput=true,ShareLink=url,SeedQuery=word,WoggWeb=wogg},fixture);
  }
  async Task SeedMenu(Action<CoreWebView2> fixture=null){
   var page=sharePage;
@@ -181,7 +188,7 @@ partial class TV {
    var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
    foreach(var url in urls){
     var uri=new Uri(url);
-    var item=new MenuItem{Header=uri.Host+"   "+uri.AbsolutePath,ToolTip="在主窗口打开分享页，关闭聚剧页面"};
+    var item=new MenuItem{Header=uri.Host+"   "+uri.AbsolutePath,ToolTip="在主窗口打开分享页，关闭当前搜索页"};
     item.Click+=async(s,e)=>{
      if(sharePage!=page||page.CoreWebView2.Source!=source)return;
      var target=AddressEntry(url,false);
@@ -194,18 +201,27 @@ partial class TV {
    button.ContextMenu=menu;menu.IsOpen=true;
   }catch(Exception){if(sharePage==page)message.Text="未能读取当前页面，请等加载完成后重试。";}
  }
- async Task CheckSeed(bool online){
+ async Task CheckSeed(bool online,bool wogg=false){
+  string name=wogg?"玩偶":"聚剧";
+  if(wogg){
+   var row=new D{{"key","玩偶"},{"type",3},{"api","csp_WoGGGuard"}};
+   var sample=new List<D>{row};
+   if(!hasWoggWeb||!Scan(DefaultAddress,sample,"").WoggWeb||Scan("https://example.org/",sample,"").WoggWeb||
+      Scan(DefaultAddress,sample,KkMirror).WoggWeb||SeedUrl("A & B",true)!="https://www.wogg.net/index.php/vodsearch/-------------.html?wd=A%20%26%20B")throw new IOException("玩偶入口错误");
+   row["searchable"]=0;
+   if(Scan(DefaultAddress,sample,"").WoggWeb)throw new IOException("玩偶搜索开关错误");
+  }
   var demo=new D{{"key","seed"},{"type",3},{"api","csp_SeedhubGuard"}};
-  if(!hasSeed||!Scan(DefaultAddress,new System.Collections.Generic.List<D>{demo}).Seed||
+  if(!wogg&&(!hasSeed||!Scan(DefaultAddress,new System.Collections.Generic.List<D>{demo}).Seed||
     SeedSite("https://example.org/tv",demo)||SeedUrl("..")!=null||SeedUrl("a/b")!=null||
-    SeedUrl("A & B")!="https://www.seedhub.cc/s/A%20%26%20B/?page=1")throw new IOException("聚剧识别或片名编码错误");
+    SeedUrl("A & B")!="https://www.seedhub.cc/s/A%20%26%20B/?page=1"))throw new IOException("聚剧识别或片名编码错误");
   demo["searchable"]=0;
   if(SeedSite(DefaultAddress,demo))throw new IOException("未遵循搜索开关");
   var saved=sub;var before=list;
   try{
    sub=new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};
    var bar=new StackPanel();SearchTabs(bar);
-   if(!bar.Children.OfType<Button>().Any(x=>Equals(x.Content,SeedLabel)))throw new IOException("缺少聚剧入口");
+   if(!bar.Children.OfType<Button>().Any(x=>(Equals(x.Content,wogg?WoggLabel:SeedLabel)||Equals(x.Content,wogg?"玩偶":"聚剧网页"))))throw new IOException("缺少"+name+"入口");
    var done=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
    await OpenSeed(sub.Url,core=>{
     core.IsMuted=true;
@@ -219,19 +235,27 @@ partial class TV {
       <a href='https://www.seedhub.cc/s/other'>站内</a>";
      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html");
     };
-   });
-   if(sharePage==null||Window.GetWindow(sharePage)!=w||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled)throw new IOException("聚剧未在原窗口隔离加载");
-   if(await Task.WhenAny(done.Task,Task.Delay(18000))!=done.Task)throw new IOException("聚剧站点未响应");
+   },wogg);
+   if(sharePage==null||Window.GetWindow(sharePage)!=w||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled||!Find<TextBlock>("shareProvider").Text.StartsWith(name))throw new IOException(name+"未在原窗口隔离加载");
+   if(await Task.WhenAny(done.Task,Task.Delay(18000))!=done.Task)throw new IOException(name+"站点未响应");
    if(online){
-    Log("聚剧网页 HTTP "+done.Task.Result);
+    Log(name+"网页 HTTP "+done.Task.Result);
+    if(done.Task.Result==403)throw new IOException(name+"站点拒绝访问或要求验证");
     for(int i=0;i<16;i++){
      await Task.Delay(500);
+     if(wogg){
+      if(await sharePage.ExecuteScriptAsync(@"Array.from(document.querySelectorAll('a[href*=""voddetail""],a[href*=""vod/detail""]')).some(x=>(x.title+x.innerText).includes('仙逆'))")=="true"){
+       Log("PASS 玩偶网页显示匹配片目，未验证网盘文件");return;
+      }
+      continue;
+     }
      if(await sharePage.ExecuteScriptAsync(@"Array.from(document.querySelectorAll('div.cover-container .cover,ul.movies li')).some(x=>x.innerText.includes('仙逆')||x.querySelector('img[alt*=仙逆]'))")=="true"){
       Log("PASS 聚剧网页显示匹配片目，未验证网盘文件");return;
      }
     }
     throw new IOException("未显示匹配片目，可能需要网站验证");
    }
+   if(!Find<Button>("shareFind").IsVisible||ShareSearchTerm(previewEntry)!=sub.Url)throw new IOException("网页同名影视入口错误");
    var opened=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
    await SeedMenu(core=>{
     core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
@@ -249,7 +273,7 @@ partial class TV {
     throw new IOException("未在原窗口切换到隔离网盘预览");
    CloseSharePreview();
    if(sharePage!=null||list!=before||!Find<Grid>("libraryView").IsVisible||button.IsVisible)throw new IOException("返回错误");
-   Log("PASS 聚剧入口、搜索开关、地址编码、隐私窗口、可见分享筛选、去重、切换到网盘预览和返回（本地样例）");
+   Log("PASS "+name+"入口、同名影视、搜索开关、地址编码、隐私窗口、可见分享筛选、去重、切换到网盘预览和返回（本地样例）");
   }finally{CloseSharePreview();sub=saved;}
  }
 }

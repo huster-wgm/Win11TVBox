@@ -83,7 +83,7 @@ partial class TV {
   public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
-  public bool DriveSearch,Seed;
+  public bool DriveSearch,Seed,WoggWeb;
   public readonly Dictionary<string,int> NativeScope=new Dictionary<string,int>();
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
@@ -206,8 +206,10 @@ partial class TV {
    else if(type=="3"&&WoggApi(api)){
     string endpoint=WoggRoot(site,wogg??CachedText(WoggSetting(address),5256000)),label=key==""?name:key;
     if(endpoint==null){
+     bool web=NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&Read(site,"searchable","1")!="0";
+     plan.WoggWeb|=web;
      plan.Unsupported++;
-     plan.Details.Add(name+"    /    "+(NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
+     plan.Details.Add(name+"    /    "+(web?"可手动访问玩偶网页，原插件未适配":NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
      continue;
     }
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){

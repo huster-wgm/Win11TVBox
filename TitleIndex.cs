@@ -117,13 +117,27 @@ partial class TV {
    modes.Add(SeedPosts);
    modes.Add(SeedSection);
   }
+  if(hasWoggWeb&&(sub.Section=="cloud"||sub.Section==SeedPosts||cloudSites.Length==0))modes.Add(WoggSection);
   if(ManualSite(UcSection)!=null)modes.Add(UcSection);
   if(ManualSite(ZPanSection)!=null)modes.Add(ZPanSection);
   foreach(string mode in modes){
-   var choice=new Button{Content=mode==null?"影视":mode==SeedPosts?SeedPostsLabel:mode==SeedSection?SeedLabel:mode==CzSection?IndexCaption():mode==DriveSection?"我的云盘":mode==UcSection?UcLabel:mode==ZPanSection?ZPanLabel:"网盘与磁力",
+   var choice=new Button{Content=mode==null?"影视":mode==SeedPosts?SeedPostsLabel:mode==WoggSection?WoggLabel:mode==SeedSection?SeedLabel:mode==CzSection?IndexCaption():mode==DriveSection?"我的云盘":mode==UcSection?UcLabel:mode==ZPanSection?ZPanLabel:"网盘与磁力",
     Background=sub.Section==mode?selected:clear,Margin=new Thickness(0,0,6,0)};
    if(modes.Count>5&&rows.ActualWidth<850){
     choice.Padding=new Thickness(5,7,5,7);choice.Margin=new Thickness(0,0,2,0);choice.FontSize=13;
+    if(rows.ActualWidth>0&&rows.ActualWidth<715){
+     if(mode==WoggSection)choice.Content="玩偶";
+     if(mode==SeedSection)choice.Content="聚剧网页";
+     if(mode==SeedPosts)choice.Content="聚剧频道";
+     if(mode==DriveSection)choice.Content="云盘";
+     if(mode==CzSection)choice.Content="厂长片目";
+     if(mode=="cloud")choice.Content="资源";
+    }
+   }
+   if(mode==WoggSection){
+    choice.ToolTip="手动将片名发送至 www.wogg.net，站点可能要求验证。";
+    choice.Click+=async(s,e)=>{if(sub!=null&&hasWoggWeb)await OpenSeed(sub.Url,null,true);};
+    strip.Children.Add(choice);continue;
    }
    if(mode==SeedSection){
     choice.ToolTip="手动将片名发送至 www.seedhub.cc，站点可能要求验证。";

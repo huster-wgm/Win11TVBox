@@ -101,7 +101,9 @@ partial class TV {
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
+    if(name=="分享直搜"){await CheckSeedPosts(true);continue;}
     if(name=="网盘找片"||name=="聚剧频道"){await CheckSeedPosts();continue;}
+    if(name=="玩偶网页"||name=="玩偶实测"){await CheckSeed(name=="玩偶实测",true);continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
