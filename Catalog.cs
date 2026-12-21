@@ -60,6 +60,7 @@ partial class TV {
     if(name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="直链"){
      if(AddressEntry("file:///c:/windows",false)!=null||AddressEntry("http://localhost/a",false)!=null||
         AddressEntry("https://example.org/a?token=abc",false).Title!="example.org")throw new Exception("直链校验失败");

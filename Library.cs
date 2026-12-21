@@ -60,6 +60,7 @@ partial class TV {
   Find<Button>("view").Click+=(s,e)=>{if(IsLive)compactLive=!compactLive;else compact=!compact;Filter();};
   Find<Button>("retry").Click+=(s,e)=>{if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
   w.PreviewKeyDown+=(s,e)=>{
+   if(activeDeck!=null){activeDeck.HandleKey(e);return;}
    if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){query.Focus();query.SelectAll();e.Handled=true;}
    if((e.Key==Key.System&&e.SystemKey==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt)||e.Key==Key.Escape){
     if(query.Text!="")query.Clear();

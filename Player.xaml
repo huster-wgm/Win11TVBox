@@ -1,6 +1,5 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:host="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
- Title="WinTVBox" Width="1152" Height="792" MinWidth="876" MinHeight="480" WindowStartupLocation="CenterScreen" Background="#08090B" Foreground="#F3F7FF" FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
-<DockPanel Background="#08090B">
+<DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:host="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+ Background="#08090B" Focusable="True" KeyboardNavigation.TabNavigation="Cycle">
  <DockPanel.Resources>
   <Style TargetType="Slider">
    <Setter Property="Focusable" Value="False"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Cursor" Value="Hand"/>
@@ -16,6 +15,13 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </DockPanel.Resources>
+ <DockPanel Name="playerHeader" DockPanel.Dock="Top" Background="#15181D" Height="52" LastChildFill="True">
+  <Button Name="returnToLibrary" DockPanel.Dock="Left" Margin="10,6,14,6" ToolTip="返回原列表 (Esc)">
+   <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE72B;" VerticalAlignment="Center" Margin="0,0,9,0"/><TextBlock Text="返回"/></StackPanel>
+  </Button>
+  <TextBlock Name="sourceName" DockPanel.Dock="Right" Margin="16,0,24,0" Foreground="#9DD4FF" VerticalAlignment="Center"/>
+  <TextBlock Name="nowPlaying" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+ </DockPanel>
  <StackPanel Name="bar" Background="#181B21" DockPanel.Dock="Bottom">
   <DockPanel Margin="20,10,20,4">
    <TextBlock Name="clock" FontFamily="Consolas" FontSize="13" DockPanel.Dock="Right" VerticalAlignment="Center" Text="加载中…" Margin="14,0,0,0" Foreground="#CFD6E2"/>
@@ -69,4 +75,4 @@
   </DockPanel>
  </Border>
  <host:WindowsFormsHost Name="surface" Focusable="False"/>
-</DockPanel></Window>
+</DockPanel>

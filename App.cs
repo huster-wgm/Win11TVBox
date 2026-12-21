@@ -181,11 +181,10 @@ partial class TV {
   if(e==null)return;int id=++playing,v=version;
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
-  if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){status.Text="正在打开播放器…";try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
+  if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
-   status.Text="正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，播放器在独立窗口打开。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;if(e.LibPath==null&&e.FilmId==null)Official(e,ex.Message);}}return;
+   status.Text="正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;if(e.LibPath==null&&e.FilmId==null)Official(e,ex.Message);}}return;
   }
-  status.Text="正在打开 "+e.Title;
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;if(e.Cid!=null||e.EP!=null)Official(e,ex.Message);}}
  }
@@ -249,8 +248,9 @@ partial class TV {
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   SetupLibrary();
+  w.Closed+=(s,e)=>{if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
-  w.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
+  w.PreviewKeyDown+=(s,e)=>{if(activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();
 
 

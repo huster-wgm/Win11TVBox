@@ -12,7 +12,14 @@ using System.Windows.Threading;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ Deck activeDeck;
  class Deck {
+  DockPanel view;
+  Grid library;
+  string previousTitle,previousStatus;
+  IInputElement previousFocus;
+  WindowStyle style;
+  ResizeMode resize;
   bool testingDeck;
   Entry[] pool;public string Actual{get;private set;}
   Window win; TV tv; Entry[] queue; int current; bool closed,paused,drag,fullscreen,muted; int rate;
@@ -29,7 +36,7 @@ partial class TV {
   DispatcherTimer hide=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
   TaskCompletionSource<bool> opened;
   WindowState state;
-  T Get<T>(string id)where T:class{return (T)win.FindName(id);}
+  T Get<T>(string id)where T:class{return (T)view.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
    testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
    live=ep.LiveInput||ep.Label=="LIVE";
@@ -37,11 +44,9 @@ partial class TV {
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(ep.DirectInput)queue=pool=new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
-   win=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
-   win.Resources=owner.w.Resources;DarkTitle(win);
-   win.Width=Math.Min(win.Width,SystemParameters.WorkArea.Width);
-   win.Height=Math.Min(win.Height,SystemParameters.WorkArea.Height);
-   if(test){win.WindowStartupLocation=WindowStartupLocation.Manual;win.Left=-5000;win.ShowActivated=false;win.ShowInTaskbar=false;}
+   win=owner.w;
+   view=(DockPanel)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
+   library=owner.Find<Grid>("libraryView");
    bar=Get<StackPanel>("bar");seek=Get<Slider>("position");volume=Get<Slider>("volume");
    clock=Get<TextBlock>("clock");resolution=Get<TextBlock>("resolution");
    play=Get<Button>("play");mute=Get<Button>("mute");skip=Get<Button>("skip");speed=Get<Button>("speed");full=Get<Button>("full");
@@ -70,8 +75,20 @@ partial class TV {
    seek.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new MouseButtonEventHandler((s,e)=>{if(drag){drag=false;Send("seek",seek.Value,"absolute");}}),true);
    var last=System.Windows.Forms.Cursor.Position;motion.Tick+=(s,e)=>{var point=System.Windows.Forms.Cursor.Position;if(point!=last){last=point;Wake();}};
    hide.Tick+=(s,e)=>{hide.Stop();if(fullscreen&&!drag&&!bar.IsMouseOver&&!drawer.IsVisible)bar.Visibility=Visibility.Collapsed;};
-   win.PreviewMouseMove+=(s,e)=>Wake();panel.MouseMove+=(s,e)=>Wake();
-   win.PreviewKeyDown+=(s,e)=>{switch(e.Key){
+   view.PreviewMouseMove+=(s,e)=>Wake();panel.MouseMove+=(s,e)=>Wake();
+   Get<Button>("returnToLibrary").Click+=(s,e)=>Close();
+   if(owner.activeDeck!=null)owner.activeDeck.Close();
+   previousTitle=win.Title;previousStatus=owner.status.Text;previousFocus=Keyboard.FocusedElement;
+   style=win.WindowStyle;resize=win.ResizeMode;
+   owner.activeDeck=this;
+   library.Visibility=Visibility.Hidden;
+   owner.Find<Grid>("shell").Children.Add(view);
+   view.UpdateLayout();
+   view.Focus();
+  }
+  public void HandleKey(KeyEventArgs e){
+   if(e.Key==Key.System&&e.SystemKey==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt){e.Handled=true;Close();return;}
+   switch(e.Key){
     case Key.MediaPlayPause:
     case Key.Space: Send("cycle","pause");break;
     case Key.Left:if(!live)Send("seek",-10,"relative");break;
@@ -81,10 +98,8 @@ partial class TV {
     case Key.M:Send("cycle","mute");break;
     case Key.L:ShowQueue();break;
     case Key.F:Toggle();break;
-    case Key.Escape:if(drawer.IsVisible)ShowQueue();else if(fullscreen)Toggle();else win.Close();break;
-    default:return;}e.Handled=true;Wake();};
-   win.Closed+=(s,e)=>{if(!test&&tv.status.Text.StartsWith("正在播放"))tv.status.Text="已关闭播放窗口。";closed=true;motion.Stop();hide.Stop();generation++;Stop();};
-   win.Show();
+    case Key.Escape:if(drawer.IsVisible)ShowQueue();else if(fullscreen)Toggle();else Close();break;
+    default:return;}e.Handled=true;Wake();
   }
   void ShowQueue(){
    drawer.Visibility=drawer.IsVisible?Visibility.Collapsed:Visibility.Visible;
@@ -97,8 +112,9 @@ partial class TV {
   void Wake(){if(!fullscreen)return;bar.Visibility=Visibility.Visible;hide.Stop();hide.Start();}
   void Toggle(){
    fullscreen=!fullscreen;
+   Get<DockPanel>("playerHeader").Visibility=fullscreen?Visibility.Collapsed:Visibility.Visible;
    if(fullscreen){motion.Start();state=win.WindowState;win.WindowState=WindowState.Normal;win.WindowStyle=WindowStyle.None;win.ResizeMode=ResizeMode.NoResize;win.WindowState=WindowState.Maximized;full.Content="\uE73F";full.ToolTip="退出全屏 (F)";Wake();}
-   else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=WindowStyle.SingleBorderWindow;win.ResizeMode=ResizeMode.CanResize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
+   else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=style;win.ResizeMode=resize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
   void Send(params object[] cmd){
    if(engine==null)return;
@@ -190,7 +206,10 @@ partial class TV {
     panel.Controls[0].Text="♫   "+ep.Series+"\n\n"+ep.Title;
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
-   win.Title=Origin(ep)+"   ·   "+ep.Detail+"   "+ep.Title+"    ·    WinTVBox";
+   Get<TextBlock>("sourceName").Text=Origin(ep);
+   var title=String.IsNullOrWhiteSpace(ep.Series)?ep.Title:ep.Series+"   "+ep.Title;
+   Get<TextBlock>("nowPlaying").Text=title;
+   win.Title=title+"   ·   WinTVBox";
    Get<TextBlock>("trackTitle").Text=ep.Series==""?ep.Title:ep.Series+"   "+ep.Title;
    Get<TextBlock>("trackInfo").Text=ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
@@ -209,12 +228,12 @@ partial class TV {
    await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
   }
   async Task VerifyControls(Entry ep){
-   if(live){Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
+   if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
-    win.Width=win.MinWidth;win.Height=win.MinHeight;
+    AssertEmbedded();
     ShowQueue();await Task.Delay(180);
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
-    Capture(win,"controls.png");ShowQueue();win.Width=Math.Min(1152,SystemParameters.WorkArea.Width);win.Height=Math.Min(792,SystemParameters.WorkArea.Height);
+    Capture(win,"controls.png");ShowQueue();
     Log("mpv "+ep.Label+" "+width+"x"+height+" "+Stamp(length)+" position="+pos);
     Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
@@ -233,7 +252,52 @@ partial class TV {
     await Task.Delay(150);
    }
   }
-  public void Close(){if(!closed)win.Close();}
+  public void TestReturn(){Get<Button>("returnToLibrary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+  void AssertEmbedded(){
+   if(Window.GetWindow(view)!=tv.w||!view.IsVisible||library.IsVisible||tv.activeDeck!=this||
+      Application.Current.Windows.Cast<Window>().Any(x=>x!=win&&x.IsVisible))
+    throw new Exception("播放未嵌入主界面");
+   Log("PASS 主窗口内播放 "+Origin(queue[current]));
+  }
+  public void Close(bool exiting=false){
+   if(closed)return;
+   closed=true;generation++;
+   if(fullscreen&&!exiting)Toggle();
+   motion.Stop();hide.Stop();Stop();
+   tv.activeDeck=null;
+   if(exiting)return;
+   tv.Find<Grid>("shell").Children.Remove(view);
+   Get<WindowsFormsHost>("surface").Dispose();
+   library.Visibility=Visibility.Visible;
+   win.Title=previousTitle;
+   tv.status.Text=previousStatus;
+   if(previousFocus!=null)Keyboard.Focus(previousFocus);
+   else tv.rows.Focus();
+   if(testingDeck&&(!library.IsVisible||Window.GetWindow(library)!=win||view.Parent!=null))throw new Exception("未恢复主窗口");
+  }
+ }
+ async Task VerifyEmbeddedReturn(){
+  var original=list;
+  try{
+   var source=sources.First(s=>s.Category==null);
+   var stream=(await Load(source,1)).First();
+   list=Enumerable.Range(1,90).Select(n=>new Entry{Title="节目 "+n,Detail="窗口返回测试",Label="选集"}).ToList();
+   list[60]=stream;
+   Filter();rows.SelectedIndex=60;rows.ScrollIntoView(stream);rows.UpdateLayout();
+   await Task.Delay(250);
+   var scroll=ResultsScroll(rows);var offset=scroll.VerticalOffset;
+   if(offset<=0||rows.SelectedItem!=stream)throw new Exception("测试列表未滚动");
+   var before=w.Title;
+   var deck=new Deck(this,stream,true);
+   try{
+    await deck.Start(true);
+    deck.TestReturn();
+    await Task.Delay(180);
+    if(activeDeck!=null||rows.SelectedItem!=stream||Math.Abs(scroll.VerticalOffset-offset)>.1||w.Title!=before)
+     throw new Exception("返回未还原原列表");
+    Log("PASS 原窗口播放并返回，保留第 61 项和滚动位置 "+offset);
+   }finally{deck.Close();}
+  }finally{list=original;Filter();}
  }
  async Task Watch(Entry ep,bool test){
   var deck=new Deck(this,ep,test);
