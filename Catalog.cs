@@ -66,6 +66,7 @@ partial class TV {
     if(name=="新6V"){await CheckSix();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
+    if(name=="推送"){await CheckPhone();continue;}
     if(name=="直链"){
      if(AddressEntry("file:///c:/windows",false)!=null||AddressEntry("http://localhost/a",false)!=null||
         AddressEntry("https://example.org/a?token=abc",false).Title!="example.org")throw new Exception("直链校验失败");

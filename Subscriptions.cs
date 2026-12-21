@@ -84,6 +84,7 @@ partial class TV {
      reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 仅复制链接";
     }else reason="重复片源，已合并";
    }
+   else if(type=="3"&&api=="csp_PushGuard")reason="手机推送 · Ctrl+O · 局域网单次接收媒体直链";
    else if(BiliFeed(site)!="")reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(IsRabbit(site))reason="兔小贝分类";
@@ -112,7 +113,7 @@ partial class TV {
     }
    }else{
     plan.Unsupported++;
-    reason=api=="csp_PushGuard"?"仅支持本机粘贴直链 · Ctrl+O，未接入远程推送":api.StartsWith("csp_")?"需要插件 · "+api:type=="3"?"需要脚本引擎":"未支持的类型 "+type;
+    reason=api.StartsWith("csp_")?"需要插件 · "+api:type=="3"?"需要脚本引擎":"未支持的类型 "+type;
    }
    plan.Details.Add((name==""?"未命名":name)+"    /    "+reason);
   }

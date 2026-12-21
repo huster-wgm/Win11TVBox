@@ -29,6 +29,17 @@ function decode(p,audio=false){
 }
 const clean=e=>/^(guard_|drpy_|mpv_|no_direct_stream)[a-z_]*$/.test(e.message)?e.message:'请求失败';
 async function probe(s){
+ if(s.api==='csp_PushGuard'){
+  return new Promise(resolve=>{
+   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-phone'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),18000);
+   child.on('error',()=>resolve('原生接收器检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'原生手机推送 · 本机回环测试通过，未用实体手机验证':'本机推送测试失败');
+   });
+  });
+ }
  if(s.api==='csp_SixVGuard'&&String(s.ext).replace(/\/$/,'')==='https://www.xb6v.com'){
   return new Promise(resolve=>{
    const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-six'],{windowsHide:true,stdio:'ignore'});

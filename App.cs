@@ -204,8 +204,12 @@ partial class TV {
   try{
    var children=((StackPanel)dialog.Content).Children;
    var input=children.OfType<TextBox>().Single();
+   var phone=children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>(string)b.Content=="手机推送");
+   phone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if((string)phone.Content!="收起推送")throw new Exception("手机推送面板未展开");
+   phone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    input.Text="file:///c:/windows";
-   var ok=children.OfType<StackPanel>().Single().Children.OfType<Button>().First();
+   var ok=children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>b.IsDefault);
    ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(!dialog.IsVisible||!children.OfType<TextBlock>().Last().Text.StartsWith("地址无效"))throw new Exception("没有拒绝本地路径");
    Log("PASS 打开链接窗口及输入校验");
@@ -227,6 +231,7 @@ partial class TV {
   var hint=new TextBlock{Text="仅在本机打开，不保存链接，也不发往搜索源。",Margin=new Thickness(0,12,0,16)};
   content.Children.Add(hint);
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+  SetupPhone(dialog,content,actions,input,hint);
   var ok=new Button{Content="播放",Width=100,Background=selected,IsDefault=true};
   var cancel=new Button{Content="取消",Width=100,IsCancel=true,Margin=new Thickness(8,0,0,0)};
   actions.Children.Add(ok);actions.Children.Add(cancel);content.Children.Add(actions);
@@ -279,6 +284,10 @@ partial class TV {
  [STAThread]static void Main(string[] args){
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
+   if(args.Length==1&&args[0]=="--probe-phone"){
+    try{CheckPhone().GetAwaiter().GetResult();}catch(Exception){Environment.ExitCode=1;}
+    return;
+   }
    if(args.Length==1&&args[0]=="--probe-six"){Environment.ExitCode=ProbeSix().GetAwaiter().GetResult();return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
    tv.w.Loaded+=async(s,e)=>{if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};

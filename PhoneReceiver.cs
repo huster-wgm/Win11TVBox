@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+partial class TV {
+ // A single-use form for a trusted LAN. No listener exists until the user starts it.
+ sealed class PhoneReceiver : IDisposable {
+  readonly TcpListener listener;
+  readonly TaskCompletionSource<string> result=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+  readonly object gate=new object();
+  TcpClient current;
+  public readonly string Address,Pin;
+  public Task<string> Result{get{return result.Task;}}
+  static bool Private(IPAddress address){
+   if(address.AddressFamily!=AddressFamily.InterNetwork)return false;
+   var b=address.GetAddressBytes();
+   return b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31;
+  }
+  public static IEnumerable<IPAddress> Addresses(){
+   return NetworkInterface.GetAllNetworkInterfaces()
+    .Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
+    .Select(n=>n.GetIPProperties()).OrderByDescending(p=>p.GatewayAddresses.Count>0)
+    .SelectMany(p=>p.UnicastAddresses).Select(u=>u.Address).Where(Private).Distinct();
+  }
+  public PhoneReceiver(IPAddress ip,int lifetime=120000){
+   if(!Private(ip)&&!IPAddress.IsLoopback(ip))throw new ArgumentException("请使用局域网地址");
+   byte[] random=new byte[4];
+   using(var generator=RandomNumberGenerator.Create())generator.GetBytes(random);
+   Pin=(BitConverter.ToUInt32(random,0)%1000000).ToString("D6");
+   listener=new TcpListener(ip,0){ExclusiveAddressUse=true};
+   try{listener.Start(4);}catch{listener.Stop();throw;}
+   Address="http://"+listener.LocalEndpoint;
+   Task.Run((Action)Receive);
+   Expire(lifetime);
+  }
+  async void Expire(int lifetime){
+   if(await Task.WhenAny(Result,Task.Delay(lifetime))!=Result)Dispose();
+  }
+  public void Dispose(){
+   lock(gate){
+    if(result.TrySetResult(null)){
+     listener.Stop();
+     if(current!=null)current.Close();
+    }
+   }
+  }
+  void Receive(){
+   try{
+    int attempts=0;
+    while(!Result.IsCompleted&&attempts<8){
+     using(var client=listener.AcceptTcpClient()){
+      lock(gate){if(Result.IsCompleted)return;current=client;}
+      try{
+       var peer=((IPEndPoint)client.Client.RemoteEndPoint).Address;
+       if(!Private(peer)&&!IPAddress.IsLoopback(peer))continue;
+       client.ReceiveTimeout=3500;client.SendTimeout=3500;
+       using(var stream=client.GetStream()){
+        string url=ReadRequest(stream,ref attempts);
+        if(url!=null){
+         lock(gate){listener.Stop();result.TrySetResult(url);}
+         return;
+        }
+       }
+      }catch(IOException){}catch(SocketException){}
+      finally{lock(gate){current=null;}}
+     }
+    }
+   }catch(ObjectDisposedException){}catch(SocketException){}
+   finally{Dispose();}
+  }
+  const string form=@"<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>WinTVBox 手机推送</title><style>body{color:#ecf1f8;background:#111317;font:16px system-ui;max-width:30rem;margin:10vh auto;padding:1.4rem}
+label{display:block;margin-top:1.4rem}input,button{width:100%;box-sizing:border-box;font:inherit;border-radius:.6rem;padding:.85rem;margin-top:.5rem;color:inherit;background:#212731;border:1px solid #495261}
+button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
+<h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
+<form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
+<label>媒体直链<input type=url name=url required maxlength=16384 placeholder='https://'></label><button>发送链接</button></form></html>";
+  static void Reply(Stream stream,string status,string body){
+   var data=Encoding.UTF8.GetBytes(body);
+   var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");
+   stream.Write(header,0,header.Length);stream.Write(data,0,data.Length);
+  }
+  string ReadRequest(Stream stream,ref int attempts){
+   var bytes=new byte[8192];int count=0;
+   while(count<bytes.Length){
+    int b=stream.ReadByte();if(b<0)return null;
+    bytes[count++]=(byte)b;
+    if(count>=4&&b==10&&bytes[count-2]==13&&bytes[count-3]==10&&bytes[count-4]==13)break;
+   }
+   if(count>=bytes.Length)return null;
+   var lines=Encoding.ASCII.GetString(bytes,0,count).Split(new[]{"\r\n"},StringSplitOptions.RemoveEmptyEntries);
+   var fields=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+   foreach(var line in lines.Skip(1)){
+    int sep=line.IndexOf(':');if(sep<=0)return null;
+    string name=line.Substring(0,sep);
+    if(fields.ContainsKey(name))return null;
+    fields.Add(name,line.Substring(sep+1).Trim());
+   }
+   string host;
+   if(lines.Length==0||!fields.TryGetValue("Host",out host)||"http://"+host!=Address||fields.ContainsKey("Transfer-Encoding"))return null;
+   if(lines[0]=="GET / HTTP/1.1"){Reply(stream,"200 OK",form);return null;}
+   if(lines[0]!="POST /send HTTP/1.1"){Reply(stream,"404 Not Found","");return null;}
+   int size;string type,length,origin;
+   attempts++;
+   if(!fields.TryGetValue("Content-Type",out type)||type.Split(';')[0]!="application/x-www-form-urlencoded"||
+      !fields.TryGetValue("Content-Length",out length)||!int.TryParse(length,out size)||size<1||size>49152||
+      fields.TryGetValue("Origin",out origin)&&origin!=Address){Reply(stream,"400 Bad Request","");return null;}
+   var body=new byte[size];int n=0;
+   while(n<size){int read=stream.Read(body,n,size-n);if(read==0)return null;n+=read;}
+   var values=System.Web.HttpUtility.ParseQueryString(Encoding.UTF8.GetString(body));
+   string url=(values["url"]??"").Trim();
+   if(values["code"]!=Pin||AddressEntry(url,false)==null){
+    Reply(stream,"400 Bad Request","接收码或媒体地址无效，请返回重试。");return null;
+   }
+   Reply(stream,"200 OK","发送成功。请在电脑上核对地址，再点击播放。");
+   return url;
+  }
+ }
+ void SetupPhone(Window dialog,StackPanel content,StackPanel actions,TextBox input,TextBlock hint){
+  var panel=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,12,0,0)};
+  var help=new TextBlock{Text="仅在可信的同一局域网内使用。HTTP 明文传输，请勿发送私密链接。",TextWrapping=TextWrapping.Wrap};
+  var adapters=new ComboBox{MinWidth=168,Padding=new Thickness(6),VerticalContentAlignment=VerticalAlignment.Center};
+  var start=new Button{Content="开始接收",Background=selected,Margin=new Thickness(8,0,0,0)};
+  var bar=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,10,0,0)};
+  bar.Children.Add(adapters);bar.Children.Add(start);
+  var instructions=new TextBox{IsReadOnly=true,BorderThickness=new Thickness(0),Background=dialog.Background,
+   Foreground=dialog.Foreground,FontSize=16,Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed};
+  panel.Children.Add(help);panel.Children.Add(bar);panel.Children.Add(instructions);
+  content.Children.Insert(content.Children.IndexOf(hint),panel);
+  var phone=new Button{Content="手机推送",Margin=new Thickness(0,0,24,0)};
+  actions.Children.Insert(0,phone);
+  PhoneReceiver current=null;
+  Action stop=()=>{
+   if(current!=null){current.Dispose();current=null;}
+   start.Content="开始接收";adapters.IsEnabled=true;instructions.Visibility=Visibility.Collapsed;instructions.Clear();
+  };
+  dialog.Closed+=(s,e)=>stop();
+  phone.Click+=(s,e)=>{
+   if(panel.IsVisible){stop();panel.Visibility=Visibility.Collapsed;phone.Content="手机推送";hint.Text="接收已关闭。";return;}
+   try{
+    adapters.ItemsSource=PhoneReceiver.Addresses().ToList();adapters.SelectedIndex=0;
+    start.IsEnabled=adapters.Items.Count>0;
+    panel.Visibility=Visibility.Visible;phone.Content="收起推送";
+    hint.Text=start.IsEnabled?"选择电脑的局域网地址，手动开启后 2 分钟内有效。":"未找到局域网 IPv4 地址，请先连接同一网络。";
+   }catch(NetworkInformationException){hint.Text="暂时无法读取局域网地址。";}
+  };
+  start.Click+=async(s,e)=>{
+   if(current!=null){stop();hint.Text="已停止接收。";return;}
+   try{
+    var session=new PhoneReceiver((IPAddress)adapters.SelectedItem);
+    current=session;adapters.IsEnabled=false;start.Content="停止接收";
+    instructions.Text=session.Address+"    接收码  "+session.Pin;
+    instructions.Visibility=Visibility.Visible;
+    hint.Text="用手机浏览器打开上方地址。接收一条后自动关闭。";
+    string url=await session.Result;
+    if(session!=current)return;
+    stop();
+    if(url==null){hint.Text="接收已结束，请重新开启。";return;}
+    input.Text=url;input.Focus();input.SelectAll();
+    hint.Text="已收到链接，请核对地址和直播选项，确认后点击播放。";
+   }catch(Exception){stop();hint.Text="无法在该地址接收，请检查网络或更换地址。";}
+  };
+ }
+ static async Task CheckPhone(){
+  using(var httpTest=new HttpClient(new HttpClientHandler{UseProxy=false}){Timeout=TimeSpan.FromSeconds(4)})
+  using(var receiver=new PhoneReceiver(IPAddress.Loopback)){
+   if(!(await httpTest.GetStringAsync(receiver.Address)).Contains("WinTVBox"))throw new Exception("未收到推送表单");
+   Log("已读取本机推送表单");
+   const string url="https://example.org/video.mp4?a=1&b=2";
+   Func<string,string,Task<HttpResponseMessage>> post=async(code,link)=>{
+    using(var form=new FormUrlEncodedContent(new Dictionary<string,string>{{"url",link},{"code",code}}))
+     return await httpTest.PostAsync(receiver.Address+"/send",form);
+   };
+   using(var bad=await post("wrong",url))if(bad.IsSuccessStatusCode||receiver.Result.IsCompleted)throw new Exception("未拒绝错误接收码");
+   using(var bad=await post(receiver.Pin,"file:///example"))if(bad.IsSuccessStatusCode||receiver.Result.IsCompleted)throw new Exception("未拒绝非媒体协议");
+   Log("推送已拒绝无效链接和错误接收码");
+   using(var ok=await post(receiver.Pin,url))if(!ok.IsSuccessStatusCode||await receiver.Result!=url)throw new Exception("推送数据不一致");
+   Log("推送已收到测试链接");
+   var endpoint=new IPEndPoint(IPAddress.Loopback,new Uri(receiver.Address).Port);
+   if(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Contains(endpoint))throw new Exception("接收后仍在监听");
+  }
+  using(var timed=new PhoneReceiver(IPAddress.Loopback,100)){
+   if(await timed.Result!=null)throw new Exception("自动关闭失败");
+  }
+  Log("PASS 手机推送本机回环测试，表单、错误接收码、协议、单次接收及超时关闭");
+ }
+}
