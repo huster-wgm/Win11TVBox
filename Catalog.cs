@@ -122,6 +122,7 @@ partial class TV {
     if(name=="文采网页"){await CheckWencai();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
     if(name=="瓜子换源"){await CheckGzRoute();continue;}
+    if(name=="热播双线"){await CheckRebo();continue;}
     if(name=="搜索测速"){
      ChangeTab(true);recent.Clear();parent=null;page=1;loading=true;list=new List<Entry>();
      sub=new Source{Category="all",Name="吞噬星空",Url="吞噬星空"};

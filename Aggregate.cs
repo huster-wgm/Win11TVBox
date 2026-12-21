@@ -20,7 +20,7 @@ partial class TV {
      grouped.AddRange(rows);continue;
     }
     var first=rows[0];
-    grouped.Add(new Entry{ShortForm=first.ShortForm,Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
+    grouped.Add(new Entry{ShortForm=first.ShortForm,Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,AmbiguousFeedTitle=first.AmbiguousFeedTitle,LibPath=first.LibPath,Site=first.Site,
      Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
      Detail=(ambiguous?edition.Key+"   ·   ":"")+rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
    }
@@ -191,6 +191,8 @@ partial class TV {
      }
      if(incremental&&Pd(provider.Site))
       publish(provider,await PdPage(provider,p,batch.Token,rows=>render(provider,rows,true)));
+     else if(incremental&&provider.Site!=null&&provider.Site.Key=="热播"&&provider.Site.Api==null)
+      publish(provider,await ReboSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else publish(provider,await fetch(provider,p,batch.Token));
     }catch(Exception){publish(provider,null);}
    };
