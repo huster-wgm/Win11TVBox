@@ -118,7 +118,7 @@ partial class TV {
     if(used.Add("新6V")){
      var resource=new Catalog{Key=SixKey,Name="新6V",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
      plan.Resources.Add(resource);
-     reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 仅复制链接";
+     reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 复制链接或预览网盘";
     }else reason="重复片源，已合并";
    }
    else if(type=="3"&&api=="csp_PushGuard")reason="手机推送 · Ctrl+O · 局域网单次接收媒体直链";

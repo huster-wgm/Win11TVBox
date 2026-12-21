@@ -26,8 +26,7 @@ partial class TV {
  }
  async Task OpenShare(Entry entry,int id,int v){
   if(entry.ShareLink!=null){
-   try{Clipboard.SetText(entry.ShareLink);status.Text="已复制资源链接。";}
-   catch(System.Runtime.InteropServices.ExternalException){status.Text="剪贴板正忙，请重试。";}
+   CopyShare(entry,status);
    return;
   }
   status.Text="正在读取资源链接…";
@@ -37,7 +36,7 @@ partial class TV {
    if(links.Count==0){status.Text="没有可识别的分享链接。";return;}
    loading=false;versions=null;PickSearchResult(entry);parent=list;oldFilter=query.Text;list=links;query.Clear();Filter();Adjust();
    Find<TextBlock>("heading").Text=entry.Title;
-   status.Text="点击复制资源链接。链接有效期和访问权限由资源提供方决定。";
+   status.Text=links.Any(x=>CanPreviewShare(x.ShareLink))?"点击行复制链接，选择「官网预览」在主窗口查看分享页。":"点击复制资源链接。链接有效期和访问权限由资源提供方决定。";
   }catch(Exception ex){if(id==playing&&v==version)status.Text=ex.Message;}
  }
  async Task CheckSearchRetry(){

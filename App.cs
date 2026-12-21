@@ -48,6 +48,7 @@ public class Entry {
  public string Room;
  public bool DirectInput,LiveInput;
  public string ShareLink,IndexId;
+ public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
  internal string LocalFile,FolderPath;
  public bool Single;
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key=="1ting"?(FilmId!=null?"查看曲目  ›":"▶  试听"):Site!=null&&Site.Key=="mdd-preview"?(FilmId!=null?"试看选集  ›":"▶  试看"):FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
@@ -326,10 +327,10 @@ partial class TV {
  void Init(){
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
-  SetupLibrary();
+  SetupLibrary();SetupSharePreview();
   w.Closed+=(s,e)=>{if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
-  w.PreviewKeyDown+=(s,e)=>{if(activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
+  w.PreviewKeyDown+=(s,e)=>{if(sharePage==null&&activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();
 
 
@@ -348,8 +349,8 @@ partial class TV {
   Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{livePage=0;Filter();};
   Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh(true);
   Find<Button>("prev").Click+=(s,e)=>TurnPage(-1);Find<Button>("next").Click+=(s,e)=>TurnPage(1);
-  rows.PreviewMouseLeftButtonUp+=(s,e)=>{var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
-  rows.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Play(rows.SelectedItem as Entry);};
+  rows.PreviewMouseLeftButtonUp+=(s,e)=>{if(Mouse.Captured is Button)return;var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
+  rows.KeyDown+=(s,e)=>{if(e.Key==Key.Enter&&!(e.OriginalSource is Button))Play(rows.SelectedItem as Entry);};
  }
  static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
  [STAThread]static void Main(string[] args){

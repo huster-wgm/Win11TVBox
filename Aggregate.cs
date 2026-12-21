@@ -170,7 +170,7 @@ partial class TV {
   Find<Button>("next").IsEnabled=more;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
-  if(cloud&&found.Count>0)src.SearchSummary+="   ·   查看资源后可复制链接，资源不参与换源";
+  if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
   if(found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,

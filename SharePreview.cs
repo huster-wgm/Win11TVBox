@@ -1,0 +1,215 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ WebView2 sharePage;
+ Entry previewEntry;
+ static string ShareFolder{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox","SharePreview");}}
+ internal static bool CanPreviewShare(string url){
+  if(String.IsNullOrEmpty(url)||url.Length>2048||!url.StartsWith("https://",StringComparison.Ordinal))return false;
+  var row=new D{{"url",url}};
+  for(int i=0;i<panLabels.Length;i++)if(PanLink(row,i)==url)return true;
+  return Regex.IsMatch(url,@"\Ahttps://pan\.xunlei\.com/s/[a-zA-Z0-9_-]+/?(?:\?pwd=[a-zA-Z0-9]{4,8})?\z");
+ }
+ static bool ShareNavigation(Uri start,string target){
+  Uri dest;
+  return Uri.TryCreate(target,UriKind.Absolute,out dest)&&dest.Scheme=="https"&&dest.IsDefaultPort&&
+   dest.UserInfo==""&&dest.IdnHost==start.IdnHost;
+ }
+ static void CopyShare(Entry entry,TextBlock message){
+  if(entry==null||entry.ShareLink==null)return;
+  try{Clipboard.SetText(entry.ShareLink);message.Text="已复制资源链接。";}
+  catch(System.Runtime.InteropServices.ExternalException){message.Text="剪贴板正忙，请重试。";}
+ }
+ void SetupSharePreview(){
+  rows.AddHandler(Button.ClickEvent,new RoutedEventHandler(async (s,e)=>{
+   var button=e.OriginalSource as Button;
+   if(button==null||!Equals(button.Tag,"sharePreview"))return;
+   e.Handled=true;
+   await OpenSharePreview(button.DataContext as Entry);
+  }));
+  Find<Button>("shareReturn").Click+=(s,e)=>CloseSharePreview();
+  Find<Button>("shareCopy").Click+=(s,e)=>CopyShare(previewEntry,Find<TextBlock>("shareStatus"));
+  Find<Button>("sharePrev").Click+=(s,e)=>{
+   if(sharePage!=null&&sharePage.CoreWebView2!=null&&sharePage.CoreWebView2.CanGoBack)sharePage.CoreWebView2.GoBack();
+  };
+  Find<Button>("shareRefresh").Click+=async(s,e)=>{
+   if(sharePage==null)return;
+   var saved=previewEntry;
+   CloseSharePreview();
+   await OpenSharePreview(saved);
+  };
+  w.Closed+=(s,e)=>CloseSharePreview();
+ }
+ void CloseSharePreview(){
+  var page=sharePage;
+  if(page==null)return;
+  sharePage=null;previewEntry=null;
+  Find<Grid>("shareBrowser").Children.Remove(page);
+  page.Dispose();
+  Find<Grid>("shareView").Visibility=Visibility.Collapsed;
+  Find<Grid>("libraryView").Visibility=Visibility.Visible;
+  Find<TextBlock>("shareProvider").Text="";
+  if(w.IsVisible)rows.Focus();
+ }
+ static Button ShareButton(DependencyObject root){
+  if(root==null)return null;
+  var button=root as Button;
+  if(button!=null&&Equals(button.Tag,"sharePreview"))return button;
+  for(int n=0;n<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);n++){
+   var child=ShareButton(System.Windows.Media.VisualTreeHelper.GetChild(root,n));if(child!=null)return child;
+  }
+  return null;
+ }
+ async Task CheckSharePreview(bool online){
+  const string valid="https://pan.quark.cn/s/sample";
+  var origin=new Uri(valid);
+  foreach(var test in new[]{"magnet:?xt=urn:btih:demo","https://pan.quark.cn.example.org/s/example","file:///C:/test","https://example.org@pan.quark.cn/s/a","https://pan.quark.cn:8080/s/a","http://pan.quark.cn/s/t"})
+   if(CanPreviewShare(test)||ShareNavigation(origin,test))throw new IOException("分享链接校验失败");
+  foreach(var link in new[]{valid,"https://pan.baidu.com/s/abc?pwd=1234","https://drive.uc.cn/s/abc","https://www.alipan.com/s/test","https://pan.xunlei.com/s/test"})
+   if(!CanPreviewShare(link))throw new IOException("网盘未识别");
+  var saved=list;var oldSub=sub;var oldParent=parent;bool oldLoading=loading;
+  var originalHeading=Find<TextBlock>("heading").Text;
+  try{
+   var site=online?cloudSites.First(x=>x.DiskType=="QUARK"):new Catalog{Name="预览样例",Cloud=true};
+   sub=new Source{Name="分享测试",Category="all",Section="cloud",Url="仙逆"};
+   parent=new System.Collections.Generic.List<Entry>();
+   loading=false;
+   var entry=new Entry{Site=site,Title="测试片目",Label="夸克",ShareLink=valid,Detail="pan.quark.cn"};
+   if(online){
+    var results=await PanPage(new Source{Site=site,Url=sub.Url},1,System.Threading.CancellationToken.None);
+    entry=results.SelectMany(x=>x.PanShares).FirstOrDefault(x=>x.ShareLink.StartsWith("https://pan.quark.cn/s/"));
+    if(entry==null)throw new IOException("未收到夸克公开分享链接");
+   }
+   list=new System.Collections.Generic.List<Entry>{entry};
+   Find<TextBlock>("heading").Text="网盘分享";Filter();Adjust();rows.UpdateLayout();
+   await Task.Delay(200);
+   var button=ShareButton(rows.ItemContainerGenerator.ContainerFromIndex(0));
+   if(button==null||!button.IsVisible)throw new IOException("缺少官网预览入口");
+   var done=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+   await OpenSharePreview(entry,core=>{
+    core.IsMuted=true;
+    core.NavigationCompleted+=(s,e)=>done.TrySetResult(e.HttpStatusCode);
+    if(online)return;
+    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+    core.WebResourceRequested+=(s,e)=>{
+     string html=@"<!doctype html><video autoplay muted></video><script>
+      const surface=document.createElement('canvas');surface.width=160;surface.height=90;
+      const context=surface.getContext('2d'),v=document.querySelector('video');
+      setInterval(()=>context.fillRect(0,0,160,90),80);
+      v.srcObject=surface.captureStream(12);v.play();</script>";
+     e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html");
+    };
+   });
+   if(sharePage==null||sharePage.CoreWebView2==null)throw new IOException("预览未启动");
+   var view=sharePage.CoreWebView2;
+   if(Window.GetWindow(sharePage)!=w||Find<Grid>("libraryView").IsVisible||!view.Profile.IsInPrivateModeEnabled)throw new IOException("预览窗口或隔离错误");
+   if(await Task.WhenAny(done.Task,Task.Delay(18000))!=done.Task||done.Task.Result!=200)throw new IOException("分享页未返回成功响应");
+   if(online){
+    // Only check page state. Do not log or open individual file names.
+    string state="等待";
+    for(int i=0;i<45&&state=="等待";i++){
+     await Task.Delay(250);
+     state=(await sharePage.ExecuteScriptAsync(@"(()=>{
+      let text=document.body?.innerText||'';
+      if(/已失效|不存在|已取消|已过期|禁止访问|已被删除/.test(text))return '失效';
+      if(/提取码|访问码/.test(text))return '需要提取码';
+      if(/保存到|转存|文件名|分享文件|全部文件/.test(text))return '已显示分享内容';
+      if(/登录/.test(text))return '显示登录入口';
+      return '等待';
+     })()")).Trim('"');
+    }
+    Log("夸克分享页状态 "+state);
+    if(state=="等待")throw new IOException("官网返回成功但尚未显示分享界面");
+   }else{
+    for(int i=0;i<60;i++){
+     if(await sharePage.ExecuteScriptAsync("document.querySelector('video').currentTime>0.5 && document.querySelector('video').videoWidth===160")=="true")break;
+     if(i==59)throw new IOException("预览样片未播放");
+     await Task.Delay(100);
+    }
+    var blocked=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    view.NewWindowRequested+=(s,e)=>blocked.TrySetResult(e.Handled);
+    await sharePage.ExecuteScriptAsync("window.open('https://example.org/')");
+    if(await Task.WhenAny(blocked.Task,Task.Delay(2000))!=blocked.Task||!blocked.Task.Result||view.Source!=valid)throw new IOException("弹窗未拦截");
+   }
+   Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(sharePage!=null||!Find<Grid>("libraryView").IsVisible||rows.SelectedItem!=entry||Find<Grid>("shareBrowser").Children.Count!=0)throw new IOException("预览未释放或选中项丢失");
+   if(!online){
+    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(sharePage==null)throw new IOException("预览按钮未打开分享页");
+    CloseSharePreview();await Task.Delay(200);
+    if(sharePage!=null||!Find<Grid>("libraryView").IsVisible)throw new IOException("快速返回失效");
+   }
+   Log(online?"PASS 夸克公开分享页主窗口 HTTP 200 和返回，未操作文件或验证播放":"PASS 网盘域名校验、隐私模式、主窗口样片出画、弹窗拦截、返回和快速关闭");
+  }finally{
+   CloseSharePreview();sub=oldSub;parent=oldParent;list=saved;loading=oldLoading;
+   Find<TextBlock>("heading").Text=originalHeading;Filter();Adjust();
+  }
+ }
+ async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null){
+  if(sharePage!=null||activeDeck!=null||!CloudResults||parent==null||entry==null||!CanPreviewShare(entry.ShareLink)||!list.Contains(entry))return;
+  var address=new Uri(entry.ShareLink);
+  var message=Find<TextBlock>("shareStatus");
+  var prev=Find<Button>("sharePrev");
+  rows.SelectedItem=entry;
+  previewEntry=entry;
+  var page=sharePage=new WebView2{AllowExternalDrop=false};
+  Find<Grid>("libraryView").Visibility=Visibility.Collapsed;
+  Find<Grid>("shareView").Visibility=Visibility.Visible;
+  Find<Grid>("shareBrowser").Children.Add(page);
+  Find<TextBlock>("shareProvider").Text="网盘预览   ·   "+address.IdnHost;
+  prev.IsEnabled=false;
+  message.Text="正在打开网盘官网…";
+  Find<Button>("shareReturn").Focus();
+  try{
+   var env=await CoreWebView2Environment.CreateAsync(null,ShareFolder);
+   if(sharePage!=page)return;
+   var options=env.CreateCoreWebView2ControllerOptions();
+   options.IsInPrivateModeEnabled=true;
+   await page.EnsureCoreWebView2Async(env,options);
+   if(sharePage!=page)return;
+   var core=page.CoreWebView2;
+   core.Settings.AreDefaultScriptDialogsEnabled=false;
+   core.Settings.AreHostObjectsAllowed=false;
+   core.Settings.IsWebMessageEnabled=false;
+   core.Settings.AreDefaultContextMenusEnabled=false;
+   core.Settings.AreDevToolsEnabled=false;
+   core.Settings.AreBrowserAcceleratorKeysEnabled=false;
+   core.Settings.IsPasswordAutosaveEnabled=false;
+   core.Settings.IsGeneralAutofillEnabled=false;
+   core.Settings.IsStatusBarEnabled=false;
+   core.DownloadStarting+=(s,e)=>{e.Cancel=true;message.Text="预览不下载文件，可复制链接。";};
+   core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
+   core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;message.Text="已阻止打开外部应用。";};
+   core.NavigationStarting+=(s,e)=>{
+    if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text="已阻止离开当前网盘站点。";}
+    else message.Text="正在加载分享页…";
+   };
+   core.NewWindowRequested+=(s,e)=>{
+    e.Handled=true;
+    if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
+    else message.Text="已阻止弹窗。预览范围由网盘决定。";
+   };
+   core.NavigationCompleted+=(s,e)=>{
+    if(page!=sharePage)return;
+    message.Text=e.IsSuccess&&e.HttpStatusCode<400?"仅在当前窗口预览。网盘可能要求登录或限制播放，可复制链接。":"分享页加载失败，可刷新或复制链接。";
+   };
+   core.HistoryChanged+=(s,e)=>{if(page==sharePage)prev.IsEnabled=core.CanGoBack;};
+   if(fixture!=null)fixture(core);
+   core.Navigate(address.AbsoluteUri);
+  }catch(Exception ex){
+   if(fixture!=null&&page==sharePage)Log("预览启动失败 "+ex.GetType().Name);
+   if(page==sharePage)message.Text="无法打开预览，请检查系统 WebView2，或复制链接。";
+  }
+ }
+}
