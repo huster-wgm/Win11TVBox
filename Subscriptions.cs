@@ -88,6 +88,14 @@ partial class TV {
    else if(BiliFeed(site)!="")reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(IsRabbit(site))reason="兔小贝分类";
+   else if(type=="3"&&api=="csp_S_zpsGuard"&&key=="JPan"&&ConfigName(address)=="饭太硬"&&
+           site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl")=="https://so.252035.xyz/"){
+    if(used.Add(key)){
+     var plugin=new Catalog{Key="plugin-jpan",Name=key,Plugin="szps",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Plugins.Add(plugin);
+     reason="网盘分享 · JPan"+(plugin.Searchable?" · 仅搜索":" · 已关闭搜索");
+    }else reason="重复插件，已合并";
+   }
    else if(type=="3"&&profiles.TryGetValue(api,out rule)&&ConfigName(address)=="饭太硬"){
     string id=api.Substring(4,api.Length-9).ToLowerInvariant();
     if(used.Add(rule)){

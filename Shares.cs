@@ -52,23 +52,35 @@ partial class TV {
      ShareUrl("mmshare://file:///example")!=null||
      ShareUrl("mmshare://https://pan.baidu.com/s/example?pwd=1234")==null)
    throw new Exception("分享链接校验失败");
-  if(cloudSites.Count(x=>x.Plugin!=null)!=2||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
+  if(cloudSites.Count(x=>x.Plugin!=null)!=3||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
    throw new Exception("网盘搜索范围错误");
-  sub=new Source{Name="仙逆",Url="仙逆",Category="all",Section="cloud"};
-  page=1;loading=true;
-  await SearchAll(sub,1,++version);
-  foreach(var site in cloudSites.Where(x=>x.Plugin!=null)){
-   var hits=list.Where(x=>x.Site==site).ToList();
-   if(hits.Count==0)throw new Exception(site.Name+" 未检索到结果");
-   var film=hits[0];
-   var saved=list;
-   await OpenShare(film,++playing,version);
-   if(parent!=saved||list.Count==0||list.Any(e=>e.ShareLink==null||e.PlayId!=null||e.Url!=null))
-    throw new Exception(site.Name+" 未读取到分享");
-   Log("PASS "+site.Name+" 检索 "+hits.Count+" 项，首项 "+list.Count+" 条分享 "+new Uri(list[0].ShareLink).Host);
-   Back();
-   if(list!=saved)throw new Exception("网盘返回失败");
+  var pending=cloudSites.Where(x=>x.Plugin!=null).ToList();
+  foreach(string word in new[]{"仙逆","唐"}){
+   sub=new Source{Name=word,Url=word,Category="all",Section="cloud"};
+   page=1;loading=true;
+   await SearchAll(sub,1,++version);
+   Log("资源搜索 "+word+" "+status.Text);
+   foreach(var site in pending.ToArray()){
+    var hits=list.Where(x=>x.Site==site).ToList();
+    Log(site.Name+" 检索 "+hits.Count+" 项");
+    var saved=list;
+    int index=0;
+    foreach(var film in hits.Take(5)){
+     index++;
+     await OpenShare(film,++playing,version);
+     if(parent==saved)break;
+    }
+    if(parent!=saved)continue;
+    if(list.Count==0||list.Any(e=>e.ShareLink==null||e.PlayId!=null||e.Url!=null))
+     throw new Exception(site.Name+" 分享数据异常");
+    Log("PASS "+site.Name+" 第 "+index+" 项 "+list.Count+" 条分享 "+new Uri(list[0].ShareLink).Host);
+    Back();
+    if(list!=saved)throw new Exception("网盘返回失败");
+    pending.Remove(site);
+   }
+   if(pending.Count==0)break;
   }
   sub=null;
+  if(pending.Count!=0)throw new Exception("未取得分享 "+String.Join("、",pending.Select(x=>x.Name)));
  }
 }
