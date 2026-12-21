@@ -37,6 +37,7 @@ partial class TV {
  List<Source> sections=new List<Source>();
  void SelectProvider(Source provider){
   sub=null;parent=null;section=provider;
+  if(provider!=null&&provider.Room!=null){provider.RoomGroup=0;provider.RoomQuery=null;}
   sections.Clear();
   if(provider==null)return;
   if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
@@ -64,6 +65,7 @@ partial class TV {
    if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){query.Focus();query.SelectAll();e.Handled=true;}
    if((e.Key==Key.System&&e.SystemKey==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt)||e.Key==Key.Escape){
     if(query.Text!="")query.Clear();
+    else if(InRooms&&section.RoomQuery!=null){section.RoomQuery=null;ShowList(1);}
     else if(sub!=null||parent!=null)Back();
     e.Handled=true;
    }
@@ -76,7 +78,7 @@ partial class TV {
  const int batch=48;
  bool IsLive{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category==null;}}
  void TurnPage(int delta){
-  if(!IsLive){ShowList(page+delta);return;}
+  if(!IsLive||InRooms){ShowList(Math.Max(1,page+delta));return;}
   livePage=Math.Max(0,livePage+delta);Filter();
  }
  void SizeArt(){
@@ -84,12 +86,14 @@ partial class TV {
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
-  double width=Math.Floor(available/Math.Max(3,Math.Round(available/180)));
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms?225:180))));
   rows.Resources["TileWidth"]=width;
+  rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*1.39);
  }
  void Shortcuts(){
   var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
+  if(InRooms){RoomTabs(strip);return;}
   if(IsLive){
    var groups=list.Select(x=>x.ChannelGroup).Distinct().ToList();
    var select=new Button{Content=(channelGroup??"全部频道")+"  ▾",Background=selected,MaxWidth=210};
@@ -189,8 +193,8 @@ partial class TV {
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
-  bool canSearch=(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = IsLive?"筛选频道或分组":canSearch?(CloudResults?"资源搜索片名":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  bool canSearch=InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  string hint = InRooms&&canSearch?"搜索"+section.Room+"直播间":IsLive?"筛选频道或分组":canSearch?(CloudResults?"资源搜索片名":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
@@ -201,9 +205,15 @@ partial class TV {
   view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":IsLive?"切换到频道卡片":"切换到海报";
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
-  rows.ItemContainerStyle=(Style)w.Resources[channels?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
-  if(IsLive){
+  rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
+  rows.ItemTemplate=(DataTemplate)w.Resources[channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
+  if(InRooms){
+   liveQueue=filtered;rows.ItemsSource=filtered;
+   Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;
+   Find<Button>("prev").IsEnabled=!loading&&page>1;
+   Find<Button>("next").IsEnabled=!loading&&section.MoreRooms;
+   Find<TextBlock>("page").Text="第 "+page+" 页";
+  }else if(IsLive){
    liveQueue=filtered;
    int pages=Math.Max(1,(filtered.Count+batch-1)/batch);
    livePage=Math.Min(livePage,pages-1);

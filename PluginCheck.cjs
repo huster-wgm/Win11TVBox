@@ -28,7 +28,46 @@ function decode(p,audio=false){
  });
 }
 const clean=e=>/^(guard_|drpy_|mpv_|no_direct_stream)[a-z_]*$/.test(e.message)?e.message:'请求失败';
+async function checkSports(host,categories){
+ let attempts=0,streams=0,errors=0;
+ for(const group of categories.filter(g=>/足球|篮球/.test(g.type_name))){
+  try{
+   const cat=await host.call('category',String(group.type_id),1,false,{});
+   const active=(cat.list||[]).filter(v=>{
+    const elapsed=Date.now()/1000-Number(v.vod_remarks);
+    return elapsed>=0&&elapsed<6300;
+   });
+   for(const item of active.slice(0,2)){
+    attempts++;
+    try{
+     const d=(await host.call('detail',String(item.vod_id))).list?.[0];
+     if(!d?.vod_play_url)continue;
+     const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
+     const p=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
+     streams++;
+     await decode(p);
+     return '近期赛事抽查 '+attempts+' 场 · mpv 视频通过';
+    }catch{errors++;}
+   }
+  }catch{errors++;}
+ }
+ return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
+}
 async function probe(s){
+ const repo='https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/';
+ const direct=url=>String(url).replace('https://ghproxy.net/https://','https://');
+ if(Number(s.type)===3&&direct(s.api)===repo+'drpy2.min.js'){
+  const platform=new Map([[repo+'虎牙.js','虎牙'],[repo+'斗鱼直播.js','斗鱼']]).get(direct(s.ext));
+  if(platform)return new Promise(resolve=>{
+   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-room',platform],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),120000);
+   child.on('error',()=>resolve('直播间检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'原生直播间 · 推荐、分类翻页、搜索和主窗口实播通过':'直播间检查失败或超时，查看 check.log');
+   });
+  });
+ }
  if(s.api==='csp_PushGuard'){
   return new Promise(resolve=>{
    const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-phone'],{windowsHide:true,stdio:'ignore'});
@@ -63,6 +102,10 @@ async function probe(s){
   if(!Number(s.searchable)){
    const j=await host.call('home',false);
    events.push('首页分类 '+(j.class?.length||0));
+   if(id==='livegz'){
+    events.push(await checkSports(host,j.class||[]));
+    return events.join(' · ');
+   }
    if(j.class?.length){
     const cat=await host.call('category',String(j.class[0].type_id),1,false,{});
     events.push('首分类 '+(cat.list?.length||0)+' 条');
@@ -123,6 +166,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。虎牙和斗鱼抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。其他直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

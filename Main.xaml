@@ -72,6 +72,19 @@
  <Style x:Key="ChannelItem" TargetType="ListBoxItem" BasedOn="{StaticResource EpisodeItem}">
   <Setter Property="Width" Value="{DynamicResource ChannelWidth}"/>
  </Style>
+ <DataTemplate x:Key="Room">
+  <StackPanel ToolTip="{Binding Detail}">
+   <Grid Height="{DynamicResource RoomHeight}">
+    <Border Background="#242B36" CornerRadius="7"><TextBlock Text="{Binding ChannelGroup}" Foreground="#9AA6B6" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <Border CornerRadius="7"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border>
+    <Border Margin="7" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#D9151C25" CornerRadius="4" Padding="6,2">
+     <TextBlock FontSize="11" Foreground="White"><Run Foreground="#61E3B6" Text="● "/><Run Text="直播  "/><Run Text="{Binding Number,Mode=OneWay}"/></TextBlock>
+    </Border>
+   </Grid>
+   <TextBlock Margin="1,7,0,0" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/>
+   <TextBlock Margin="1,3,0,0" Foreground="#ADB8C7" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"/>
+  </StackPanel>
+ </DataTemplate>
  <DataTemplate x:Key="Channel">
   <Grid Height="103" ToolTip="{Binding Detail}">
    <DockPanel VerticalAlignment="Top">

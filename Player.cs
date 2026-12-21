@@ -173,9 +173,9 @@ partial class TV {
     if(!recovering)recoveries=0;
     var initial=queue[current];
     var active=await tv.TryRoutes(initial,pool,async e=>{
-     if(recovering&&e==initial)throw new Exception("当前线路已中断");
+     if(recovering&&e==initial&&e.Room==null)throw new Exception("当前线路已中断");
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
-     try{await LoadTrack(e);}catch(Exception err){
+     try{if(e.Room==null)await LoadTrack(e);else await PlayRoom(e,recovering);}catch(Exception err){
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
@@ -196,7 +196,29 @@ partial class TV {
     if(!closed){skip.IsEnabled=current+1<queue.Length;previous.IsEnabled=current>0;}
    }
   }
-  async Task LoadTrack(Entry ep){
+  string lastRoomStream;
+  async Task PlayRoom(Entry room,bool recovering){
+   generation++;Stop();
+   clock.Text=recovering?"正在重连…":"正在连接…";
+   Get<TextBlock>("nowPlaying").Text=room.Title;
+   Get<TextBlock>("trackTitle").Text=room.Title;
+   Get<TextBlock>("trackInfo").Text=room.Detail;
+   var links=room.Room==Huya?await HuyaStreams(room):await tv.DouyuStreams(room,()=>closed,testingDeck);
+   if(closed)throw new OperationCanceledException();
+   if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
+   Exception failure=null;
+   foreach(var link in links.OrderBy(url=>recovering&&url==lastRoomStream).Take(tv.autoSwitch?4:1)){
+    try{
+     if(testingDeck)Log(room.Room+" 直播线路 "+new Uri(link).Host);
+     await LoadTrack(room,link);
+     lastRoomStream=link;
+     return;
+    }catch(OperationCanceledException){throw;}
+    catch(Exception ex){if(closed)throw new OperationCanceledException();failure=ex;generation++;Stop();}
+   }
+   throw failure;
+  }
+  async Task LoadTrack(Entry ep,string roomUrl=null){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=ep.Site!=null&&ep.Site.Plugin=="yueting"||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    if(audioOnly){
@@ -215,16 +237,16 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
-   string url=ep.PlayId!=null?(ep.Site.Plugin!=null?await PluginStream(ep):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   string url=roomUrl!=null?roomUrl:ep.PlayId!=null?(ep.Site.Plugin!=null?await PluginStream(ep):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string referer=ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
+   string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
    engine=new MediaEngine(panel.Handle,ep.UA,referer,(int)volume.Value,test||muted,audioOnly);
    var reading=ReadEvents(engine,run);
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   if(await Task.WhenAny(playback,reading,Task.Delay(tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
+   if(await Task.WhenAny(playback,reading,Task.Delay(ep.Room!=null?9000:tv.autoSwitch&&ep.PlayId!=null?16000:30000))!=playback){if(closed||run!=generation)return;throw new Exception(streamError??"无法加载视频，请尝试其他线路");}
    await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
   }
   async Task VerifyControls(Entry ep){

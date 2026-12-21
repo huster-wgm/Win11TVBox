@@ -76,6 +76,8 @@ partial class TV {
      list=await Load(sources.First(x=>x.Category==null),1);
      await Watch(AddressEntry(list.First().Url,true),true);Log("PASS 打开直播链接");continue;
     }
+    if(name=="直播间导航"){await CheckRoomNavigation();continue;}
+    if(name==Huya||name==Douyu){await CheckRooms(name);continue;}
     if(name=="直播"){
      list=await Load(sources.First(x=>x.Category==null),1);
      await Watch(list.First(),true);continue;

@@ -39,8 +39,8 @@ partial class TV {
    closed=true;main.Closed-=OnClosed;
    host.Children.Remove(web);web.Dispose();
   }
-  public async Task Start(){
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox","Libvio"));
+  public async Task Start(string origin=lib){
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==lib?"Libvio":"Douyu"));
    if(closed)throw new OperationCanceledException();
    await web.EnsureCoreWebView2Async(env);
    if(closed)throw new OperationCanceledException();
@@ -51,7 +51,7 @@ partial class TV {
    core.NewWindowRequested+=(s,e)=>e.Handled=true;
    core.DownloadStarting+=(s,e)=>e.Cancel=true;
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
-   core.NavigationStarting+=(s,e)=>{if(!e.Uri.StartsWith(lib+"/",StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
+   core.NavigationStarting+=(s,e)=>{if(!e.Uri.StartsWith(origin+"/",StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
   }
  }
  const string collect=@"(()=>{

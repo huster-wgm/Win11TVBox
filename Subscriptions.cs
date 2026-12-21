@@ -87,6 +87,7 @@ partial class TV {
    else if(type=="3"&&api=="csp_PushGuard")reason="手机推送 · Ctrl+O · 局域网单次接收媒体直链";
    else if(BiliFeed(site)!="")reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
+   else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
    else if(type=="3"&&api=="csp_S_zpsGuard"&&key=="JPan"&&ConfigName(address)=="饭太硬"&&
            site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl")=="https://so.252035.xyz/"){

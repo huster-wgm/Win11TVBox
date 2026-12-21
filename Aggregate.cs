@@ -36,7 +36,7 @@ partial class TV {
  }
  static string YearOf(string s){return Regex.Match(s??"", @"\b(?:19|20)\d{2}\b").Value;}
  static string Canon(string s){return Regex.Replace((s??"").Normalize().Trim(),@"\s+","").ToUpperInvariant();}
- static string Origin(Entry ep){return ep.Site!=null?ep.Site.Name:ep.LibPath!=null?"立播":ep.Label=="LIVE"?new Uri(ep.Url).Host:ep.BV!=null||ep.EP!=null?"B 站":ep.Label;}
+ static string Origin(Entry ep){return ep.Room!=null?ep.Room:ep.Site!=null?ep.Site.Name:ep.LibPath!=null?"立播":ep.Label=="LIVE"?new Uri(ep.Url).Host:ep.BV!=null||ep.EP!=null?"B 站":ep.Label;}
  static bool SameYear(string a,string b){return String.IsNullOrEmpty(a)||String.IsNullOrEmpty(b)||a==b;}
  static string EpisodeKey(string name){
   string s=Canon(name);
@@ -165,7 +165,7 @@ partial class TV {
   };
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
-  if(!allow||first.Series==""&&first.Label!="LIVE")throw last;
+  if(!allow||first.Room!=null||first.Series==""&&first.Label!="LIVE")throw last;
   foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?e.Label=="LIVE"&&Canon(first.Title)==Canon(e.Title):MatchEpisode(first,e))).Take(4)){
    if(await attempt(alt)){changeQueue(local);return alt;}
   }
