@@ -13,15 +13,17 @@ partial class TV {
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
   foreach(var g in all.GroupBy(f=>ShortDrama(f.Site)?"short:"+f.FilmId:IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
-   var rows=g.ToArray();
-   if(rows.Length<2||g.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length||
-      rows.Select(f=>f.Year).Where(y=>y!="").Distinct().Count()>1){
-    grouped.AddRange(rows);continue;
+   bool ambiguous=g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
+   foreach(var edition in g.GroupBy(f=>ambiguous?f.Year??"":"")){
+    var rows=edition.ToArray();
+    if(rows.Length<2||g.Key==""||ambiguous&&edition.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length){
+     grouped.AddRange(rows);continue;
+    }
+    var first=rows[0];
+    grouped.Add(new Entry{Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
+     Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
+     Detail=(ambiguous?edition.Key+"   ·   ":"")+rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
    }
-   var first=rows[0];
-   grouped.Add(new Entry{Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,LibPath=first.LibPath,Site=first.Site,
-    Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
-    Detail=rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
   }
   return grouped.OrderByDescending(f=>Canon(f.Title)==Canon(term)).ThenByDescending(f=>f.Versions!=null).ToList();
  }

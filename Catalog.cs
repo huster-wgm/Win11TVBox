@@ -29,8 +29,10 @@ partial class TV {
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   manualSites=plan.Resources.Where(x=>ManualShare(x)&&x.Searchable).ToArray();
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
-  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&x.LineGroup==null&&!Lessons(x)&&!Replay(x)&&!Clips(x))).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Wencai(site)?"电影":Gimy(site)?"电视剧":Gz(site)?"动漫 · 冒险":Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
+  foreach(var site in plan.Resources.Where(x=>x.LineGroup!=null))
+   sources.Insert(index++,new Source{Category="catalogLines",Name=site.LineGroup,Site=site,Section=site.Name});
   foreach(var site in plan.Resources.Where(Clips))
    sources.Insert(index++,new Source{Category="clips",Name=site.Name,Site=site,Section="热门短视频"});
   foreach(var site in plan.Resources.Where(Replay)){
@@ -102,6 +104,7 @@ partial class TV {
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
     if(name=="短剧片库"){await CheckShortDrama();continue;}
+    if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
     if(name=="体育直播"){await CheckBall();continue;}
     if(name=="片帝冷启"){await CheckPdCold();continue;}

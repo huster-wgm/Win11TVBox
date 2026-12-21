@@ -107,6 +107,7 @@ partial class TV {
   var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
   if(sites.Any(x=>Read(x,"type")=="3"&&(Read(x,"api")=="csp_MyDrive"||Read(x,"api")=="csp_MyDriveGuard")))used.Add("我的云盘");
   var urls=new HashSet<string>();
+  D fy=null;
   foreach(var site in sites){
    var key=Read(site,"key").Trim();
    var name=Read(site,"name").Trim();
@@ -123,6 +124,12 @@ partial class TV {
      plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
      continue;
     }
+   }
+   if(FyPlaceholder(address,site)){
+    if(fy==null)fy=site;
+    plan.Unsupported++;
+    plan.Details.Add(name+"    /    原站未确认 · 豪华资源和虎牙资源（替代）");
+    continue;
    }
    if(ClipAlternative(site,address)){
     if(used.Add(ClipLabel))plan.Resources.Add(new Catalog{Key=ClipKey,Name=ClipLabel,Searchable=false,Changeable=false});
@@ -309,6 +316,7 @@ partial class TV {
    }
    plan.Details.Add((name==""?"未命名":name)+"    /    "+reason);
   }
+  if(fy!=null)AddFyLines(plan,fy,used,urls);
   return plan;
  }
  static bool IsRabbit(D site){return Uri.UnescapeDataString(Read(site,"ext")).EndsWith("/兔小贝.js");}
@@ -347,6 +355,7 @@ partial class TV {
  static string FeedQuery(Source src,int p){
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
+  if(site.LineGroup!=null)return "ac=detail&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   if(ShortDrama(site))return "ac=detail&t=46&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
