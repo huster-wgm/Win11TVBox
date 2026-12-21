@@ -89,22 +89,30 @@ partial class TV {
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
    else if(IsRabbit(site))reason="兔小贝分类";
-   else if(type=="3"&&api=="csp_S_zpsGuard"&&key=="JPan"&&ConfigName(address)=="饭太硬"&&
-           site.ContainsKey("ext")&&site["ext"] is D&&Read((D)site["ext"],"siteUrl")=="https://so.252035.xyz/"){
-    if(used.Add(key)){
-     var plugin=new Catalog{Key="plugin-jpan",Name=key,Plugin="szps",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
-     plan.Plugins.Add(plugin);
-     reason="网盘分享 · JPan"+(plugin.Searchable?" · 仅搜索":" · 已关闭搜索");
-    }else reason="重复插件，已合并";
+   else if(type=="3"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&PanEndpoint(site)!=null){
+    string endpoint=PanEndpoint(site),label=key==""?name:key;
+    if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
+     var pan=new Catalog{Key=FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Resources.Add(pan);
+     reason="原生盘搜 · "+label+(pan.Searchable?" · 仅搜索":" · 已关闭搜索");
+    }else reason="重复盘搜或名称无效";
+   }
+   else if(type=="3"&&(api=="csp_YpanSoGuard"||api=="csp_BpanSoGuard")&&ConfigName(address)=="饭太硬"){
+    bool quark=api=="csp_YpanSoGuard";
+    string label=quark?"YpanSo":"BpanSo";
+    if(used.Add(label)){
+     var disk=new Catalog{Key=label,Name=label,PanRoot=DiskRoot,DiskType=quark?"QUARK":"BDY",
+      Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Resources.Add(disk);
+     reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
+    }else reason="重复盘搜，已合并";
    }
    else if(type=="3"&&profiles.TryGetValue(api,out rule)&&ConfigName(address)=="饭太硬"){
     string id=api.Substring(4,api.Length-9).ToLowerInvariant();
     if(used.Add(rule)){
      var plugin=new Catalog{Key="plugin-"+id,Name=rule,Plugin=id,Searchable=id!="yueting"&&Read(site,"searchable","1")!="0",Changeable=id!="yueting"&&Read(site,"changeable","1")=="1"};
-     plugin.Cloud=id=="ypanso"||id=="bpanso";
-     if(plugin.Cloud)plugin.Changeable=false;
      plan.Plugins.Add(plugin);
-     reason=plugin.Cloud?"网盘分享 · "+rule+(plugin.Searchable?" · 仅搜索":" · 已关闭搜索"):"Windows 插件 · "+rule+(plugin.Searchable?(plugin.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
+     reason="Windows 插件 · "+rule+(plugin.Searchable?(plugin.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
     }else reason="重复插件，已合并";
    }
    if(reason!=null)plan.Mapped++;

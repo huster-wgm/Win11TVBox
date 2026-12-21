@@ -1,0 +1,142 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ const string DiskRoot="https://www.melost.cn/";
+ const string JPanRoot="https://so.252035.xyz/";
+ static readonly string[] panTypes={"quark","baidu","uc","aliyun"};
+ static readonly string[] panLabels={"夸克","百度","UC","阿里"};
+ static string PanEndpoint(D site){
+  var ext=Field(site,"ext");
+  var raw=Read(ext,"siteUrl").Trim();
+  Uri uri;
+  if(!Media(raw)||!Uri.TryCreate(raw,UriKind.Absolute,out uri)||uri.Scheme!="https"||
+     uri.HostNameType!=UriHostNameType.Dns||!uri.Host.Contains(".")||uri.Host.EndsWith(".local")||
+     !uri.IsDefaultPort||uri.Query!=""||uri.Fragment!=""||Read(ext,"login")!=""||Read(ext,"searchApi")!="")return null;
+  return uri.AbsoluteUri.TrimEnd('/')+"/";
+ }
+ static string PanLink(D row,int bucket){
+  var url=Read(row,"url").Trim();
+  var host=new[]{@"pan\.quark\.cn",@"pan\.baidu\.com",@"(?:drive|fast)\.uc\.cn",@"(?:www\.)?(?:alipan|aliyundrive)\.com"}[bucket];
+  if(url.Length>2048||!Regex.IsMatch(url,@"\Ahttps://"+host+@"/s/[a-zA-Z0-9_-]+/?(?:\?pwd=[a-zA-Z0-9]{4,8}"+(bucket==2?@"|\?public=1":"")+@")?\z"))return null;
+  var pwd=Read(row,"password");
+  if(bucket==1&&!url.Contains("?")&&Regex.IsMatch(pwd,@"\A[a-zA-Z0-9]{4}\z"))url+="?pwd="+pwd;
+  return url;
+ }
+ static List<Entry> PanResults(Catalog site,string word,D json){
+  var merged=Field(json.ContainsKey("data")?Field(json,"data"):json,"merged_by_type");
+  var groups=new Dictionary<string,List<Entry>>(StringComparer.OrdinalIgnoreCase);
+  var ordered=new List<string>();
+  var seen=new HashSet<string>(StringComparer.Ordinal);
+  var buckets=panTypes.Select(type=>Items(merged,type).Take(300).ToList()).ToArray();
+  // Interleave the four providers so one large bucket cannot crowd out all others.
+  for(int index=0;index<buckets.Max(rows=>rows.Count);index++){
+   for(int i=0;i<buckets.Length;i++){
+    if(index>=buckets[i].Count)continue;
+    var row=buckets[i][index];
+    var link=PanLink(row,i);
+    if(link==null)continue;
+    var title=Read(row,"note");
+    if(title.Length>1024)continue;
+    title=RoomText(title);
+    if(title=="")title=word;
+    if(title.IndexOf(word,StringComparison.OrdinalIgnoreCase)<0||!seen.Add(link.Split('?')[0]))continue;
+    List<Entry> shares;
+    if(!groups.TryGetValue(title,out shares)){
+     ordered.Add(title);groups.Add(title,shares=new List<Entry>());
+    }
+    shares.Add(new Entry{Site=site,Title=panLabels[i]+"网盘",Label=panLabels[i],ShareLink=link,
+     Detail=new Uri(link).Host+(link.Contains("?pwd=")?"   ·   含提取码":"")});
+   }
+  }
+  return ordered.Select(title=>new Entry{Site=site,FilmId=title,Title=title,Label=site.Name,
+   Detail=String.Join(" / ",groups[title].Select(x=>x.Label).Distinct())+"   ·   "+groups[title].Count+" 条分享",
+   PanShares=groups[title].ToArray()}).ToList();
+ }
+ static async Task<List<Entry>> SearchDisk(Catalog site,string term,int page,CancellationToken stop){
+  var payload=new {page=page,q=term,size=15,type=site.DiskType,exact=false,format=new string[0],user="",share_time=""};
+  using(var req=new HttpRequestMessage(HttpMethod.Post,DiskRoot+"v1/search/disk")){
+   req.Headers.Add("Origin",DiskRoot.TrimEnd('/'));req.Headers.Referrer=new Uri(DiskRoot);
+   req.Headers.Add("User-Agent",desktop);
+   req.Content=new StringContent(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload),Encoding.UTF8,"application/json");
+   using(var res=await http.SendAsync(req,stop).ConfigureAwait(false)){
+    res.EnsureSuccessStatusCode();
+    var data=Json(Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false)));
+    if(Read(data,"code")!="200")throw new IOException("网盘检索未返回成功状态");
+    var bucket=site.DiskType=="QUARK"?"quark":"baidu";
+    var rows=Items(Field(data,"data"),"list").Where(x=>Read(x,"disk_type")==site.DiskType&&Read(x,"enabled")!="False")
+     .Select(x=>new D{{"note",Read(x,"disk_name")},{"url",Read(x,"link")},{"password",Read(x,"disk_pass")}}).ToArray();
+    return PanResults(site,term,new D{{"merged_by_type",new D{{bucket,rows}}}});
+   }
+  }
+ }
+ static async Task<List<Entry>> FetchPan(Catalog site,string term,CancellationToken stop){
+  var url=site.PanRoot+"api/search?kw="+Uri.EscapeDataString(term)+"&cloud_types=baidu,quark,uc,aliyun&res=merge";
+  using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
+   req.Headers.Add("Accept","application/json");req.Headers.Add("User-Agent",desktop);
+   using(var res=await http.SendAsync(req,stop).ConfigureAwait(false)){
+    res.EnsureSuccessStatusCode();
+    var data=Json(Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false)));
+    if(Read(data,"code","0")!="0"&&Read(data,"code")!="200")throw new IOException("盘搜接口未返回成功状态");
+    return PanResults(site,term,data);
+   }
+  }
+ }
+ static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
+  var site=src.Site;
+  if(site.DiskType!=null)return await SearchDisk(site,src.Url,page,stop).ConfigureAwait(false);
+  if(site.PanTerm!=src.Url||site.PanUntil<=DateTime.UtcNow){
+   var all=await FetchPan(site,src.Url,stop);
+   stop.ThrowIfCancellationRequested();
+   site.PanHits=all;site.PanTerm=src.Url;site.PanUntil=DateTime.UtcNow.AddMinutes(3);
+  }
+  return site.PanHits.Skip((page-1)*30).Take(30).Select(x=>new Entry{Site=site,FilmId=x.FilmId,Title=x.Title,
+   Detail=x.Detail,Label=x.Label,PanShares=x.PanShares}).ToList();
+ }
+ static async Task CheckPanParser(){
+  var site=new Catalog{Name="盘搜",PanRoot=JPanRoot,Cloud=true,Changeable=false};
+  var merged=new D();
+  string[] hosts={"pan.quark.cn","pan.baidu.com","drive.uc.cn","www.alipan.com"};
+  for(int i=0;i<hosts.Length;i++){
+   string prefix="https://"+hosts[i];
+   var records=new List<D>();
+   for(int n=0;n<35;n++)records.Add(new D{{"note","<em>测试</em>"+n},{"url",prefix+"/s/id"+n},{"password","abcd"}});
+   records.Add(new D{{"note","测试重复"},{"url",prefix+"/s/id0"}});
+   records.Add(new D{{"note","测试伪造"},{"url",prefix+".example.org/s/id"}});
+   records.Add(new D{{"note","测试跳转"},{"url",prefix+"/s/id?redirect=bad"}});
+   merged.Add(panTypes[i],records);
+  }
+  var hits=PanResults(site,"测试",new D{{"merged_by_type",merged}});
+  if(hits.Count!=35||hits.Any(x=>x.PanShares.Length!=4||!x.PanShares[1].ShareLink.EndsWith("?pwd=abcd")))
+   throw new Exception("盘搜校验、分组或去重错误");
+  site.PanHits=hits;site.PanTerm="测试";site.PanUntil=DateTime.UtcNow.AddMinutes(1);
+  var src=new Source{Site=site,Url=site.PanTerm};
+  var first=await PanPage(src,1,CancellationToken.None);
+  var second=await PanPage(src,2,CancellationToken.None);
+  if(first.Count!=30||second.Count!=5||first.Concat(second).Select(x=>x.FilmId).Distinct().Count()!=35)
+   throw new Exception("盘搜缓存分页错误");
+  Log("PASS 盘搜四类域名、提取码、去重和缓存分页");
+ }
+ static async Task<int> ProbePan(string key){
+  if(key!="JPan"&&key!="YpanSo"&&key!="BpanSo")return 1;
+  var site=new Catalog{Name=key,PanRoot=key=="JPan"?JPanRoot:DiskRoot,Cloud=true,Changeable=false,
+   DiskType=key=="JPan"?null:key=="YpanSo"?"QUARK":"BDY"};
+  foreach(var term in new[]{"仙逆","唐"}){
+   var src=new Source{Site=site,Url=term};
+   var hits=await PanPage(src,1,CancellationToken.None);
+   if(hits.Count==0)continue;
+   var links=hits.SelectMany(x=>x.PanShares).ToList();
+   if(links.Any(x=>x.PlayId!=null||x.Url!=null||x.ShareLink==null))return 1;
+   return 10+links.Select(x=>x.Label).Distinct().Count();
+  }
+  return 2;
+ }
+}

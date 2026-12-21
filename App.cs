@@ -31,7 +31,7 @@ public class Entry {
  }}
  public System.Collections.Generic.Dictionary<string,object> NativeRow;
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
- public Entry[] Versions;
+ public Entry[] Versions,PanShares;
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
@@ -42,6 +42,9 @@ public class Entry {
 public class Catalog {
  public string Key, Name, Api, Format, Plugin;
  public bool Searchable=true, Changeable=true, Cloud;
+ public string PanRoot,PanTerm,DiskType;
+ public DateTime PanUntil;
+ public List<Entry> PanHits;
 }
 class Source {
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
@@ -295,6 +298,11 @@ partial class TV {
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
   if(probeRoom)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
+   if(args.Length==2&&args[0]=="--probe-pan"){
+    Environment.ExitCode=1;
+    try{Environment.ExitCode=ProbePan(args[1]).GetAwaiter().GetResult();}catch(Exception){}
+    return;
+   }
    if(args.Length==1&&args[0]=="--probe-phone"){
     try{CheckPhone().GetAwaiter().GetResult();}catch(Exception){Environment.ExitCode=1;}
     return;

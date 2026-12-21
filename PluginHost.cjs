@@ -44,12 +44,11 @@ async function open(name,extension){
 module.exports={open};
 if(require.main===module){
  const name=process.argv[2];
- if(!['dm84','bttwoo','yueting','ypanso','bpanso','szps'].includes(name))process.exit(2);
+ if(!['dm84','bttwoo','yueting'].includes(name))process.exit(2);
  const lines=require('node:readline').createInterface({input:process.stdin});
  lines.on('close',()=>process.exit());
  (async()=>{
-  const extension=name==='szps'?JSON.stringify({siteUrl:'https://so.252035.xyz/'}):'';
-  const pending=open(name,extension);
+  const pending=open(name,'');
   // One small FIFO per process. Never cache expiring playback URLs.
   const cache=new Map();
   let bytes=0;

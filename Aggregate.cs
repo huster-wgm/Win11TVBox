@@ -61,6 +61,7 @@ partial class TV {
   public DateTime Expires;
   public List<Entry> Films;
   public string Summary;
+  public Dictionary<string,List<Entry>> Partial;
  }
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
  System.Threading.CancellationTokenSource subscriptionSearch;
@@ -68,7 +69,8 @@ partial class TV {
   bool cloud=src.Section=="cloud";
   string key=(cloud?"cloud|":"")+p+"|"+src.Url;
   SearchPage cached;
-  if(recent.TryGetValue(key,out cached)&&cached.Expires>DateTime.UtcNow){
+  if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
+  if(cached!=null&&cached.Partial==null){
    list=cached.Films;loading=false;status.Text=cached.Summary+"    ·    本地缓存";
    Find<Button>("next").IsEnabled=list.Count>0;Filter();return;
   }
@@ -84,7 +86,8 @@ partial class TV {
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
-   foreach(var f in rows)f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
+   if(cached==null||!cached.Partial.ContainsKey(provider.Name))
+    foreach(var f in rows)f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
    results[provider.Name]=rows;
    if(rows.Count==0)return;
    // Keep provider preference independent of network completion order.
@@ -96,7 +99,12 @@ partial class TV {
    subscriptionSearch=batch;
    Func<Source,Task> other=async provider=>{
     try{
-     var task=provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
+     List<Entry> prior;
+     if(cached!=null&&cached.Partial.TryGetValue(provider.Name,out prior)){
+      publish(provider,prior);return;
+     }
+     var task=provider.Site!=null&&provider.Site.PanRoot!=null?PanPage(provider,p,batch.Token):
+      provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
      publish(provider,await task);
     }catch(Exception){publish(provider,null);}
    };
@@ -113,7 +121,8 @@ partial class TV {
   if(cloud&&list.Count>0)status.Text+="   ·   查看资源后可复制链接，资源不参与换源";
   if(list.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
-   recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(3),Films=list,Summary=status.Text};
+   recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
+    Films=list,Summary=status.Text,Partial=failed.Count==0?null:results};
   }
   Filter(true);
  }

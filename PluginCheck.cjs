@@ -7,7 +7,7 @@ const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米
 const groups={
  '点播':'jpys jpj newcz jumitv dm84 bttwoo appgz fy',
  '直播或音频':'doubao livegz yueting',
- '网盘或资源':'seedhub szps ypanso bpanso kkss uuss'
+ '网盘或资源':'seedhub szps kkss uuss'
 };
 function decode(p,audio=false){
  const u=new URL(p.url);
@@ -68,6 +68,20 @@ async function probe(s){
     clearTimeout(limit);
     const ok=aggregate?'原生一直播 · 虎牙、斗鱼、哔哩主窗口实播、翻页筛选和返回通过':'原生直播间 · 推荐、分类翻页、搜索和主窗口实播通过';
     resolve(code===0?ok:'直播间检查失败或超时，查看 check.log');
+   });
+  });
+ }
+ if(s.api==='csp_YpanSoGuard'||s.api==='csp_BpanSoGuard'||
+    (s.api==='csp_S_zpsGuard'&&s.ext?.siteUrl==='https://so.252035.xyz/')){
+  const key=s.api==='csp_YpanSoGuard'?'YpanSo':s.api==='csp_BpanSoGuard'?'BpanSo':'JPan';
+  return new Promise(resolve=>{
+   const start=Date.now();
+   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-pan',key],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),38000);
+   child.on('error',()=>resolve('原生盘搜检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve('原生盘搜 · '+(code>=11&&code<=14?'检索及链接校验通过，首页含 '+(code-10)+' 类网盘':code===2?'无匹配分享':'请求失败或超时')+' · '+(Date.now()-start)+'ms');
    });
   });
  }

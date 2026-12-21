@@ -19,17 +19,9 @@ partial class TV {
   return raw;
  }
  static async Task<List<Entry>> ShareRows(Entry film){
+  if(film.Site.PanRoot!=null)return film.PanShares.ToList();
   if(film.Site.Key==SixKey)return await SixDetail(film);
-  var detail=Items(await PluginCall(film.Site,"detail",film.FilmId),"list").FirstOrDefault();
-  var links=new List<Entry>();
-  var seen=new HashSet<string>(StringComparer.Ordinal);
-  foreach(var ep in ParseEpisodes(film,detail)){
-   var url=ShareUrl(ep.PlayId);
-   if(url==null||!seen.Add(url))continue;
-   links.Add(new Entry{Site=film.Site,ShareLink=url,Title=ep.Title,Label=ep.Label,
-    Detail=new Uri(url).Host+(url.Contains("?pwd=")?"   ·   含提取码":"")});
-  }
-  return links;
+  return new List<Entry>();
  }
  async Task OpenShare(Entry entry,int id,int v){
   if(entry.ShareLink!=null){
@@ -47,14 +39,32 @@ partial class TV {
    status.Text="点击复制资源链接。链接有效期和访问权限由资源提供方决定。";
   }catch(Exception ex){if(id==playing&&v==version)status.Text=ex.Message;}
  }
+ async Task CheckSearchRetry(){
+  var original=cloudSites;
+  const string term="盘搜重试样例",key="cloud|1|"+term;
+  var a=new Catalog{Name="甲",PanRoot=JPanRoot,Cloud=true};
+  var b=new Catalog{Name="乙",PanRoot=JPanRoot,Cloud=true,PanTerm=term,PanUntil=DateTime.UtcNow.AddMinutes(1),
+   PanHits=new List<Entry>{new Entry{Site=null,Title=term,FilmId="2",Detail="新增"}}};
+  var prior=new Entry{Site=a,Title=term,FilmId="1",Detail="甲  ·  保留"};
+  recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(1),
+   Partial=new Dictionary<string,List<Entry>>{{a.Name,new List<Entry>{prior}}}};
+  try{
+   cloudSites=new[]{a,b};sub=new Source{Category="all",Url=term,Section="cloud"};
+   await SearchAll(sub,1,++version);
+   if(list.Count!=2||list[0]!=prior||prior.Detail!="甲  ·  保留"||list[1].Site!=b||recent[key].Partial!=null)
+    throw new Exception("搜索重试异常");
+   Log("PASS 搜索重试保留已返回结果，补齐缺失来源");
+  }finally{cloudSites=original;recent.Remove(key);sub=null;}
+ }
  async Task CheckCloud(){
+  await CheckPanParser();await CheckSearchRetry();
   if(ShareUrl("mmshare://https://pan.baidu.com.example.org/s/test")!=null||
      ShareUrl("mmshare://file:///example")!=null||
      ShareUrl("mmshare://https://pan.baidu.com/s/example?pwd=1234")==null)
    throw new Exception("分享链接校验失败");
-  if(cloudSites.Count(x=>x.Plugin!=null)!=3||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
+  if(!cloudSites.Any(x=>x.PanRoot==JPanRoot&&x.Plugin==null&&!x.Changeable)||cloudSites.Any(x=>x.Plugin!=null||x.Changeable)||cloudSites.Count(x=>x.DiskType!=null)!=2||Providers("仙逆",false).Any(s=>s.Site!=null&&s.Site.Cloud))
    throw new Exception("网盘搜索范围错误");
-  var pending=cloudSites.Where(x=>x.Plugin!=null).ToList();
+  var pending=cloudSites.Where(x=>x.PanRoot!=null).ToList();
   foreach(string word in new[]{"仙逆","唐"}){
    sub=new Source{Name=word,Url=word,Category="all",Section="cloud"};
    page=1;loading=true;
@@ -63,6 +73,12 @@ partial class TV {
    foreach(var site in pending.ToArray()){
     var hits=list.Where(x=>x.Site==site).ToList();
     Log(site.Name+" 检索 "+hits.Count+" 项");
+    if(site.PanHits!=null&&site.PanTerm==word&&site.PanHits.Count>30){
+     var cached=site.PanHits;
+     var next=await PanPage(new Source{Site=site,Url=word},2,System.Threading.CancellationToken.None);
+     if(site.PanHits!=cached||next.Count==0||hits.Any(x=>next.Any(y=>y.FilmId==x.FilmId)))throw new Exception("重复页或未使用缓存");
+     Log("PASS "+site.Name+" 第二页 "+next.Count+" 项，缓存共 "+cached.Count+" 项，"+cached.SelectMany(x=>x.PanShares).Select(x=>x.Label).Distinct().Count()+" 类网盘");
+    }
     var saved=list;
     int index=0;
     foreach(var film in hits.Take(5)){

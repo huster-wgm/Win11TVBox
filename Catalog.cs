@@ -18,7 +18,7 @@ partial class TV {
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
   cloudSites=plan.Plugins.Concat(plan.Resources).Where(x=>x.Cloud&&x.Searchable).ToArray();
-  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Resources).Concat(plan.Feeds))
+  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Resources.Where(x=>x.PanRoot==null)).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){

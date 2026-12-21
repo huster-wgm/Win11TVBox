@@ -12,7 +12,6 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  // Only profiles validated with native playback enter Providers().
  static readonly Dictionary<string,string> profiles=new Dictionary<string,string>{
-  {"csp_YpanSoGuard","YpanSo"},{"csp_BpanSoGuard","BpanSo"},
   {"csp_YueTingGuard","有声小说"},{"csp_BttwooGuard","比特"},{"csp_Dm84Guard","巴士动漫"}
  };
  static readonly Dictionary<string,PluginSession> sessions=new Dictionary<string,PluginSession>();
