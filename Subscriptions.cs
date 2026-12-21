@@ -15,7 +15,7 @@ partial class TV {
   {"光影","csp_T4Guard"},{"热播","csp_AppTTGuard"},{"奶酪","csp_T4Guard"},
   {"韩剧","csp_HanquanGuard"},{"糯米","csp_NmyswvGuard"}
  };
- async Task CheckImport(){
+ async Task CheckImport(bool fallback=false){
   var conf=Json(CachedText(FileKey(configUrl),1440)??await FetchConfig(configUrl));
   var rows=Items(conf,"sites").ToList();
   var actual=Scan(configUrl,rows);
@@ -49,6 +49,19 @@ partial class TV {
     Log(Origin(film)+" 分集 "+list.Count);
    }
    list=await ReadFilm(matches[0]);
+   if(fallback){
+    matches[1].Site.Changeable=true;
+    var first=list.First();
+    first.PlayId="forced-failure";
+    list=new List<Entry>{first};
+    var deck=new Deck(this,first,true);
+    try{
+     await deck.Start(true,true);
+     if(deck.Actual!=Origin(matches[1]))throw new Exception("未切换到第二个标准接口");
+     Log("PASS 标准接口 心诉 "+first.Title+" 测试甲 -> "+deck.Actual);
+    }finally{deck.Close();}
+    return;
+   }
    await Watch(list.First(),true);
    Log("PASS 通用接口导入及实播");
   }finally{sources=original;}
@@ -196,8 +209,8 @@ partial class TV {
  static bool FeedMedia(string url){
   return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
  }
- static async Task<List<Entry>> FeedEpisodes(Entry film){
-  var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId));
+ static async Task<List<Entry>> FeedEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
+  var data=await QueryFeed(film.Site,"ac="+(film.Site.Format=="0"?"videolist":"detail")+"&ids="+Uri.EscapeDataString(film.FilmId),stop);
   var row=Items(data,"list").FirstOrDefault(x=>Read(x,"vod_id")==film.FilmId);
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
   return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();

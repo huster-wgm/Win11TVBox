@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -126,8 +127,8 @@ partial class TV {
   }
   Filter(true);
  }
- async Task<List<Entry>> ReadFilm(Entry film){
-  var data=film.Site!=null?await NativeEpisodes(film):await LibPage(film.LibPath,film);
+ async Task<List<Entry>> ReadFilm(Entry film,CancellationToken stop=default(CancellationToken)){
+  var data=film.Site!=null?await NativeEpisodes(film,stop):await LibPage(film.LibPath,film);
   if(data.Count==0)throw new Exception("没有可用分集");
   foreach(var g in data.GroupBy(e=>e.Label)){
    int n=g.Count();
@@ -135,28 +136,60 @@ partial class TV {
   }
   return data;
  }
- async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel){
-  var results=await Load(src,1);
+ async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
+  var results=known!=null?new List<Entry>{known}:src.Site!=null?await NativePage(src,1,stop):await Load(src,1);
   var hits=results.Where(f=>Canon(f.Title)==Canon(title)&&SameYear(year,f.Year)).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){
    if(cancel())throw new OperationCanceledException();
-   var a=await ReadFilm(f);
+   var a=await ReadFilm(f,stop);
    if(Canon(a[0].Series)==Canon(title)&&SameYear(year,a[0].Year))matches.Add(a);
   }
   return matches.Count==1?matches[0]:null;
+ }
+ // Probe metadata concurrently on the UI context. Only one candidate may own the player.
+ static async Task<bool> ProbeRoutes(IEnumerable<Func<CancellationToken,Task<List<Entry>>>> requests,Func<List<Entry>,Task<bool>> accept,Func<bool> cancel){
+  using(var batch=new CancellationTokenSource()){
+   var token=batch.Token;
+   var pending=new List<Task<List<Entry>>>();
+   var jobs=new Queue<Func<CancellationToken,Task<List<Entry>>>>(requests);
+   Func<Func<CancellationToken,Task<List<Entry>>>,Task<List<Entry>>> probe=async job=>{
+    try{return await job(token);}catch(Exception){return null;}
+   };
+   try{
+    while(jobs.Count>0||pending.Count>0){
+     if(cancel())throw new OperationCanceledException();
+     while(jobs.Count>0&&pending.Count<4&&!pending.Any(t=>t.IsCompleted))pending.Add(probe(jobs.Dequeue()));
+     var ready=Task.WhenAny(pending);
+     while(!ready.IsCompleted){
+      await Task.WhenAny(ready,Task.Delay(150));
+      if(cancel())throw new OperationCanceledException();
+     }
+     var done=await ready;
+     pending.Remove(done);
+     var rows=await done;
+     if(rows!=null&&await accept(rows))return true;
+    }
+    return false;
+   }finally{batch.Cancel();}
+  }
+ }
+ Task<bool> Alternatives(Entry original,string title,Entry[] grouped,Func<bool> cancel,Func<List<Entry>,Task<bool>> accept){
+  var plans=Providers(title,false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
+   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&Canon(f.Title)==Canon(title)&&SameYear(original.Year,f.Year))
+  }).OrderByDescending(x=>x.Known!=null).ToArray();
+  return ProbeRoutes(plans.Select(x=>new Func<CancellationToken,Task<List<Entry>>>(stop=>
+   Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop))),accept,cancel);
  }
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
   catch(Exception){
    if(!autoSwitch||cancel()||Listening(film.Site))throw;
   }
-  foreach(var s in Providers(film.Title,false).Where(x=>x.Name!=Origin(film)).ToArray()){
-   if(cancel())throw new OperationCanceledException();
-   status.Text="原来源暂无分集，正在查询 "+s.Name;
-   try{var result=await Equivalent(s,film.Title,film.Year,cancel);if(result!=null)return result;}catch(Exception){}
-  }
+  status.Text="原来源暂无分集，正在并行查找其他来源…";
+  List<Entry> found=null;
+  if(await Alternatives(film,film.Title,film.Versions,cancel,rows=>{found=rows;return Task.FromResult(true);}))return found;
   throw new Exception("没有找到匹配的分集，请手动选择其他影片。");
  }
  async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue){
@@ -178,17 +211,60 @@ partial class TV {
   foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?e.Label=="LIVE"&&Canon(first.Title)==Canon(e.Title):MatchEpisode(first,e))).Take(4)){
    if(await attempt(alt)){changeQueue(local);return alt;}
   }
-  if(first.Label!="LIVE")foreach(var s in Providers(first.Series,false).Where(x=>x.Name!=Origin(first)).ToArray()){
-   if(cancel())throw new OperationCanceledException();
-   status.Text="正在查找同名分集   ·   "+s.Name;
-   List<Entry> data;
-   try{data=await Equivalent(s,first.Series,first.Year,cancel);}catch(Exception){continue;}
-   if(data==null)continue;
-   foreach(var ep in data.Where(x=>MatchEpisode(first,x)).Take(3)){
-    if(await attempt(ep)){changeQueue(data.ToArray());return ep;}
-   }
+  if(first.Label!="LIVE"){
+   status.Text="正在并行查找同名分集…";
+   Entry selected=null;
+   await Alternatives(first,first.Series,parent!=null?versions:null,cancel,async data=>{
+    foreach(var ep in data.Where(x=>MatchEpisode(first,x)).Take(3)){
+     if(await attempt(ep)){changeQueue(data.ToArray());selected=ep;return true;}
+    }
+    return false;
+   });
+   if(selected!=null)return selected;
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
+ }
+ async Task CheckProbes(){
+  int started=0,accepted=0;
+  var fifth=new TaskCompletionSource<bool>();
+  var gates=Enumerable.Range(0,6).Select(_=>new TaskCompletionSource<List<Entry>>()).ToArray();
+  var jobs=gates.Select(g=>new Func<CancellationToken,Task<List<Entry>>>(token=>{
+   token.Register(()=>g.TrySetCanceled());if(++started==5)fifth.SetResult(true);return g.Task;
+  })).ToArray();
+  var run=ProbeRoutes(jobs,rows=>Task.FromResult(++accepted==2),()=>false);
+  if(started!=4)throw new Exception("未限制并发");
+  gates[2].SetResult(new List<Entry>());
+  await Task.WhenAny(fifth.Task,Task.Delay(2000));
+  if(started!=5||accepted!=1)throw new Exception("未补充备用来源");
+  gates[4].SetResult(new List<Entry>());
+  if(await Task.WhenAny(run,Task.Delay(1000))!=run||!await run||!gates[0].Task.IsCanceled||started!=5)
+   throw new Exception("慢源阻塞换源或成功后未停止");
+  bool cancel=false;
+  var pending=ProbeRoutes(jobs.Skip(5),rows=>{accepted++;return Task.FromResult(true);},()=>cancel);
+  cancel=true;
+  try{await pending;throw new Exception("取消未生效");}catch(OperationCanceledException){}
+  if(accepted!=2||!gates[5].Task.IsCanceled)throw new Exception("取消后仍在换源");
+  Log("PASS 4 路并发、慢源未返回时完成切换、失败补位、成功及返回后取消");
+  var original=sources;var oldParent=parent;var oldVersions=versions;bool saved=autoSwitch;
+  try{
+   autoSwitch=true;
+   var site=new Catalog{Name="本地样例",Key="test"};
+   sources=new List<Source>{new Source{Name=site.Name,Site=site,Category="catalog"}};
+   var backup=new Entry{Site=site,Title="换源样例",Year="2025",FilmId="gy:1",NativeRow=new Dictionary<string,object>{
+    {"vod_name","换源样例"},{"vod_year","2025"},{"vod_play_url","01$https://example.org/1.m3u8#02$https://example.org/2.m3u8"}}};
+   var failed=new Entry{Site=new Catalog{Name="失败样例",Key="test"},Title=backup.Title,Year=backup.Year,FilmId="invalid",Versions=new[]{backup}};
+   var eps=await OpenFilm(failed,()=>false);
+   if(eps.Count!=2||eps[0].Site!=site)throw new Exception("分集未复用聚合条目");
+   parent=new List<Entry>{failed};versions=failed.Versions;
+   var first=new Entry{Site=failed.Site,Series=failed.Title,Year=failed.Year,Title="第2集"};
+   Entry[] queue=null;
+   var active=await TryRoutes(first,new[]{first},e=>{
+    if(e==first)throw new Exception("forced");
+    return Task.FromResult(true);
+   },()=>false,true,q=>queue=q);
+   if(active.Site!=site||active.Title!="02"||queue==null||queue.Length!=2)throw new Exception("备用集数或播放列表错误");
+   Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
+  }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}
  }
  async Task CheckPair(bool plugins=false){
   string title=plugins?"仙逆":"爱情来了2026";

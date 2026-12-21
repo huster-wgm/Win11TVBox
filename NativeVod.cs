@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using D=System.Collections.Generic.Dictionary<string,object>;
@@ -9,22 +10,22 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  // The two public Rebo lines have independent catalogues and numeric IDs.
  // Never pass one catalogue's ID to another, even for an identical title.
- static async Task<D> Feed(string line,string query){
+ static async Task<D> Feed(string line,string query,CancellationToken stop=default(CancellationToken)){
   string host=line=="hj"?"api.yzzy-api.com":line=="nl"?"api.dyttcj.com":line=="gy"?"bfzyapi.com":line=="lz"?"cj.lziapi.com":line=="ff"?"api.ffzyapi.com":null;
   if(host==null)throw new Exception("未知线路");
-  var bytes=await Get("https://"+host+(line=="hj"?"/inc/apijson.php?":"/api.php/provide/vod/?")+query,"Mozilla/5.0").ConfigureAwait(false);
+  var bytes=await Get("https://"+host+(line=="hj"?"/inc/apijson.php?":"/api.php/provide/vod/?")+query,"Mozilla/5.0",stop).ConfigureAwait(false);
   var data=Json(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
   if(!data.ContainsKey("list"))throw new Exception("片库未返回列表");
   return data;
  }
- static async Task<D> OptionalFeed(string line,string query){
-  try{return await Feed(line,query);}catch(Exception ex){if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
+ static async Task<D> OptionalFeed(string line,string query,CancellationToken stop=default(CancellationToken)){
+  try{return await Feed(line,query,stop);}catch(Exception ex){stop.ThrowIfCancellationRequested();if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
- async Task<List<Entry>> NativePage(Source src,int page){
+ async Task<List<Entry>> NativePage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   if(Listening(src.Site))return await ListenPage(src,page);
   if(IsWebVod(src.Site))return await WebPage(src,page);
   if(src.Site.Key==SixKey)return await SixPage(src,page);
-  if(src.Site.Api!=null)return await FeedPage(src,page);
+  if(src.Site.Api!=null)return await FeedPage(src,page,stop);
   if(src.Site.Key=="糯米")return await NuomiPage(src,page);
   var site=src.Site;
   bool search=src.Category=="catalogSearch",home=src.Category=="catalog";
@@ -34,8 +35,8 @@ partial class TV {
   if(search)q+="&wd="+Uri.EscapeDataString(src.Url);
   if(line=="hj"&&home)q+="&t=14";
   var categories=home&&line!="hj"?OptionalFeed(line,"ac=list&"+q):null;
-  var other=search&&line=="ff"?OptionalFeed("lz","ac=detail&"+q):null;
-  var primary=OptionalFeed(line,"ac=detail&"+q);
+  var other=search&&line=="ff"?OptionalFeed("lz","ac=detail&"+q,stop):null;
+  var primary=OptionalFeed(line,"ac=detail&"+q,stop);
   D data=null;
   if(other!=null){
    // Prefer ff for playback but let lz supply the catalogue if ff is slow or empty.
@@ -75,16 +76,16 @@ partial class TV {
  static bool Hls(string url){
   return Media(url)&&new Uri(url).AbsolutePath.EndsWith(".m3u8",StringComparison.OrdinalIgnoreCase);
  }
- async Task<List<Entry>> NativeEpisodes(Entry film){
+ async Task<List<Entry>> NativeEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   if(Listening(film.Site))return await ListenEpisodes(film);
   if(IsWebVod(film.Site))return await WebEpisodes(film);
-  if(film.Site.Api!=null)return await FeedEpisodes(film);
+  if(film.Site.Api!=null)return await FeedEpisodes(film,stop);
   if(film.Site.Key=="糯米")return await NuomiEpisodes(film);
   var id=Regex.Match(film.FilmId??"",@"^(gy|nl|hj|ff|lz):([0-9]+)$");
   if(!id.Success)throw new Exception("影片编号错误");
   string line=id.Groups[1].Value,number=id.Groups[2].Value;
   var row=film.NativeRow;
-  if(row==null)row=Items(await Feed(line,"ac=detail&ids="+number),"list").FirstOrDefault(x=>Read(x,"vod_id")==number);
+  if(row==null)row=Items(await Feed(line,"ac=detail&ids="+number,stop),"list").FirstOrDefault(x=>Read(x,"vod_id")==number);
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new Exception("片库详情不匹配");
   var entries=ParseEpisodes(film,row).Where(x=>Hls(x.PlayId)).ToList();
   foreach(var ep in entries)ep.Label=line=="hj"?"云播资源":line=="gy"||line=="nl"?"专线":line;

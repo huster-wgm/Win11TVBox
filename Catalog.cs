@@ -60,12 +60,13 @@ partial class TV {
     if(name=="豆瓣片单"){await CheckDiscovery();continue;}
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}
-    if(name=="批量"){await CheckImport();continue;}
+    if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="配置"){await CheckSettings();continue;}
     if(name=="导航"){await CheckNavigation();continue;}
     if(name=="糯米换源"){await CheckNuomi();continue;}
     if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
+    if(name=="并行换源"){await CheckProbes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="新6V"){await CheckSix();continue;}
