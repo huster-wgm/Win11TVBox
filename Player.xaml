@@ -74,5 +74,29 @@
    <ListBox Name="episodes" DisplayMemberPath="Title" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
   </DockPanel>
  </Border>
- <Grid Name="mediaHost"><host:WindowsFormsHost Name="surface" Focusable="False"/></Grid>
+ <Grid Name="mediaHost">
+  <host:WindowsFormsHost Name="surface" Focusable="False"/>
+  <Grid Name="musicPanel" Visibility="Collapsed" ClipToBounds="True">
+   <Grid.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+     <GradientStop Color="#172E40" Offset="0"/><GradientStop Color="#101A29" Offset=".54"/><GradientStop Color="#13101D" Offset="1"/>
+    </LinearGradientBrush>
+   </Grid.Background>
+   <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="36">
+    <Grid Width="850" Height="340">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="340"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Background="#243E53" CornerRadius="16">
+      <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe Fluent Icons" FontSize="94" Foreground="#89CFFF" Text="&#xE8D6;"/>
+     </Border>
+     <Border CornerRadius="16"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="46,0,0,0">
+      <TextBlock Foreground="#8CCEFF" FontSize="16" FontWeight="SemiBold" Text="一听音乐网   /   在线试听"/>
+      <TextBlock Name="songTitle" FontSize="33" Foreground="#FFFFFF" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="142" Margin="0,18,0,0"/>
+      <TextBlock Name="songArtist" FontSize="22" Foreground="#D5E4F3" TextTrimming="CharacterEllipsis" Margin="0,12,0,0"/>
+      <TextBlock Name="songAlbum" FontSize="16" Foreground="#9DAFC4" TextTrimming="CharacterEllipsis" Margin="0,24,0,0"/>
+     </StackPanel>
+    </Grid>
+   </Viewbox>
+  </Grid>
+ </Grid>
 </DockPanel>

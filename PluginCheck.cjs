@@ -96,13 +96,15 @@ async function probe(s){
    });
   });
  }
- if(s.api==='csp_YueTingGuard'){
+ const music=['csp_Music','csp_MusicGuard'].includes(s.api);
+ if(music||s.api==='csp_YueTingGuard'){
   return new Promise(resolve=>{
-   const child=spawn(client,['--probe-listen'],{windowsHide:true,stdio:'ignore'});
+   const child=spawn(client,[music?'--probe-music':'--probe-listen'],{windowsHide:true,stdio:'ignore'});
    const limit=setTimeout(()=>child.kill(),160000);
-   child.on('error',()=>resolve('听书检查未启动'));
+   child.on('error',()=>resolve(music?'音乐检查未启动':'听书检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
+    if(music)return resolve(code===0?'公开替代 · 一听音乐网，专辑、曲风、筛选、主窗口试听、换曲和返回通过':'音乐检查未通过，查看 check.log');
     resolve(code===0?'原生听书 · 最新、翻页、评书、第 51 集主窗口实播和播放控制通过':'听书检查失败或超时，查看 check.log');
    });
   });

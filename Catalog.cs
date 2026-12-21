@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(Music(site))return MusicHint;
   if(Wasu(site))return WasuHint;
   if(Jianpian(site))return "荐片  ·  选择节目和线路，仅显示可直接播放的 HLS 分集";
   if(IsMdd(site))return MddHint;
@@ -24,7 +25,7 @@ partial class TV {
   manualShare=plan.Resources.FirstOrDefault(x=>ManualShare(x)&&x.Searchable);
   cloudSites=plan.Resources.Where(x=>x.Cloud&&x.Searchable&&!ManualShare(x)).ToArray();
   foreach(var site in builtins.Concat(plan.Resources.Where(x=>x.PanRoot==null&&!IsDiscovery(x)&&!Lessons(x))).Concat(plan.Feeds))
-   sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=IsMdd(site)?"精选":"推荐",Category="catalog"});
+   sources.Insert(index++,new Source{Site=site,Name=site.Name,Section=Music(site)?"专辑":IsMdd(site)?"精选":"推荐",Category="catalog"});
   if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted"});
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
   foreach(var site in plan.Resources.Where(IsDiscovery))sources.InsertRange(1,DiscoverSections(site).OrderBy(x=>x.Section=="热门电影"?0:x.Section=="热门剧集"?1:x.Section=="综艺"?2:3));
@@ -66,6 +67,7 @@ partial class TV {
     if(name=="我的云盘"){await CheckDrive();continue;}
     if(name=="荐片换源"){await CheckJp();continue;}
     if(name=="华数换源"){await CheckWasuRoute();continue;}
+    if(name=="音乐"){await CheckMusic();continue;}
     if(name=="华数"){await CheckWasu();continue;}
     if(name=="粤迷"){await CheckMdd();continue;}
     if(name=="厂长片目"){await CheckCz();continue;}

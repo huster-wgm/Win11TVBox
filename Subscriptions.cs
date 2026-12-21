@@ -184,6 +184,11 @@ partial class TV {
     plan.Notices++;
     reason="订阅提示 · 不参与播放";
    }
+   else if(type=="3"&&(api=="csp_MusicGuard"||api=="csp_Music")&&ConfigName(address)=="饭太硬"){
+    if(used.Add("易听 · 音乐"))plan.Resources.Add(new Catalog{Key="1ting",Name="易听 · 音乐",Searchable=false,Changeable=false});
+    plan.Alternatives++;
+    reason="公开替代 · 一听音乐网专辑和曲风试听";
+   }
    else if(type=="3"&&(api=="csp_HuashuGuard"||api=="csp_Huashu")&&ConfigName(address)=="饭太硬"){
     if(used.Add("花生 · 华数"))plan.Resources.Add(new Catalog{Key="wasu",Name="花生 · 华数",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
     plan.Alternatives++;

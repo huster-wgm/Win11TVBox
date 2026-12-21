@@ -185,7 +185,7 @@ partial class TV {
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
   catch(Exception){
-   if(!autoSwitch||cancel()||IsMdd(film.Site)||Listening(film.Site))throw;
+   if(!autoSwitch||cancel()||IsMdd(film.Site)||Listening(film.Site)||Music(film.Site))throw;
   }
   status.Text="原来源暂无分集，正在并行查找其他来源…";
   List<Entry> found=null;

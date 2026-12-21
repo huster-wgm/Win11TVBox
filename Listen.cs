@@ -12,7 +12,7 @@ partial class TV {
  const string ListenRoot="https://tingyoufm.com",ListenKey="tingyou";
  static readonly string[] ListenCategories={"热门","推荐","连载","评书"};
  static bool Listening(Catalog site){return site!=null&&site.Key==ListenKey;}
- static async Task<D> ListenWait(SiteParser view,string expression,Func<bool> cancelled){
+ static async Task<D> ListenWait(SiteParser view,string expression,Func<bool> cancelled,string provider="听友 FM"){
   for(int tick=0;tick<75;tick++){
    if(view.closed||cancelled())throw new OperationCanceledException();
    var result=await view.web.ExecuteScriptAsync("(()=>{"+expression+"})()");
@@ -23,7 +23,7 @@ partial class TV {
    }
    await Task.Delay(240);
   }
-  throw new IOException("听友 FM 响应超时，请重试。");
+  throw new IOException(provider+" 响应超时，请重试。");
  }
  static async Task<D> ListenList(SiteParser view,string category,int page,string title,string credit,Func<bool> cancelled){
   await view.Start(ListenRoot);
@@ -180,7 +180,7 @@ partial class TV {
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
        if(!changing&&current+1<queue.Length){current++;await Next();}
-       else clock.Text="播放结束";
+       else{clock.Text="播放结束";if(Music(queue[current].Site))player.Close();}
        return;
       }
       if(!initialized){

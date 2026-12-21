@@ -27,7 +27,7 @@ partial class TV {
  readonly Brush selected=new SolidColorBrush(Color.FromRgb(45,61,79)),clear=Brushes.Transparent;
  bool loading,compact,wall;
  string line;
- bool EpisodeGrid{get{return parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null);}}
+ bool EpisodeGrid{get{return !InMusic&&parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null);}}
  // Navigation contains one row per provider. Its sections carry the actual request.
  List<Source> VodNavigation(){
   return sources.Where(x=>x.Category!=null).GroupBy(x=>x.Name).Select(g=>g.First()).ToList();
@@ -91,7 +91,7 @@ partial class TV {
   double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms?225:180))));
   rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
-  rows.Resources["ArtHeight"]=Math.Floor((width-14)*1.39);
+  rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
  }
  void Shortcuts(){
   var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
@@ -149,7 +149,7 @@ partial class TV {
    SearchTabs(strip);return;
   }
   if(parent!=null||sub!=null||sections.Count<2){
-   strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":"选择分集"):sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   strip.Children.Add(new TextBlock{Text=parent!=null?(CloudResults?"资源链接":InMusic?"专辑曲目":"选择分集"):sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
   // Keep the selected category visible even when it came from the overflow menu.
@@ -193,8 +193,8 @@ partial class TV {
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
-  bool canSearch=InDrive||InLessons?false:InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = InLessons?"筛选当前课程":InDrive?"筛选当前目录":InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?(sub!=null&&sub.Section==UcSection?"优汐明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  bool canSearch=InDrive||InLessons||InMusic?false:InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  string hint = InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive?"筛选当前目录":InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?(sub!=null&&sub.Section==UcSection?"优汐明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;

@@ -65,13 +65,13 @@ partial class TV {
  void Adjust(){
   Find<Button>("back").Visibility=(sub!=null||parent!=null||InDrive&&driveFolder!=driveRoot)?Visibility.Visible:Visibility.Collapsed;
   var current=sub??section;
-  bool paged=!InDrive&&!InIndex&&current!=null&&current.Url!=GuideRoot&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site)||IsMdd(current.Site)||Wasu(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
+  bool paged=!InMusic&&!InDrive&&!InIndex&&current!=null&&current.Url!=GuideRoot&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Listening(current.Site)||IsMdd(current.Site)||Wasu(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
   Find<StackPanel>("pager").Visibility=parent==null&&paged?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){
   if(InDrive){DriveUp();return;}
   if(parent==null){if(RestoreShelf())return;sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=CloudResults?"选择节目查看资源链接":"选择节目查看分集";
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
  }
 }

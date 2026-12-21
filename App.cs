@@ -44,7 +44,7 @@ public class Entry {
  public string ShareLink,IndexId;
  internal string LocalFile,FolderPath;
  public bool Single;
- public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key=="mdd-preview"?(FilmId!=null?"试看选集  ›":"▶  试看"):FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
+ public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key=="1ting"?(FilmId!=null?"查看曲目  ›":"▶  试听"):Site!=null&&Site.Key=="mdd-preview"?(FilmId!=null?"试看选集  ›":"▶  试看"):FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
@@ -186,7 +186,7 @@ partial class TV {
   if(src.Category=="all"&&src.Section==UcSection){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   bool homePage=src.Category=="catalog";
-  if(homePage&&!bypassHome&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site)){
+  if(homePage&&!bypassHome&&!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site)){
    var snapshot=CachedHome(src.Site);
    if(snapshot!=null){
     loading=false;list=snapshot;ReadSections(src);
@@ -196,8 +196,8 @@ partial class TV {
    }
   }
   bypassHome=false;
-  status.Text=IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
-  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);if(!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:data.Count>0;
+  status.Text=Music(src.Site)?"正在读取一听音乐网…":IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
+  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);if(!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:data.Count>0;
    status.Text=Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
@@ -210,7 +210,7 @@ partial class TV {
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
   if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
-   status.Text="正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
+   status.Text=InMusic?"正在读取专辑…":"正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=e.Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=InMusic?"选择歌曲试听   ·   输入歌名筛选当前专辑":Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
   }
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
@@ -310,7 +310,8 @@ partial class TV {
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
   bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
-  bool probeAudio=args.Length==1&&args[0]=="--probe-listen";
+  bool probeMusic=args.Length==1&&args[0]=="--probe-music";
+  bool probeAudio=probeMusic||args.Length==1&&args[0]=="--probe-listen";
   bool probeLessons=args.Length==1&&args[0]=="--probe-lessons";
   bool probeWasu=args.Length==1&&args[0]=="--probe-wasu";
   bool probeMdd=args.Length==1&&args[0]=="--probe-mdd";
@@ -334,7 +335,7 @@ partial class TV {
     if(probeShelf||probeRoom||probeVod||probeAudio){
      try{
       await tv.Config();
-      if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
+      if(probeWasu)await tv.CheckWasu();else if(probeMdd)await tv.CheckMdd();else if(probeDrive)await tv.CheckDrive();else if(probeIndex)await tv.CheckCz();else if(probeLessons)await tv.CheckLessons();else if(probeShelf)await tv.CheckDiscovery();else if(probeRoom)await tv.CheckRooms(args[1]);else if(probeMusic)await tv.CheckMusic();else if(probeAudio)await tv.CheckListen();else await tv.ProbeWebVod(args[1]);
       Environment.ExitCode=0;
      }
      catch(Exception ex){Log(ex.Message);}

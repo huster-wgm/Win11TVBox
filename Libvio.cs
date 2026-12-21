@@ -41,7 +41,7 @@ partial class TV {
    host.Children.Remove(web);web.Dispose();
   }
   public async Task Start(string origin=lib){
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":"Douyu"));
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==MusicRoot?"Music":origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":"Douyu"));
    if(closed)throw new OperationCanceledException();
    await web.EnsureCoreWebView2Async(env);
    if(closed)throw new OperationCanceledException();

@@ -42,7 +42,7 @@ partial class TV {
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
-   if(Lessons(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
+   if(Lessons(ep.Site)||Music(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
@@ -120,7 +120,7 @@ partial class TV {
   }
   void Send(params object[] cmd){
    if(preview!=null){if(!preview.closed)previewCommands.Add(cmd);return;}
-   if(bookPlayer!=null){audioCommands.Add(cmd);return;}
+   if(bookPlayer!=null){if(!bookPlayer.closed)audioCommands.Add(cmd);return;}
    if(engine==null)return;
    try{engine.Send(cmd);}
    catch(InvalidOperationException ex){
@@ -188,7 +188,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed,tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed,tv.autoSwitch&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -233,8 +233,19 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep,string roomUrl=null){
    bool test=testingDeck;int run=++generation;Stop();
-   audioOnly=Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
-   if(audioOnly){
+   audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
+   var music=Get<Grid>("musicPanel");
+   music.Visibility=Music(ep.Site)?Visibility.Visible:Visibility.Collapsed;
+   Get<WindowsFormsHost>("surface").Visibility=Music(ep.Site)?Visibility.Collapsed:Visibility.Visible;
+   if(Music(ep.Site)){
+    music.DataContext=ep;
+    var titleText=ep.Title;
+    if(!String.IsNullOrEmpty(ep.ListenCredit)&&titleText.EndsWith(" - "+ep.ListenCredit))
+     titleText=titleText.Substring(0,titleText.Length-ep.ListenCredit.Length-3);
+    Get<TextBlock>("songTitle").Text=titleText;
+    Get<TextBlock>("songArtist").Text=ep.ListenCredit;
+    Get<TextBlock>("songAlbum").Text=ep.Series;
+   }else if(audioOnly){
     if(panel.Controls.Count==0)panel.Controls.Add(new System.Windows.Forms.Label{
      Dock=System.Windows.Forms.DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
      ForeColor=System.Drawing.Color.White,Font=new System.Drawing.Font("Microsoft YaHei UI",16),UseMnemonic=false});
@@ -242,27 +253,29 @@ partial class TV {
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
    Get<TextBlock>("sourceName").Text=Origin(ep);
-   var title=String.IsNullOrWhiteSpace(ep.Series)?ep.Title:ep.Series+"   "+ep.Title;
+   var title=Music(ep.Site)||String.IsNullOrWhiteSpace(ep.Series)?ep.Title:ep.Series+"   "+ep.Title;
    Get<TextBlock>("nowPlaying").Text=title;
    win.Title=title+"   ·   WinTVBox";
-   Get<TextBlock>("trackTitle").Text=ep.Series==""?ep.Title:ep.Series+"   "+ep.Title;
-   Get<TextBlock>("trackInfo").Text=ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
+   Get<TextBlock>("trackTitle").Text=Music(ep.Site)?Get<TextBlock>("songTitle").Text:title;
+   Get<TextBlock>("trackInfo").Text=Music(ep.Site)?ep.Detail:ep.Series==""?ep.Detail:Origin(ep)+"   ·   "+ep.Label;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
    if(IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
-   if(Listening(ep.Site)){
+   if(Listening(ep.Site)||Music(ep.Site)){
     bookPlayer=new SiteParser(tv);
-    await StartListening(bookPlayer,ep,()=>closed||generation!=run);
+    string name=Music(ep.Site)?"一听音乐网":"听友 FM";
+    if(Music(ep.Site))await StartMusic(bookPlayer,ep,()=>closed||generation!=run);
+    else await StartListening(bookPlayer,ep,()=>closed||generation!=run);
     if(closed||run!=generation)return;
     opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     var audio=opened.Task;
     var monitor=ReadAudio(bookPlayer,run);
     await Task.WhenAny(audio,monitor,Task.Delay(20000));
     if(closed||run!=generation)return;
-    if(!audio.IsCompleted)throw new Exception("听友 FM 音频加载超时");
+    if(!audio.IsCompleted)throw new Exception(name+" 音频加载超时");
     await audio;
-    if(test)Log("听友 FM 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
+    if(test)Log(name+" 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
    string url=ep.LocalFile!=null?ep.LocalFile:roomUrl!=null?roomUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
@@ -281,20 +294,25 @@ partial class TV {
    if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
     AssertEmbedded();
+    if(Music(ep.Site)){
+     if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
+     Capture(win,"music-player.png");
+    }
     ShowQueue();await Task.Delay(180);
     if(Lessons(ep.Site)&&episodes.Items.Count!=tv.rows.Items.Count)throw new Exception("课程筛选和队列不一致");
+    if(Music(ep.Site)&&!episodes.Items.Cast<Entry>().SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("音乐筛选与播放队列不一致");
     if(ep.LocalFile!=null&&episodes.Items.Count!=tv.rows.Items.Cast<Entry>().Count(x=>x.LocalFile!=null))
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log((preview!=null?(Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"听书 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    Log((preview!=null?(Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
     if(bookPlayer!=null){
      Send("set","mute",true);await WaitFor(()=>muted,3000,"mute");
      Send("set","mute",false);await WaitFor(()=>!muted,3000,"unmute");
      Send("set","speed",1.5);Send("set","volume",35);
      await WaitFor(()=>Math.Abs(bookSpeed-1.5)<.01&&Math.Abs(bookVolume-.35)<.01,4000,"speed/volume");
      Send("set","speed",1.0);Send("set","volume",volume.Value);
-     Log("PASS 听书静音、音量和倍速");
+     Log("PASS 音频静音、音量和倍速");
     }
     Send("set","pause",true);
     await WaitFor(()=>paused,4000,"pause");
