@@ -246,12 +246,12 @@ partial class TV {
   return matches.Count==1?matches[0]:null;
  }
  // Probe metadata concurrently on the UI context. Only one candidate may own the player.
- static async Task<bool> ProbeRoutes(IEnumerable<Func<CancellationToken,Task<List<Entry>>>> requests,Func<List<Entry>,Task<bool>> accept,Func<bool> cancel){
+ static async Task<bool> ProbeRoutes<T>(IEnumerable<Func<CancellationToken,Task<T>>> requests,Func<T,Task<bool>> accept,Func<bool> cancel) where T:class{
   using(var batch=new CancellationTokenSource()){
    var token=batch.Token;
-   var pending=new List<Task<List<Entry>>>();
-   var jobs=new Queue<Func<CancellationToken,Task<List<Entry>>>>(requests);
-   Func<Func<CancellationToken,Task<List<Entry>>>,Task<List<Entry>>> probe=async job=>{
+   var pending=new List<Task<T>>();
+   var jobs=new Queue<Func<CancellationToken,Task<T>>>(requests);
+   Func<Func<CancellationToken,Task<T>>,Task<T>> probe=async job=>{
     try{return await job(token);}catch(Exception){return null;}
    };
    try{
@@ -322,7 +322,72 @@ partial class TV {
   },cancel);
   return selected;
  }
- async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue){
+ sealed class WarmRoute {
+  public Entry Selected;
+  public Entry[] Pool;
+ }
+ static bool NativeHls(Entry ep){
+  return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
+   (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||ep.Site.Key=="荐片")&&Hls(ep.PlayId);
+ }
+ // Only preflight known, same-episode alternatives. The foreground decoder keeps ownership.
+ async Task PrimeRoute(Entry first,Entry[] local,WarmRoute ready,CancellationToken stop,
+    Func<Entry,CancellationToken,Task<byte[]>> fetch){
+  if(stop.IsCancellationRequested)return;
+  var jobs=new List<Func<CancellationToken,Task<WarmRoute>>>();
+  var seen=new HashSet<string>(StringComparer.Ordinal){first.PlayId};
+  Func<Entry[],CancellationToken,Task<WarmRoute>> check=async (pool,token)=>{
+   foreach(var ep in pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)&&seen.Add(x.PlayId)).Take(2)){
+    token.ThrowIfCancellationRequested();
+    try{
+     if(HlsManifest(await fetch(ep,token)))return new WarmRoute{Selected=ep,Pool=pool};
+    }catch(Exception){if(token.IsCancellationRequested)throw;}
+   }
+   return null;
+  };
+  if(local.Any(x=>x!=first&&NativeHls(x)&&MatchEpisode(first,x)))
+   jobs.Add(token=>check(local,token));
+  if(parent!=null&&versions!=null&&!String.IsNullOrEmpty(first.Year)){
+   foreach(var src in Providers(first.Series,false).Where(x=>x.Site!=null&&x.Site!=first.Site)){
+    var known=versions.FirstOrDefault(x=>x.Site==src.Site&&!x.ShortForm&&x.Year==first.Year&&
+     SameWork(first.Series,first.Year,x.Title,x.Year)&&Regex.IsMatch(x.FilmId??"",@"^(gy|nl|hj|ff|lz):[0-9]+$"));
+    if(known==null)continue;
+    jobs.Add(async token=>{
+     var rows=await Equivalent(src,first.Series,first.Year,()=>token.IsCancellationRequested,known,token);
+     return rows==null?null:await check(rows.ToArray(),token);
+    });
+    if(jobs.Count==4)break;
+   }
+  }
+  await ProbeRoutes(jobs,rows=>{
+   if(stop.IsCancellationRequested)return Task.FromResult(false);
+   ready.Selected=rows.Selected;ready.Pool=rows.Pool;
+   return Task.FromResult(true);
+  },()=>stop.IsCancellationRequested);
+ }
+ async Task<Task> WaitForMedia(Entry ep,Entry[] pool,WarmRoute standby,Task playback,Task reading,int timeout){
+  using(var stop=new CancellationTokenSource()){
+   var deadline=Task.Delay(timeout,stop.Token);
+   var warm=standby==null?deadline:WarmDeadline(ep,pool,standby,stop.Token);
+   var finished=await Task.WhenAny(playback,reading,deadline,warm);
+   stop.Cancel();
+   return finished;
+  }
+ }
+ async Task WarmDeadline(Entry ep,Entry[] pool,WarmRoute ready,CancellationToken stop){
+  try{
+   await Task.Delay(3500,stop);
+   var minimum=Task.Delay(4500,stop);
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    limit.CancelAfter(4000);
+    await PrimeRoute(ep,pool,ready,limit.Token,(x,t)=>Get(x.PlayId,x.UA??mobile,t,x.Referer));
+   }
+   if(ready.Selected!=null){await minimum;return;}
+  }catch(Exception){}
+  // No validated manifest: leave the ordinary player deadline unchanged.
+  if(!stop.IsCancellationRequested)await Task.Delay(Timeout.Infinite,stop);
+ }
+ async Task<Entry> TryRoutes(Entry first,Entry[] local,Func<Entry,Task> open,Func<bool> cancel,bool allow,Action<Entry[]> changeQueue,WarmRoute ready=null){
   Exception last=null;
   var tried=new HashSet<string>();int count=0;
   Func<Entry,Task<bool>> attempt=async candidate=>{
@@ -338,6 +403,9 @@ partial class TV {
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
   if(!allow||first.Room!=null||first.Series==""&&first.Label!="LIVE")throw last;
+  if(ready!=null&&ready.Selected!=null&&await attempt(ready.Selected)){
+   changeQueue(ready.Pool);return ready.Selected;
+  }
   foreach(var alt in local.Where(e=>e!=first&&(first.Label=="LIVE"?SameStation(first,e):MatchEpisode(first,e))).Take(4)){
    if(await attempt(alt)){changeQueue(local);return alt;}
   }
@@ -547,8 +615,59 @@ partial class TV {
     return Task.FromResult(true);
    },()=>false,true,q=>queue=q);
    if(active.Site!=site||active.Title!="02"||queue==null||queue.Length!=2)throw new Exception("备用集数或播放列表错误");
+   site.Key="光影";failed.Site.Key="热播";
+   first.PlayId="https://example.org/first.m3u8";
+   var broken=new Entry{Site=first.Site,Title="02",Series=first.Series,Year=first.Year,PlayId="https://example.org/error.m3u8"};
+   var wrong=new Entry{Site=first.Site,Title="02",Series=first.Series,Year="1999",PlayId="https://example.org/wrong.m3u8"};
+   var local=new[]{first,wrong,broken};
+   var ready=new WarmRoute();int checks=0;
+   await PrimeRoute(first,local,ready,CancellationToken.None,(ep,token)=>{
+    checks++;return Task.FromResult(System.Text.Encoding.UTF8.GetBytes(ep==broken?"<html>error</html>":"#EXTM3U\n#EXTINF:5,\n1.ts"));
+   });
+   if(checks!=2||ready.Selected==null||ready.Selected.Site!=site||ready.Selected.Title!="02"||ready.Pool.Length!=2)
+    throw new Exception("同集清单筛选失败");
+   int opens=0;
+   active=await TryRoutes(first,local,e=>{
+    opens++;if(e==first)throw new Exception("forced");
+    return Task.FromResult(true);
+   },()=>false,true,q=>queue=q,ready);
+   if(opens!=2||active!=ready.Selected||queue!=ready.Pool)throw new Exception("未优先使用预检的分集队列");
+   Log("PASS 同集预检跳过错年、错集和网页，优先切到其他来源完整队列");
    Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}
+ }
+ async Task CheckWarmPlayback(){
+  var saved=list;var oldParent=parent;var oldVersions=versions;
+  try{
+   var from=Providers("仙逆",false).First(s=>s.Name=="热播");
+   var rows=await Equivalent(from,from.Url,"2023",()=>false);
+   if(rows==null)throw new Exception("热播未找到仙逆");
+   var reference=rows.First(e=>EpisodeKey(e.Title)==EpisodeKey("01"));
+   var first=new Entry{Site=reference.Site,Series=reference.Series,Title=reference.Title,Year=reference.Year,
+    Label="模拟慢线路",PlayId="https://example.org/slow.m3u8"};
+   parent=null;versions=null;
+   var pool=new[]{first}.Concat(rows).ToArray();
+   var standby=new WarmRoute();
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   bool failedCheck=false;
+   {
+    var active=await TryRoutes(first,pool,async e=>{
+     if(e==first){
+      var pending=new TaskCompletionSource<bool>();
+      await WaitForMedia(e,pool,standby,pending.Task,pending.Task,16000);
+      failedCheck=timer.ElapsedMilliseconds<7950||timer.ElapsedMilliseconds>=11000||standby.Selected==null;
+      Log("模拟首选无响应，首选等待结束 "+timer.ElapsedMilliseconds+"ms");
+      throw new TimeoutException();
+     }
+     if(e!=standby.Selected||!MatchEpisode(first,e)||!standby.Pool.Contains(e))throw new Exception("未选择已预检的同集");
+     list=standby.Pool.ToList();
+     var deck=new Deck(this,e,true);
+     try{await deck.Start(true);}finally{deck.Close();}
+    },()=>failedCheck,true,q=>pool=q,standby);
+    if(active!=standby.Selected||pool!=standby.Pool||timer.ElapsedMilliseconds<7950)throw new Exception("预检队列发生变化");
+    Log("PASS 模拟首选超时，热播真实同集主窗口实播 "+active.Label);
+   }
+  }finally{list=saved;parent=oldParent;versions=oldVersions;}
  }
  async Task CheckStall(){
   var saved=list;bool enabled=autoSwitch;

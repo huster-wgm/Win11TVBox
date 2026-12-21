@@ -99,7 +99,7 @@ partial class TV {
   return ranked.OrderBy(x=>x.Item1).Select(x=>x.Item2).ToList();
  }
  // Probe only public manifests already accepted by BallLinks. The decoder stays single-owner.
- static bool BallManifest(byte[] bytes){
+ static bool HlsManifest(byte[] bytes){
   if(bytes.Length>1024*1024)return false;
   string text=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\t','\r','\n');
   return Regex.IsMatch(text,@"\A#EXTM3U[ \t]*\r?\n")&&
@@ -111,7 +111,7 @@ partial class TV {
    using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop)){
     deadline.CancelAfter(2400);
     var bytes=await fetch(url,deadline.Token);
-    if(deadline.IsCancellationRequested||!BallManifest(bytes))return null;
+    if(deadline.IsCancellationRequested||!HlsManifest(bytes))return null;
     return new List<Entry>{new Entry{Url=url}};
    }
   }));
@@ -133,7 +133,7 @@ partial class TV {
    return line=="bad"?valid:master;
   },line=>{opened.Add(line);return Task.FromResult(line=="good");},()=>false);
   if(!ok||!slow.Task.IsCanceled||!opened.SequenceEqual(new[]{"bad","good"})||
-    BallManifest(Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:2,\n")))throw new IOException("赛事并行验线错误");
+    HlsManifest(Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:2,\n")))throw new IOException("赛事并行验线错误");
   Log("PASS 慢线路取消、错误页过滤、首个解码失败后补位、主清单和媒体清单");
  }
  static async Task<List<string>> BallStreams(Entry room){

@@ -265,6 +265,7 @@ partial class TV {
    try{
     if(!recovering)recoveries=0;
     var initial=queue[current];
+    var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&NativeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
      if(recovering&&e==initial&&e.Room==null&&!t4)throw new Exception("当前线路已中断");
@@ -276,14 +277,14 @@ partial class TV {
       });
       else if(Pd(e.Site))await PlayPd(e);
       else if(t4)await PlayT4(e,recovering&&e==initial,restored);
-      else if(e.Room==null)await LoadTrack(e);
+      else if(e.Room==null)await LoadTrack(e,null,null,e==initial?standby:null);
       else await PlayRoom(e,recovering);
      }catch(Exception err){
       if(restored!=null&&restored())throw new OperationCanceledException();
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
@@ -389,7 +390,7 @@ partial class TV {
    }
    throw failure;
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
@@ -456,7 +457,8 @@ partial class TV {
    Send("loadfile",url,"replace");
    var playback=opened.Task;
    int timeout=Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
-   var finished=await Task.WhenAny(playback,reading,Task.Delay(timeout));
+   var finished=await tv.WaitForMedia(ep,pool,standby,playback,reading,timeout);
+   if(test&&standby!=null&&standby.Selected!=null)Log("已检查同集备用清单 "+Origin(standby.Selected));
    if(closed||run!=generation)return;
    // The event reader and its completion source can finish on the same dispatcher turn.
    if(!playback.IsCompleted)throw new Exception(streamError??(finished==reading?"媒体在播放前已结束":audioOnly?"音频加载超时，请重试":"视频加载超时，请尝试其他线路"));
