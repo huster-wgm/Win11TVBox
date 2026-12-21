@@ -24,12 +24,12 @@ partial class TV {
  void AddVod(List<D> sites){
   var s=new List<Source>();
   foreach(var k in new[]{"2电影","5电视剧","3纪录片","4国创","1番剧","7综艺"})
-   s.Add(new Source{Name=k.Substring(1)+"   ·   B站",Category="pg",Url=k.Substring(0,1)});
+   s.Add(new Source{Name="B 站",Section=k.Substring(1),Category="pg",Url=k.Substring(0,1)});
   foreach(var key in new[]{"Bili","Biliych","MTV","少儿教育","小学课堂","初中课堂","高中教育"}){
    var site=sites.FirstOrDefault(x=>Read(x,"api")=="csp_BiliGuard"&&Read(x,"key")==key);
    if(site==null||!(site["ext"] is D))continue;
    string url=Read((D)site["ext"],"json");
-   if(url.StartsWith("https://nos.netease.com/"))s.Add(new Source{Name=key=="Bili"?"哔哔合集":key=="Biliych"?"哔哔演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
+   if(url.StartsWith("https://nos.netease.com/"))s.Add(new Source{Name="B 站",Section=key=="Bili"?"精选合集":key=="Biliych"?"演唱会":key=="MTV"?"明星 MV":key,Category="bv",Url=url});
   }
   s.AddRange(sources.OrderBy(x=>x.Category==null?1:0));sources=s;
  }
@@ -44,7 +44,7 @@ partial class TV {
   }
   if(src.Category=="bv"){
    var data=Json(Encoding.UTF8.GetString(await Get(src.Url,desktop)));
-   return Items(data,"class").Where(x=>Read(x,"type_id")!="peizhi"&&Read(x,"type_id")!="").Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail="饭太硬   /   "+src.Name,Keyword=Read(x,"type_id")}).ToList();
+   return Items(data,"class").Where(x=>Read(x,"type_id")!="peizhi"&&Read(x,"type_id")!="").Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id")}).ToList();
   }
   var videos=await Request("x/web-interface/search/type?search_type=video&keyword="+Uri.EscapeDataString(src.Url)+"&page="+p,"data");
   return Items(videos,"result").Where(x=>Regex.IsMatch(Read(x,"bvid"),"^BV[a-zA-Z0-9]+$")).Select(x=>new Entry{Title=WebUtility.HtmlDecode(Regex.Replace(Read(x,"title"),"<[^>]*>","")),Label="视频",BV=Read(x,"bvid"),Image=Cover(Read(x,"pic")),Detail=Read(x,"author")+"    "+Read(x,"duration")+"    "+Read(x,"play")+" 次播放"}).ToList();
@@ -66,12 +66,14 @@ partial class TV {
  Source sub;List<Entry> parent;string oldFilter;
  void Adjust(){
   Find<Button>("back").Visibility=(sub!=null||parent!=null)?Visibility.Visible:Visibility.Collapsed;
-  Find<StackPanel>("pager").Visibility=parent==null&&(!OnCatalog||sub!=null)&&(!OnLib||(sub==null&&((Source)nav.SelectedItem).Url!="0"))&&(sub!=null||((nav.SelectedItem as Source)!=null&&((Source)nav.SelectedItem).Category!=null&&((Source)nav.SelectedItem).Category!="bv"))?Visibility.Visible:Visibility.Collapsed;
+  var current=sub??section;
+  bool paged=current!=null&&current.Category!=null&&current.Category!="bv"&&current.Category!="catalog"&&!(current.Category=="lib"&&current.Url=="0");
+  Find<StackPanel>("pager").Visibility=parent==null&&paged?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){
-  if(parent==null){sub=null;ShowList(1);return;}
+  if(parent==null){sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??(Source)nav.SelectedItem).Caption;status.Text="选择节目查看分集";
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text="选择节目查看分集";
  }
  void Official(Entry e,string reason){
   string path=e.EP!=null?"bangumi/play/ep"+e.EP:e.Season!=null?"bangumi/play/ss"+e.Season:"video/"+e.BV+"?p="+e.Part;

@@ -40,7 +40,7 @@ public class Catalog {
  public string Key, Name;
 }
 class Source {
- public Catalog Site; public string Name,Url,UA,Category;
+ public Catalog Site; public string Name,Url,UA,Category,Section;
  public string Caption{get{return Site!=null?Site.Name:Name.Replace("直播   ","").Replace("   ·   ","  ·  ");}}
  public override string ToString(){return Name;}
 }
@@ -88,7 +88,7 @@ partial class TV {
     var n=Regex.Match(rule,@"class_name:\s*'([^']+)'");var i=Regex.Match(rule,@"class_url:\s*'([\d&]+)'");
     if(n.Success&&i.Success&&n.Groups[1].Value.Split('&').Length==i.Groups[1].Value.Split('&').Length){names=n.Groups[1].Value;ids=i.Groups[1].Value;}
    }catch(HttpRequestException){}catch(TaskCanceledException){}
-   int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝   "+names.Split('&')[k++],Category=id});
+   int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝",Section=names.Split('&')[k++],Category=id});
   }
   AddVod(sites);AddLib(sites);AddCatalogs();if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
@@ -148,7 +148,8 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;}
  }
  async void ShowList(int p){
-  var src=sub??nav.SelectedItem as Source;if(src==null)return;
+  var src=sub??section;if(src==null)return;
+  if(sub==null)sectionPage=p;
   Find<Button>("official").Visibility=Visibility.Collapsed;int id=++version;channelGroup=null;livePage=0;loading=true;page=p;list=new List<Entry>();query.Clear();Filter();
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
@@ -158,7 +159,7 @@ partial class TV {
   if(homePage&&!bypassHome){
    var snapshot=CachedHome(src.Site);
    if(snapshot!=null){
-    loading=false;list=snapshot;
+    loading=false;list=snapshot;ReadSections(src);
     if(CachedText(HomeKey(src.Site),10)!=null){status.Text="本地片单   ·   点击「刷新片源」可立即更新";Filter();return;}
     status.Text="本地片单   ·   正在后台更新";Filter();
     await UpdateHome(src,id);return;
@@ -166,13 +167,13 @@ partial class TV {
   }
   bypassHome=false;
   status.Text=OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
-  try{var data=await Load(src,p);if(version!=id)return;if(homePage)RememberHome(src.Site,data);loading=false;list=data;Find<Button>("next").IsEnabled=data.Count>0;
+  try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=data.Count>0;
    status.Text=OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"饭太硬  /  立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"饭太硬分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
-  if(e.TypeId!=null){sub=new Source{Site=e.Site,Name=e.Title,Url=e.TypeId,Category="catalogCategory"};ShowList(1);return;}
+  if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search"};ShowList(1);return;}
   if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){status.Text="正在打开播放器…";try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
@@ -184,7 +185,7 @@ partial class TV {
  }
  void ChangeTab(bool vod){
   if(sources.Count==0)return;
-  nav.ItemsSource=sources.Where(x=>(x.Category!=null)==vod).ToList();nav.SelectedIndex=0;
+  nav.ItemsSource=vod?VodNavigation():sources.Where(x=>x.Category==null).ToList();nav.SelectedIndex=0;
   Find<TextBlock>("info").Text="饭太硬    /    "+(vod?"点播源":"直播源")+"   "+nav.Items.Count;
   Find<Button>("vod").Background=vod?selected:clear;Find<Button>("live").Background=vod?clear:selected;
  }
@@ -201,13 +202,13 @@ partial class TV {
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-   foreach(var type in categories){
-    var item=new MenuItem{Header=type.Title};
-    item.Click+=(sender,ev)=>Play(type);menu.Items.Add(item);
+   foreach(var type in sections){
+    var item=new MenuItem{Header=type.Section,IsChecked=type==section};
+    item.Click+=(sender,ev)=>SelectSection(type);menu.Items.Add(item);
    }
    menu.IsOpen=true;
   };
-  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>{sub=null;parent=null;ShowList(1);};query.TextChanged+=(s,e)=>{livePage=0;Filter();};
+  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{livePage=0;Filter();};
   Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh(true);
   Find<Button>("prev").Click+=(s,e)=>TurnPage(-1);Find<Button>("next").Click+=(s,e)=>TurnPage(1);
   rows.PreviewMouseLeftButtonUp+=(s,e)=>{var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};

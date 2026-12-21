@@ -28,7 +28,30 @@ partial class TV {
  bool loading,compact,wall;
  string line;
  bool EpisodeGrid{get{return parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null);}}
- List<Entry> categories=new List<Entry>();
+ // Navigation contains one row per provider. Its sections carry the actual request.
+ List<Source> VodNavigation(){
+  return sources.Where(x=>x.Category!=null).GroupBy(x=>x.Name).Select(g=>g.First()).ToList();
+ }
+ Source section;
+ int sectionPage=1;
+ List<Source> sections=new List<Source>();
+ void SelectProvider(Source provider){
+  sub=null;parent=null;section=provider;
+  sections.Clear();
+  if(provider==null)return;
+  if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
+  ShowList(1);
+ }
+ void SelectSection(Source choice){
+  if(!sections.Contains(choice))return;
+  section=choice;sub=null;parent=null;ShowList(1);
+ }
+ void ReadSections(Source provider){
+  sections=new List<Source>{provider};
+  sections.AddRange(list.Where(e=>e.TypeId!=null).Select(e=>new Source{
+   Name=provider.Name,Site=provider.Site,Section=e.Title,Category="catalogCategory",Url=e.TypeId
+  }));
+ }
  void SetupLibrary(){
   DarkTitle(w);
   w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width);
@@ -112,17 +135,25 @@ partial class TV {
    };
    strip.Children.Add(route);return;
   }
-  if(parent!=null||categories.Count==0||!OnCatalog||sub!=null&&sub.Category!="catalogCategory"){
-   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null&&sub.Url!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+  if(parent!=null||sub!=null||sections.Count<2){
+   strip.Children.Add(new TextBlock{Text=parent!=null?"选择分集":sub!=null?"搜索结果":OnCatalog?"为你推荐":"全部节目",Foreground=Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
    return;
   }
-  double space=rows.ActualWidth-210;
-  foreach(var type in new Entry[]{null}.Concat(categories)){
-   bool active=type==null?sub==null:sub!=null&&sub.Url==type.TypeId;
-   var button=new Button{Content=type==null?"推荐":type.Title,Background=active?selected:clear,FontSize=13,Padding=new Thickness(12,6,12,6)};
-   button.Click+=(s,e)=>{if(type==null){sub=null;ShowList(1);}else Play(type);};
-   strip.Children.Add(button);button.Measure(new Size(double.PositiveInfinity,36));space-=button.DesiredSize.Width;
-   if(space<0){strip.Children.Remove(button);break;}
+  // Keep the selected category visible even when it came from the overflow menu.
+  var buttons=sections.Select(type=>{
+   var button=new Button{Content=type.Section,Background=type==section?selected:clear,FontSize=13,Padding=new Thickness(12,6,12,6)};
+   button.Click+=(s,e)=>SelectSection(type);
+   button.Measure(new Size(double.PositiveInfinity,36));
+   return button;
+  }).ToList();
+  var active=buttons[sections.IndexOf(section)];
+  double space=rows.ActualWidth-210-active.DesiredSize.Width;
+  foreach(var button in buttons){
+   if(button!=active){
+    space-=button.DesiredSize.Width;
+    if(space<0)continue;
+   }
+   strip.Children.Add(button);
   }
  }
  static ScrollViewer ResultsScroll(DependencyObject node){
@@ -144,9 +175,8 @@ partial class TV {
    if(line==null||!list.Any(x=>x.Label==line))line=list.First().Label;
    candidates=list.Where(x=>x.Label==line).ToList();
   }else line=null;
-  if(sub==null&&parent==null)categories=list.Where(x=>x.TypeId!=null).ToList();
-  bool shortcuts=OnCatalog&&parent==null&&categories.Count>0&&(sub==null||sub.Category=="catalogCategory");
-  if(shortcuts&&list.Any(x=>x.FilmId!=null))candidates=list.Where(x=>x.TypeId==null).ToList();
+  bool shortcuts=parent==null&&sub==null&&sections.Count>1;
+  if(shortcuts&&OnCatalog)candidates=list.Where(x=>x.TypeId==null).ToList();
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
@@ -190,6 +220,44 @@ partial class TV {
   bmp.Render(visual);
   var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
   using(var stream=File.Create(Path.Combine(root,file)))encoder.Save(stream);
+ }
+ async Task CheckNavigation(){
+  ChangeTab(true);
+  var providers=nav.Items.Cast<Source>().ToArray();
+  Log("导航 "+String.Join("、",providers.Select(x=>x.Caption)));
+  if(providers.Select(x=>x.Caption).Distinct().Count()!=providers.Length)throw new Exception("重复片源");
+  for(int n=0;n<250&&loading;n++)await Task.Delay(100);
+  if(sections.Count<2)throw new Exception("首页分类缺失");
+  var last=sections.Last();
+  SelectSection(last);
+  if(section!=last||!Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>(string)x.Content==last.Section&&x.Background==selected))throw new Exception("未显示末尾分类");
+  foreach(var item in providers.Where(x=>x.Site==null)){
+   nav.SelectedItem=item;
+   Log(item.Caption+" "+String.Join("、",sections.Select(x=>x.Section)));
+   if(sections.Count!=sources.Count(x=>x.Name==item.Name))throw new Exception("分类遗漏");
+   var choice=item.Category=="lib"?sections.Single(x=>x.Section=="电影"):sections.Last();
+   SelectSection(choice);
+   for(int n=0;n<300&&loading;n++)await Task.Delay(100);
+   if(section!=choice||Find<TextBlock>("heading").Text!=item.Caption||
+      !Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>(string)x.Content==choice.Section&&x.Background==selected))
+    throw new Exception(item.Name+" 选中状态错误");
+   Log(item.Name+" "+choice.Section+" "+list.Count+" 项 "+status.Text);
+   if(item.Category=="lib"){
+    await Task.Delay(1500);Capture(w,"navigation.png");
+    if(Find<StackPanel>("pager").Visibility!=Visibility.Visible)throw new Exception("电影缺少翻页");
+    TurnPage(1);
+    for(int n=0;n<250&&loading;n++)await Task.Delay(100);
+    Log("电影第 2 页 "+list.Count+" 项");
+    if(page!=2||section!=choice)throw new Exception("翻页丢失分类");
+    sub=new Source{Category="all",Name="测试"};Back();
+    if(page!=2||section!=choice)throw new Exception("返回丢失分类");
+   }
+  }
+  ChangeTab(false);
+  if(!IsLive||nav.Items.Count!=sources.Count(x=>x.Category==null))throw new Exception("直播源不匹配");
+  ChangeTab(true);
+  if(section!=nav.SelectedItem||section.Site==null)throw new Exception("返回点播失败");
+  Log("PASS 片源导航、分类、翻页、返回和直播切换");
  }
  async Task PreviewLive(){
   await Config();ChangeTab(false);

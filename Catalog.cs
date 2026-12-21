@@ -14,7 +14,7 @@ partial class TV {
   int index=0;
   foreach(string key in new[]{"光影","热播","奶酪","韩迷"}){
    var site=new Catalog{Key=key,Name=key};
-   sources.Insert(index++,new Source{Site=site,Name=key,Category="catalog"});
+   sources.Insert(index++,new Source{Site=site,Name=key,Section="推荐",Category="catalog"});
   }
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -51,6 +51,7 @@ partial class TV {
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
+    if(name=="导航"){await CheckNavigation();continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="直播"){

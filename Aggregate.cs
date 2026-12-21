@@ -191,7 +191,7 @@ partial class TV {
  }
  async Task CheckRoutes(){
   if(EpisodeKey("01")!=EpisodeKey("第1集")||EpisodeKey("02")==EpisodeKey("1")||MatchEpisode(new Entry{Series="信号",Year="2016",Title="1"},new Entry{Series="信号",Year="2026",Title="1"}))throw new Exception("分集匹配错误");
-  nav.ItemsSource=sources.Where(x=>x.Category!=null).ToList();
+  nav.ItemsSource=VodNavigation();
   Find<TextBlock>("info").Text="饭太硬    /    点播源   "+nav.Items.Count;
   Find<Button>("vod").Background=selected;
   var src=new Source{Category="all",Name="吞噬星空",Url="吞噬星空"};

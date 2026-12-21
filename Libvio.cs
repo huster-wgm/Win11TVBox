@@ -18,7 +18,7 @@ partial class TV {
   int i=0;
   foreach(var c in new[]{"0最近更新","1电影","2剧集","4番剧","3综艺","15日韩","16欧美"}){
    var n=Regex.Match(c,"^[0-9]+").Value;
-   sources.Insert(i++,new Source{Category="lib",Name="立播   ·   "+c.Substring(n.Length),Url=n});
+   sources.Insert(i++,new Source{Category="lib",Name="立播",Section=c.Substring(n.Length),Url=n});
   }
  }
  bool OnLib{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="lib";}}
@@ -111,7 +111,7 @@ partial class TV {
   testing=true;await Refresh();
   for(int i=0;i<90&&list.Count==0;i++)await Task.Delay(300);
   Log("home "+list.Count+" "+list.First().Title);
-  var src=sources.First(x=>x.Name=="立播   ·   电影");
+  var src=sources.First(x=>x.Category=="lib"&&x.Section=="电影");
   foreach(var p in new[]{1,2})Log("movie "+p+" "+(await Load(src,p)).First().Title);
   var hits=await Load(new Source{Category="libquery",Url="信号"},1);Log("search "+hits.Count);
   var film=hits.First(x=>x.Title=="第二个信号");Play(film);for(int n=0;n<90&&parent==null;n++)await Task.Delay(300);if(parent==null)throw new Exception(status.Text);var eps=list;
