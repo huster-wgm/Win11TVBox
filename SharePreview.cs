@@ -31,6 +31,51 @@ partial class TV {
   try{Clipboard.SetText(entry.ShareLink);message.Text="已复制资源链接。";}
   catch(System.Runtime.InteropServices.ExternalException){message.Text="剪贴板正忙，请重试。";}
  }
+ string ShareSearchTerm(Entry entry){
+  if(entry==null||entry.DirectInput||entry.ShareLink==null||parent==null||!list.Contains(entry)||!CloudResults||sub==null)return null;
+  string term=(sub.Url??"").Trim();
+  if(term.Length==0||term.Length>100||Regex.IsMatch(term,@"(?i)://|www\.|magnet:|[\r\n]|提取码|访问码|\?pwd="))return null;
+  return term;
+ }
+ void FindShareVod(){
+  string term=ShareSearchTerm(previewEntry);
+  if(term==null)return;
+  var selected=previewEntry;
+  CloseSharePreview();
+  var scroll=ResultsScroll(rows);
+  shelf=new ShelfPosition{Source=section,Search=sub,Items=list,Poster=selected,ShareParent=parent,
+   ShareFilter=oldFilter,ShareHeading=Find<TextBlock>("heading").Text,ShareStatus=status.Text,
+   ShareNext=Find<Button>("next").IsEnabled,Page=page,Filter=query.Text,Offset=scroll==null?0:scroll.VerticalOffset,
+   Prior=shelf!=null&&shelf.ShareParent!=null?shelf.Prior:shelf};
+  parent=null;versions=null;sub=new Source{Category="all",Name=term,Url=term};
+  ShowList(1);
+ }
+ async Task CheckShareVod(Entry entry){
+  var links=list;var results=parent;var original=sub;
+  var button=Find<Button>("shareFind");
+  var term=original.Url;
+  try{
+   original.Url="https://pan.quark.cn/s/example?pwd=abcd";
+   if(ShareSearchTerm(entry)!=null)throw new IOException("不应提交网盘链接");
+  }finally{original.Url=term;}
+  if(!button.IsVisible||ShareSearchTerm(entry)!="仙逆"||ShareSearchTerm(new Entry{DirectInput=true})!=null)
+   throw new IOException("网盘找片入口状态异常");
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sharePage!=null||sub.Section!=null||sub.Url!="仙逆"||parent!=null)throw new IOException("未切换到同名影视搜索");
+  for(int n=0;n<160&&sub.Searching;n++)await Task.Delay(100);
+  var hits=list.SelectMany(x=>x.Versions??new[]{x}).Where(x=>x.Title=="仙逆"&&x.Year=="2023"&&x.Site!=null&&!x.Site.Cloud).ToList();
+  Log("网盘找片 "+hits.Count+" 个同名同年份来源 "+status.Text);
+  var film=hits.First(x=>Origin(x)=="光影");
+  Play(film);
+  for(int n=0;n<200&&parent==null;n++)await Task.Delay(100);
+  if(parent==null)throw new IOException("同名影片选集失败");
+  var ep=list.First(x=>EpisodeKey(x.Title)==EpisodeKey("2")&&Origin(x)=="光影");
+  await Watch(ep,true);
+  Back();Back();
+  if(parent!=results||list!=links||sub!=original||rows.SelectedItem!=entry||sharePage!=null)
+   throw new IOException("找片后未恢复原网盘列表");
+  Log("PASS 从聚剧夸克预览到光影第 2 集主窗口播放并返回原分享行");
+ }
  void SetupSharePreview(){
   rows.AddHandler(Button.ClickEvent,new RoutedEventHandler(async (s,e)=>{
    var button=e.OriginalSource as Button;
@@ -39,6 +84,7 @@ partial class TV {
    await OpenSharePreview(button.DataContext as Entry);
   }));
   Find<Button>("shareReturn").Click+=(s,e)=>CloseSharePreview();
+  Find<Button>("shareFind").Click+=(s,e)=>FindShareVod();
   Find<Button>("shareCopy").Click+=(s,e)=>CopyShare(previewEntry,Find<TextBlock>("shareStatus"));
   Find<Button>("seedShares").Click+=async(s,e)=>await SeedMenu();
   Find<Button>("sharePrev").Click+=(s,e)=>{
@@ -60,6 +106,8 @@ partial class TV {
   var page=sharePage;
   if(page==null)return;
   sharePage=null;previewEntry=null;
+  Find<Button>("shareFind").Visibility=Visibility.Collapsed;
+  Find<Button>("shareFind").ToolTip=null;
   var seedButton=Find<Button>("seedShares");
   if(seedButton.ContextMenu!=null)seedButton.ContextMenu.IsOpen=false;
   seedButton.ContextMenu=null;seedButton.Visibility=Visibility.Collapsed;
@@ -186,6 +234,9 @@ partial class TV {
   Find<Grid>("shareBrowser").Children.Add(page);
   Find<TextBlock>("shareProvider").Text=(seed?"聚剧   ·   ":"网盘预览   ·   ")+address.IdnHost;
   Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
+  var find=Find<Button>("shareFind");
+  find.Visibility=ShareSearchTerm(entry)==null?Visibility.Collapsed:Visibility.Visible;
+  find.ToolTip=find.Visibility==Visibility.Visible?"用原检索词「"+sub.Url+"」搜索已启用的点播源，不发送分享链接":null;
   Find<Button>("shareCopy").Visibility=seed?Visibility.Collapsed:Visibility.Visible;
   prev.IsEnabled=false;
   message.Text=seed?"正在打开 SeedHub…":"正在打开网盘官网…";

@@ -141,6 +141,7 @@ partial class TV {
    }
    Log("聚剧夸克主窗口预览 HTTP 200 "+(state==""?"未确认可用性":state));
    if(state!="已显示分享内容")throw new IOException("聚剧未确认公开分享内容");
+   if(Environment.GetCommandLineArgs().Contains("网盘找片"))await CheckShareVod(entry);
   }finally{if(sharePage!=null)CloseSharePreview();}
   Back();
   if(list!=first)throw new IOException("聚剧分享返回异常");

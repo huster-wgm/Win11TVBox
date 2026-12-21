@@ -221,6 +221,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <DockPanel Margin="14,10">
    <Button Name="shareReturn" Content="‹  返回列表" Background="#293948" Padding="14,9" ToolTip="返回分享链接 (Esc)"/>
+   <Button Name="shareFind" DockPanel.Dock="Right" Content="搜索同名影视" Margin="10,0,0,0" Background="#23537A" Visibility="Collapsed"/>
    <Button Name="shareCopy" DockPanel.Dock="Right" Content="复制链接" Background="#264966"/>
    <Button Name="shareRefresh" DockPanel.Dock="Right" Content="刷新" Margin="4,0,10,0"/>
    <Button Name="seedShares" DockPanel.Dock="Right" Margin="6,0,0,0" Content="本页分享" Visibility="Collapsed" ToolTip="列出当前页面显示的网盘分享链接"/>

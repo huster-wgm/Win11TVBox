@@ -43,6 +43,9 @@ partial class TV {
  }
  sealed class ShelfPosition {
   public List<Entry> Items;
+  public List<Entry> ShareParent;
+  public string ShareHeading,ShareFilter,ShareStatus;
+  public bool ShareNext;
   public Source Source,Search;
   public ShelfPosition Prior;
   public Entry Poster;
@@ -65,12 +68,16 @@ partial class TV {
   if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   loading=false;sub=prior.Search;shelf=prior.Prior;parent=null;versions=null;
   list=prior.Items;page=prior.Page;if(sub==null)sectionPage=page;
+  if(prior.ShareParent!=null){
+   parent=prior.ShareParent;oldFilter=prior.ShareFilter;
+   sub.Searching=false;
+  }
   query.Text=prior.Filter;
-  Find<TextBlock>("heading").Text=(sub??section).Caption;
+  Find<TextBlock>("heading").Text=prior.ShareHeading??(sub??section).Caption;
   Find<TextBlock>("page").Text="第 "+page+" 页";
   Find<Button>("prev").IsEnabled=page>1;
-  Find<Button>("next").IsEnabled=!InIndex&&list.Count>=PosterCount;
-  status.Text=InIndex?CzHint:ShelfHint;
+  Find<Button>("next").IsEnabled=prior.ShareParent!=null?prior.ShareNext:!InIndex&&list.Count>=PosterCount;
+  status.Text=prior.ShareStatus??(InIndex?CzHint:ShelfHint);
   Adjust();Filter();
   rows.SelectedItem=prior.Poster;
   rows.UpdateLayout();
