@@ -30,8 +30,15 @@ partial class TV {
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
   foreach(var site in plan.Resources.Where(IsDiscovery))sources.InsertRange(1,DiscoverSections(site).OrderBy(x=>x.Section=="热门电影"?0:x.Section=="热门剧集"?1:x.Section=="综艺"?2:3));
  }
+ static bool HasNextPage(List<Entry> data,int page){
+  var first=data.FirstOrDefault(x=>x.TypeId==null);
+  return first!=null?(first.LastPage<=0||page<first.LastPage):data.Count>0;
+ }
  static List<Entry> CatalogFilms(Catalog site,D data){
-  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
+  int lastPage;
+  Int32.TryParse(Read(data,"pagecount"),out lastPage);
+  if(site.Key=="热播")lastPage=0; // The alternate feed may have additional pages.
+  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
 
  static List<Entry> ParseEpisodes(Entry film,D detail){
@@ -80,6 +87,8 @@ partial class TV {
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
+    if(name=="糯米片单"){await CheckNuomiIndex();continue;}
+    if(name=="检索翻页"){await CheckSearchPages();continue;}
     if(name=="播放请求"){await CheckPlaybackHeaders();continue;}
     if(name=="媒体错误"){await CheckMediaErrors();continue;}
     if(name=="配置缓存"){await CheckCachedConfig();continue;}

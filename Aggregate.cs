@@ -63,6 +63,8 @@ partial class TV {
   public List<Entry> Films;
   public string Summary;
   public Dictionary<string,List<Entry>> Partial;
+  public HashSet<string> Exhausted;
+  public bool More=true;
  }
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
  System.Threading.CancellationTokenSource subscriptionSearch;
@@ -101,9 +103,17 @@ partial class TV {
   if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
   if(cached!=null&&cached.Partial==null){
    list=cached.Films;loading=false;status.Text=src.SearchSummary=cached.Summary+"    ·    本地缓存";
-   Find<Button>("next").IsEnabled=list.Count>0;Filter();return;
+   Find<Button>("next").IsEnabled=cached.More;Filter();return;
   }
   var providers=cloud?cloudSites.Select(site=>new Source{Site=site,Category="catalogSearch",Url=src.Url,Name=site.Name}).ToList():Providers(src.Url,true).ToList();
+  // Carry forward only explicit end-of-list signals. A timeout or filtered page may be retried.
+  var exhausted=new HashSet<string>();
+  SearchPage previousPage;
+  if(!cloud&&p>1&&recent.TryGetValue((p-1)+"|"+src.Url,out previousPage)&&
+     previousPage.Expires>DateTime.UtcNow&&previousPage.Exhausted!=null){
+   exhausted.UnionWith(previousPage.Exhausted);
+   providers.RemoveAll(provider=>exhausted.Contains(provider.Name));
+  }
   var results=new Dictionary<string,List<Entry>>();
   var completed=new HashSet<string>();
   var found=new List<Entry>();
@@ -122,6 +132,7 @@ partial class TV {
     foreach(var f in rows)f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
    results[provider.Name]=rows;
    if(rows.Count==0)return;
+   if(!cloud&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
    found=cloud?allRows:GroupFilms(allRows,src.Url);
@@ -154,14 +165,16 @@ partial class TV {
   }
   if(stale())return;
   ended=true;src.Searching=false;
-  Find<Button>("next").IsEnabled=found.Count>0;
+  bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
+   (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
+  Find<Button>("next").IsEnabled=more;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
   if(cloud&&found.Count>0)src.SearchSummary+="   ·   查看资源后可复制链接，资源不参与换源";
   if(found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
-    Films=found,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
+    Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
   }
   if(parent==null){loading=false;status.Text=src.SearchSummary;Filter(true);}
  }
@@ -319,6 +332,53 @@ partial class TV {
     Log("PASS 河南卫视 Kimentanm 模拟中断 -> Supprise 主窗口实播 "+deck.Actual);
    }finally{deck.Close();}
   }finally{sources=original;list=saved;liveQueue=savedQueue;}
+ }
+ async Task CheckSearchPages(){
+  const string term="神";
+  var saved=sources;var oldSub=sub;var oldList=list;var oldParent=parent;var oldVersions=versions;
+  int oldPage=page;bool oldAuto=autoSwitch;
+  var dm=sources.Single(s=>s.Site!=null&&s.Site.Key=="dm84");
+  var libSource=sources.First(s=>s.Category=="lib");
+  try{
+   autoSwitch=false;parent=null;versions=null;
+   sources=new List<Source>{dm,libSource};
+   sub=new Source{Name=term,Url=term,Category="all"};
+   var seen=new HashSet<string>();
+   for(int p=1;p<=2;p++){
+    recent.Remove(p+"|"+term);page=p;loading=true;list=new List<Entry>();
+    await SearchAll(sub,p,++version,(src,n,stop)=>src.Category=="search"?Task.FromResult(new List<Entry>()):SearchProvider(src,n,stop));
+    var cards=list.SelectMany(x=>x.Versions??new[]{x}).ToArray();
+    foreach(string provider in new[]{dm.Name,"立播"}){
+     var matches=cards.Where(x=>Origin(x)==provider).ToList();
+     if(matches.Count==0||matches.First().LastPage<2||matches.All(x=>seen.Contains(x.FilmId??x.LibPath)))
+      throw new Exception(provider+" 未返回唯一分页或总页数 "+matches.Count+" / "+(matches.Count>0?matches[0].LastPage:0));
+     foreach(var film in matches)seen.Add(film.FilmId??film.LibPath);
+     Log(provider+" 第 "+p+" / "+matches[0].LastPage+" 页 "+matches.Count+" 项");
+    }
+    if(!Find<Button>("next").IsEnabled)throw new Exception("第二页不可用");
+   }
+   var selected=list.First(x=>x.Site==dm.Site&&x.Versions==null);
+   var second=list;Play(selected);
+   for(int n=0;n<300&&parent==null;n++)await Task.Delay(50);
+   if(parent==null||list.Count==0||list[0].Series!=selected.Title)throw new Exception("第二页选集失败");
+   Back();
+   if(list!=second||page!=2||rows.SelectedItem!=selected)throw new Exception("第二页返回位置错误");
+   Log("PASS 立播和巴士动漫统一检索翻页、第二页选集与返回");
+   for(int p=1;p<=2;p++){
+    recent.Remove(p+"|"+term);int called=0;
+    await SearchAll(sub,p,++version,(src,n,stop)=>{
+     called++;
+     return Task.FromResult(new List<Entry>{new Entry{Title=src.Name,Detail="",FilmId=src.Name,LastPage=src.Site==dm.Site?2:1}});
+    });
+    if(called!=(p==1?3:1)||Find<Button>("next").IsEnabled!=(p==1))throw new Exception("已结束的来源仍在请求");
+   }
+   await SearchAll(sub,2,++version);
+   if(Find<Button>("next").IsEnabled||list.Count!=1)throw new Exception("缓存未保留尾页状态");
+   Log("PASS 末页停用翻页，其他来源继续，缓存命中不重复请求");
+  }finally{
+   recent.Remove("1|"+term);recent.Remove("2|"+term);
+   sources=saved;sub=oldSub;list=oldList;parent=oldParent;versions=oldVersions;page=oldPage;autoSwitch=oldAuto;loading=false;Filter();Adjust();
+  }
  }
  async Task CheckLateResults(){
   var original=sources;var previous=sub;var saved=list;var previousParent=parent;var originalVersions=versions;

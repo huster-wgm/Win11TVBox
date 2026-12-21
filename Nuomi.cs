@@ -10,6 +10,29 @@ using System.Threading.Tasks;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ async Task CheckNuomiIndex(){
+  var site=new Catalog{Key="糯米",Name="糯米"};
+  var home=await NuomiPage(new Source{Site=site,Category="catalog"},1);
+  var category=new Source{Site=site,Category="catalogCategory",Url="1"};
+  var sample=await NuomiPage(category,1);
+  var title=sample.First(x=>home.All(h=>h.Title!=x.Title)).Title;
+  site.WebCache.Clear();
+  var request=new Source{Site=site,Category="catalogSearch",Url=title};
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  var found=await NuomiPage(request,1);
+  if(!found.Any(x=>x.Title==title))throw new Exception("未检索到首页之外的分类片目");
+  Log("糯米 首页 "+home.Count(x=>x.FilmId!=null)+" 项，本地可检索 "+IndexedNuomi(site,home,"").Count+" 项，首次补查 "+timer.ElapsedMilliseconds+"ms");
+  var second=await NuomiPage(category,2);
+  var older=second.First(x=>home.Concat(sample).All(h=>h.FilmId!=x.FilmId));
+  if(older.LastPage<2)throw new Exception("糯米分类未读取总页数");
+  request.Url=older.Title;timer.Restart();
+  var again=await NuomiPage(request,1);
+  if(!again.Any(x=>x.FilmId==older.FilmId))throw new Exception("未检索到浏览过的第二页");
+  Log("PASS 糯米首页外检索、分类第 2 / "+older.LastPage+" 页及复用 "+timer.ElapsedMilliseconds+"ms");
+  var original=older.Detail;
+  again.First(x=>x.FilmId==older.FilmId).Detail="聚合";
+  if(IndexedNuomi(site,null,Canon(older.Title)).First(x=>x.FilmId==older.FilmId).Detail!=original)throw new Exception("缓存被检索结果覆盖");
+ }
  async Task CheckNuomi(){
   var original=sources;
   try{
@@ -57,26 +80,79 @@ partial class TV {
  static async Task<List<Entry>> NuomiPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   bool search=src.Category=="catalogSearch",homePage=src.Category=="catalog";
   var names=NuomiTypes;
-  if(search&&page!=1)return new List<Entry>();
+  stop.ThrowIfCancellationRequested();
+  if((search||homePage)&&page!=1)return new List<Entry>();
   if(!homePage&&!search&&!names.ContainsKey(src.Url))throw new Exception("糯米分类无效");
   string path=homePage?"":search?"index.php?m=vod-search":"index.php?m=vod-list-id-"+src.Url+"-pg-"+page+"-order--by-time-class--year--letter--area--lang-.html";
-  if(!search)return await NuomiList(src,path,homePage,null,stop);
-  List<Entry> hits;
-  try{hits=await NuomiList(src,path,false,src.Url,stop);}
-  catch(HttpRequestException){hits=new List<Entry>();}
-  if(hits.Count!=0)return hits;
-  // A missing search template can still return 200. Only use Nuomi's own index.
+  if(homePage)return await NuomiList(src,path,true,null,stop);
+  if(!search){
+   var category=await NuomiList(src,path,false,null,stop);
+   if(category.Count>0){
+    var cache=src.Site.WebCache;
+    lock(cache){
+     string key=src.Url+"/"+page;
+     if(cache.Count>=32&&!cache.ContainsKey(key))
+      cache.Remove(cache.Where(x=>!x.Key.EndsWith("/1")).OrderBy(x=>x.Value.Item1).First().Key);
+     cache[key]=Tuple.Create(DateTime.UtcNow.AddMinutes(20),category.Select(x=>x.CopyWebRow()).ToList());
+    }
+   }
+   return category;
+  }
+  if(src.Site.NuomiRetry<=DateTime.UtcNow){
+   try{
+    var hits=await NuomiList(src,path,false,src.Url,stop);
+    if(hits.Count!=0){
+     foreach(var hit in hits)hit.LastPage=1;
+     return hits;
+    }
+   }catch(HttpRequestException){stop.ThrowIfCancellationRequested();}
+  }
+  // A missing search template can still return 200. Search only this provider's own listings.
   var index=CachedHome(src.Site);
   if(index==null||CachedText(HomeKey(src.Site),10)==null){
    try{
     index=await NuomiList(src,"",true,null,stop);
     RememberHome(src.Site,index);
-   }catch(Exception){stop.ThrowIfCancellationRequested();if(index==null)throw;}
+   }catch(Exception){stop.ThrowIfCancellationRequested();}
   }
-  return index.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(Canon(src.Url))).Select(e=>e.CopyWebRow()).ToList();
+  string term=Canon(src.Url);
+  var matches=IndexedNuomi(src.Site,index,term);
+  if(!matches.Any(e=>Canon(e.Title)==term)){
+   // Limit the cold lookup to one page per category and two concurrent requests.
+   using(var budget=CancellationTokenSource.CreateLinkedTokenSource(stop))
+   using(var slots=new SemaphoreSlim(2)){
+    budget.CancelAfter(4500);
+    await Task.WhenAll(NuomiTypes.Keys.Select(async id=>{
+     Tuple<DateTime,List<Entry>> cached;
+     lock(src.Site.WebCache)if(src.Site.WebCache.TryGetValue(id+"/1",out cached)&&cached.Item1>DateTime.UtcNow)return;
+     try{
+      await slots.WaitAsync(budget.Token);
+      try{await NuomiPage(new Source{Site=src.Site,Category="catalogCategory",Url=id},1,budget.Token);}
+      finally{slots.Release();}
+     }catch(OperationCanceledException){}catch(HttpRequestException){}catch(RegexMatchTimeoutException){}
+    }));
+   }
+   stop.ThrowIfCancellationRequested();
+   matches=IndexedNuomi(src.Site,index,term);
+  }
+  lock(src.Site.WebCache)if(index==null&&!src.Site.WebCache.Values.Any(x=>x.Item1>DateTime.UtcNow))throw new HttpRequestException("糯米片单暂不可用");
+  return matches;
+ }
+ static List<Entry> IndexedNuomi(Catalog site,List<Entry> home,string term){
+  var pool=home==null?new List<Entry>():new List<Entry>(home);
+  lock(site.WebCache){
+   foreach(var cached in site.WebCache.Values.Where(x=>x.Item1>DateTime.UtcNow))pool.AddRange(cached.Item2);
+  }
+  return pool.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(term)).GroupBy(e=>e.FilmId)
+   .Select(g=>{var hit=g.First().CopyWebRow();hit.LastPage=1;return hit;})
+   .OrderByDescending(e=>Canon(e.Title)==term).ToList();
  }
  static async Task<List<Entry>> NuomiList(Source src,string path,bool homePage,string keyword=null,CancellationToken stop=default(CancellationToken)){
   var html=await NuomiHtml(path,keyword,stop).ConfigureAwait(false);
+  if(keyword!=null&&html.Contains("缺少文件")&&html.Contains("vod_search.html"))
+   src.Site.NuomiRetry=DateTime.UtcNow.AddMinutes(10);
+  int lastPage;
+  Int32.TryParse(NmField(html,@"当前\s*[:：]\s*\d+/(\d+)页"),out lastPage);
   var data=new List<Entry>();
   var seen=new HashSet<string>();
   foreach(Match m in Regex.Matches(html,@"(?is)<li\b[^>]*>(.*?)</li>",RegexOptions.None,TimeSpan.FromSeconds(2))){
@@ -88,7 +164,7 @@ partial class TV {
    string image=NmField(row,@"(?:data-)?src=[""'](https://[^""']+)");
    string info=NmField(row,@"class=[""']sBottom[""']>\s*<span>([^<]+)");
    if(info=="")info=NmField(row,@"class=[""']sStyle[""']>([^<]+)");
-   data.Add(new Entry{Site=src.Site,FilmId=id,Label=src.Site.Name,Title=title,Detail=info,Image=Media(image)?image:null});
+   data.Add(new Entry{LastPage=homePage?1:lastPage,Site=src.Site,FilmId=id,Label=src.Site.Name,Title=title,Detail=info,Image=Media(image)?image:null});
   }
   if(homePage){
    if(data.Count==0)throw new Exception("糯米未返回推荐片单");

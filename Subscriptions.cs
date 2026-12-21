@@ -250,7 +250,7 @@ partial class TV {
     {"vod_play_from",String.Join("$$$",lines.Select(x=>(string)x.Attribute("flag")??"默认"))},
     {"vod_play_url",String.Join("$$$",lines.Select(x=>x.Value.Trim()))}});
   }
-  return new D{{"list",films},{"class",doc.Descendants("ty").Select(t=>new D{{"type_id",(string)t.Attribute("id")},{"type_name",t.Value}}).ToArray()}};
+  return new D{{"pagecount",(string)doc.Root.Element("list").Attribute("pagecount")},{"list",films},{"class",doc.Descendants("ty").Select(t=>new D{{"type_id",(string)t.Attribute("id")},{"type_name",t.Value}}).ToArray()}};
  }
  static readonly SemaphoreSlim feedSlots=new SemaphoreSlim(6);
  static async Task<D> QueryFeed(Catalog site,string query,CancellationToken stop=default(CancellationToken)){

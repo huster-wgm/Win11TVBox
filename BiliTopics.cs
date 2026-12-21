@@ -78,6 +78,7 @@ partial class TV {
   var videos=BiliResults(html,page,out more);
   stop.ThrowIfCancellationRequested();
   src.MoreBili=more;
+  if(!more)foreach(var video in videos)video.LastPage=page;
   return videos;
  }
  bool InBiliSearch{get{return sub!=null&&sub.Category=="search"&&parent==null;}}

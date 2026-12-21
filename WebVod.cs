@@ -54,11 +54,13 @@ partial class TV {
   var rows=new List<Entry>();
   string path="/";
   if(home){
+   if(page!=1)return rows;
    var labels=bt?new[]{"电影","电视剧","动漫"}:new[]{"国漫","日漫","欧美动漫","电影"};
    for(int i=0;i<labels.Length;i++)rows.Add(new Entry{Site=site,TypeId=(i+1).ToString(),Title=labels[i],Label="分类",Detail=site.Name});
   }else if(search){
-   if(page!=1)return rows;
-   path=(bt?"/search?q=":"/s----------.html?wd=")+Uri.EscapeDataString(src.Url);
+   if(bt&&page!=1)return rows;
+   string term=Uri.EscapeDataString(src.Url);
+   path=bt?"/search?q="+term:page==1?"/s----------.html?wd="+term:"/s-"+term+"---------"+page+".html";
   }else{
    if(!Regex.IsMatch(src.Url,bt?"^[123]$":"^[1-4]$"))throw new IOException("未识别的分类");
    path=bt?"/filter?classify="+src.Url+"&page="+page:"/show-"+src.Url+"--time----"+page+".html";
@@ -66,6 +68,8 @@ partial class TV {
   var cached=RecallWeb(site,path);
   if(cached!=null)return cached;
   var html=await WebText(bt,path,stop).ConfigureAwait(false);
+  int lastPage=home||bt&&search?1:0;
+  if(!bt&&!home)Int32.TryParse(Regex.Match(html,@"href=""/(?:s-|show-)[^""]{1,1200}?-(\d{1,6})\.html"">\s*尾页").Groups[1].Value,out lastPage);
   var starts=Regex.Matches(html,bt?(search?"<div class=\"group relative\"":"data-vod-id=\"[a-zA-Z0-9_-]+\""):"<div class=\"item\"");
   var ids=new HashSet<string>();
   for(int i=0;i<starts.Count;i++){
@@ -79,7 +83,7 @@ partial class TV {
    string image=WebAttr(card,bt?"data-src":"data-bg");
    if(image.StartsWith("http://p.qpic.cn/"))image="https"+image.Substring(4);
    string detail=RoomText(Regex.Match(card,bt?"<span class=\"text-(?:right|text-muted)[^\"]*\">([^<]+)":"<span class=\"desc\">([^<]+)").Groups[1].Value);
-   rows.Add(new Entry{Site=site,Title=title.Trim(),FilmId=id,Label=site.Name,Detail=detail,Image=image.StartsWith("https://")&&Media(image)?image:null});
+   rows.Add(new Entry{LastPage=lastPage,Site=site,Title=title.Trim(),FilmId=id,Label=site.Name,Detail=detail,Image=image.StartsWith("https://")&&Media(image)?image:null});
   }
   if(!search&&page==1&&!rows.Any(x=>x.FilmId!=null))throw new IOException(site.Name+" 未返回片单");
   return SaveWeb(site,path,rows);

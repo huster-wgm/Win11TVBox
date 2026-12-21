@@ -65,7 +65,9 @@ partial class TV {
  const line=buttons.find(b=>b.dataset.sid===sid);
  return {path:a.pathname,title:a.title||a.innerText,detail:line?.textContent.trim()||('线路 '+sid)};
  });
- return {path:location.pathname,titles,episodes,disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
+ const last=[...document.querySelectorAll('a[href]')].find(x=>x.textContent.trim()==='尾页');
+ const pages=last?.pathname.match(/-(\d+)(?:---)?\.html$/);
+ return {path:location.pathname,titles,episodes,last:pages?.[1]||'',disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
  })()";
  async Task<List<Entry>> LibPage(string path,Entry film=null,CancellationToken stop=default(CancellationToken)){
   stop.ThrowIfCancellationRequested();
@@ -76,11 +78,14 @@ partial class TV {
     await Task.Delay(300,stop);
     var json=await window.web.ExecuteScriptAsync(collect);if(json=="null")continue;
     var obj=Json(json);if(Read(obj,"path")!=path.Split('?')[0]||Read(obj,"ready")!="True")continue;
+    int lastPage;
+    Int32.TryParse(Read(obj,"last"),out lastPage);
+    if(path=="/")lastPage=1;
     var entries=new List<Entry>();var seen=new HashSet<string>();
     foreach(var x in Items(obj,film==null?"titles":"episodes")){
      string url=Read(x,"path"),name=Read(x,"title"),line=Read(x,"detail"),pic=Read(x,"pic");
      if(!Regex.IsMatch(url,film==null?@"^/detail/\d+\.html$":@"^/w/\d+-\d+-\d+\.html$")||!seen.Add(url))continue;
-     entries.Add(new Entry{Title=name,Label=film==null?"立播":line,Detail=film==null?line:film.Title+"   ·   "+line,LibPath=url,Image=film==null&&pic.StartsWith("https://img.meituan.net/")?pic:null});
+     entries.Add(new Entry{LastPage=lastPage,Title=name,Label=film==null?"立播":line,Detail=film==null?line:film.Title+"   ·   "+line,LibPath=url,Image=film==null&&pic.StartsWith("https://img.meituan.net/")?pic:null});
     }
     if(entries.Count==0&&film!=null&&Read(obj,"disks")=="True")throw new Exception("此片目前只有网盘资源，暂无站内播放线路。");
     if(entries.Count>0||i>9){
@@ -92,7 +97,10 @@ partial class TV {
   }finally{if(!window.closed)window.Close();}
  }
  static string LibAddress(Source src,int p){
-  if(src.Category=="libquery")return "/search/-------------.html?wd="+Uri.EscapeDataString(src.Url);
+  if(src.Category=="libquery"){
+   var term=Uri.EscapeDataString(src.Url);
+   return p==1?"/search/-------------.html?wd="+term:"/search/"+term+"----------"+p+"---.html";
+  }
   return src.Url=="0"?"/":"/type/"+src.Url+(p==1?"":"-"+p)+".html";
  }
  const string sample=@"(()=>{
