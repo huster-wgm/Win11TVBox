@@ -36,7 +36,7 @@ partial class TV {
  int sectionPage=1;
  List<Source> sections=new List<Source>();
  void SelectProvider(Source provider){
-  sub=null;parent=null;section=provider;
+  shelf=null;sub=null;parent=null;section=provider;
   if(provider!=null&&provider.Room!=null){provider.RoomGroup=0;provider.RoomQuery=null;}
   sections.Clear();
   if(provider==null)return;
@@ -45,7 +45,7 @@ partial class TV {
  }
  void SelectSection(Source choice){
   if(!sections.Contains(choice))return;
-  section=choice;sub=null;parent=null;ShowList(1);
+  shelf=null;section=choice;sub=null;parent=null;ShowList(1);
  }
  void ReadSections(Source provider){
   sections=new List<Source>{provider};
@@ -81,13 +81,14 @@ partial class TV {
   if(!IsLive||InRooms){ShowList(Math.Max(1,page+delta));return;}
   livePage=Math.Max(0,livePage+delta);Filter();
  }
+ bool InShelf{get{return sub==null&&parent==null&&section!=null&&IsDiscovery(section.Site);}}
  void SizeArt(){
   double widthLive=Math.Max(300,rows.ActualWidth-30);
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
   double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms?225:180))));
-  rows.Resources["TileWidth"]=width;
+  rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*1.39);
  }
@@ -202,13 +203,13 @@ partial class TV {
   Find<Button>("search").IsEnabled=canSearch;
   bool hasArt=!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
-  wall=IsLive?!compactLive:hasArt&&!compact;
+  wall=InShelf||(IsLive?!compactLive:hasArt&&!compact);
   bool channels=IsLive&&wall;
   view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":IsLive?"切换到频道卡片":"切换到海报";
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
   if(InRooms){
    liveQueue=filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;

@@ -46,6 +46,19 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <DataTemplate x:Key="Shelf">
+  <Border Padding="14,11" Background="#191F27" CornerRadius="7" ToolTip="{Binding Title}">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition Width="*"/><ColumnDefinition Width="26"/></Grid.ColumnDefinitions>
+    <TextBlock Foreground="#80BEF1" FontFamily="Segoe UI Variable Display" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding Number}"/>
+    <StackPanel Grid.Column="1">
+     <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+     <TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#D9BD83" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock Grid.Column="2" Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#92A9BF" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+   </Grid>
+  </Border>
+ </DataTemplate>
  <DataTemplate x:Key="Poster">
   <StackPanel ToolTip="{Binding Title}">
    <Grid Height="{DynamicResource ArtHeight}">

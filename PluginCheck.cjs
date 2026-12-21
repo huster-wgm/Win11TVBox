@@ -55,6 +55,17 @@ async function checkSports(host,categories){
  return '近期赛事抽查 '+attempts+' 场 · 返回线路 '+streams+' 条 · '+(errors?'请求或解码失败':'暂无可测直播流');
 }
 async function probe(s){
+ if(Number(s.type)===3&&['csp_DouDou','csp_DouDouGuard'].includes(s.api)){
+  return new Promise(resolve=>{
+   const child=spawn(client,['--probe-shelf'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),180000);
+   child.on('error',()=>resolve('片单检查未启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve(code===0?'豆瓣片单 · 分类、翻页、星际穿越全源搜索、主窗口实播和返回通过':'片单检索或实播未通过，查看 check.log');
+   });
+  });
+ }
  if(s.api==='csp_YueTingGuard'){
   return new Promise(resolve=>{
    const child=spawn(client,['--probe-listen'],{windowsHide:true,stdio:'ignore'});
@@ -207,6 +218,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

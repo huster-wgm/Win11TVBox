@@ -76,6 +76,12 @@ partial class TV {
    string type=Read(site,"type"),rule,reason=null;
    if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
     reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);
+   else if(type=="3"&&(api=="csp_DouDouGuard"||api=="csp_DouDou")){
+    if(used.Add("豆瓣片单")){
+     plan.Resources.Add(new Catalog{Key=DiscoveryKey,Name="豆瓣片单",Searchable=false,Changeable=false});
+     reason="豆瓣片单 · 分类推荐和全源找片";
+    }else reason="重复片单，已合并";
+   }
    else if(type=="3"&&api=="csp_SixVGuard"&&Read(site,"ext").TrimEnd('/')==SixRoot){
     if(used.Add("新6V")){
      var resource=new Catalog{Key=SixKey,Name="新6V",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
