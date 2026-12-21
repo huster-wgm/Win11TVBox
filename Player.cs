@@ -42,7 +42,7 @@ partial class TV {
    if(ep.Cid!=null||ep.EP!=null)queue=owner.list.Where(x=>ep.EP!=null?x.EP!=null:x.Cid!=null&&x.BV==ep.BV).ToArray();
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
-   pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
+   pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(Lessons(ep.Site)||Music(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.LocalFile!=null)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};

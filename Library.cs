@@ -109,6 +109,7 @@ partial class TV {
   }
   if(InRooms){RoomTabs(strip);return;}
   if(IsLive){
+   if(channelSearch!=null){ChannelButtons(strip);return;}
    var groups=list.Select(x=>x.ChannelGroup).Distinct().ToList();
    var select=new Button{Content=(channelGroup??"全部频道")+"  ▾",Background=selected,MaxWidth=210};
    select.Click+=(s,e)=>{
@@ -204,10 +205,10 @@ partial class TV {
   if(shortcuts&&OnCatalog)candidates=list.Where(x=>x.TypeId==null).ToList();
   Find<Button>("categories").Visibility=shortcuts?Visibility.Visible:Visibility.Collapsed;
   Shortcuts();
-  var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
+  var filtered=channelSearch!=null?channelSearch.Visible():candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   Find<Button>("auto").Visibility=InDrive||InDriveSearch?Visibility.Collapsed:Visibility.Visible;
-  bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic?false:InRooms?section.RoomSearch:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"筛选频道或分组":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
+  string hint = InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=(InDrive||InDriveSearch)&&canSearch?"输入时筛选当前列表，回车搜索已选目录及子目录。仅在本机检索。":hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
@@ -240,12 +241,12 @@ partial class TV {
   else if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
   if(selectedRow!=null&&rows.Items.Contains(selectedRow))rows.SelectedItem=selectedRow;
   else rows.SelectedIndex=-1;
-  Find<TextBlock>("count").Text=loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
+  Find<TextBlock>("count").Text=channelSearch!=null?filtered.Count+(channelSearch.Expanded?" 条线路":" 个频道"):loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
   Find<TextBlock>("emptyIcon").Text=InDrive?"\uE8B7":"\uE8B2";
   Find<Button>("retry").Content=InDrive&&driveRoot==""?"选择视频目录":"重新加载";
   Find<Button>("retry").Visibility=!loading&&term==""?Visibility.Visible:Visibility.Collapsed;
-  Find<TextBlock>("emptyText").Text=loading?"正在加载…":term!=""?(canSearch?((InDrive||InDriveSearch)?"当前列表无匹配，按回车在我的云盘搜索":"当前列表无匹配，按回车搜索片名"):"当前列表无匹配"):status.Text;
+  Find<TextBlock>("emptyText").Text=channelSearch!=null?(channelSearch.Pending?"正在搜索全部直播列表…":"已加载的列表没有匹配频道"):loading?"正在加载…":IsLive&&!InRooms&&term!=""?"当前分组无匹配，按回车搜索全部直播列表":term!=""?(canSearch?((InDrive||InDriveSearch)?"当前列表无匹配，按回车在我的云盘搜索":"当前列表无匹配，按回车搜索片名"):"当前列表无匹配"):status.Text;
  }
  static void Capture(Window window,string file){
   var visual=(FrameworkElement)window.Content;

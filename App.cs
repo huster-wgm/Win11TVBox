@@ -20,11 +20,12 @@ public class Entry {
  internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  internal Source PlaylistSource;
+ internal string ChannelSource,ChannelInfo;
  internal Entry IndexMatch;
  public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
  internal string RelayUrl,SharePath,Referer;
  internal int LastPage; // Zero means this provider did not report a page count.
- public string ChannelCaption{get{return RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
+ public string ChannelCaption{get{return ChannelInfo!=null?ChannelInfo:ChannelSource!=null?ChannelSource+" · "+ChannelGroup:RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  public string ChannelGroup{get;set;} public string Number{get;set;}
  public string Mark{get{
@@ -67,6 +68,8 @@ public class Catalog {
  public List<Entry> PanHits;
 }
 class Source {
+ internal DateTime ChannelsUntil;
+ internal List<Entry> Channels;
  internal D[] BiliFilters;
  internal Entry SearchPick;
  internal string SearchSummary;
@@ -206,7 +209,7 @@ partial class TV {
 
  async Task Refresh(bool force=false){
   w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;
-  ResetIndex();recent.Clear();bypassHome=force;
+  ClearChannelSearch();ResetIndex();recent.Clear();bypassHome=force;
   ++version;if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
   try{await Config(force);ChangeTab(true);}
@@ -214,6 +217,7 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
+  ClearChannelSearch();
   int id=++version;
   if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   var src=sub??section;if(src==null)return;
@@ -408,7 +412,7 @@ partial class TV {
 
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
-  Find<Button>("search").Click+=(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text="请在右上角输入 1 到 100 字的片名";return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&ManualMode(sub.Section)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
+  Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&ManualMode(sub.Section)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -418,7 +422,7 @@ partial class TV {
    }
    menu.IsOpen=true;
   };
-  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{livePage=0;Filter();};
+  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{ClearChannelSearch();livePage=0;Filter();};
   Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh(true);
   Find<Button>("prev").Click+=(s,e)=>TurnPage(-1);Find<Button>("next").Click+=(s,e)=>TurnPage(1);
   rows.PreviewMouseLeftButtonUp+=(s,e)=>{if(Mouse.Captured is Button)return;var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
