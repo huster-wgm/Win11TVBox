@@ -124,7 +124,7 @@
     <Image Source="{Binding Image}" Stretch="Uniform"/>
    </Grid>
    <StackPanel VerticalAlignment="Bottom"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
-    <TextBlock Text="{Binding ChannelGroup}" TextAlignment="Center" FontSize="11" Foreground="#9FAEC3" TextTrimming="CharacterEllipsis"/></StackPanel>
+    <TextBlock Text="{Binding ChannelCaption}" TextAlignment="Center" FontSize="11" Foreground="#9FAEC3" TextTrimming="CharacterEllipsis"/></StackPanel>
   </Grid>
  </DataTemplate>
  <DataTemplate x:Key="Line">

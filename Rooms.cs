@@ -11,6 +11,74 @@ using System.Windows.Controls;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ const string YY="YY",YyOrigin="https://www.yy.com";
+ static void IdentifyRelay(Entry item){
+  var m=Regex.Match(item.Url,@"\Ahttps://lunbo\.ottiptv\.cc/(huya|douyu|yy)/([1-9][0-9]{0,14})\z");
+  if(!m.Success)return;
+  var provider=m.Groups[1].Value;
+  item.Room=provider=="huya"?Huya:provider=="douyu"?Douyu:YY;
+  item.Id=m.Groups[2].Value;
+  item.RelayUrl=item.Url;
+  if(item.Room==YY){
+   if(item.ChannelGroup=="zonghe")item.ChannelGroup="综合";
+   if(item.ChannelGroup=="car")item.ChannelGroup="汽车";
+   if(item.ChannelGroup=="other")item.ChannelGroup="其他";
+  }
+  item.Detail=item.ChannelGroup+"   ·   "+item.Room+"   ·   房间 "+item.Id;
+ }
+ async Task CheckPlaylists(bool yyOnly=false){
+  var feeds=sources.Where(x=>x.Category==null&&x.Room==null&&(!yyOnly||x.Caption=="YY轮播")).ToArray();
+  if(feeds.Length==0)throw new Exception("未发现订阅直播列表");
+  var sample=Playlist("#EXTINF:-1 tvg-name=\"测试,频道\" group-title=\"一起看\",同名,测试\nhttps://lunbo.ottiptv.cc/huya/123\nhttps://lunbo.ottiptv.cc/huya/124\nhttps://lunbo.ottiptv.cc.example.org/huya/125\nhttps://lunbo.ottiptv.cc/yy/126?extra=1",feeds[0]);
+  if(sample.Count!=4||sample[0].Title!="同名,测试"||sample[0].Id!="123"||SameStation(sample[0],sample[1])||
+     sample.Skip(2).Any(x=>x.Room!=null))throw new Exception("轮播地址或房间匹配错误");
+  Log("PASS 同名不同房间、非指定域名和额外参数隔离");
+  var failed=new List<string>();
+  ChangeTab(false);
+  foreach(var src in feeds){
+   try{
+    nav.SelectedItem=src;await WaitShelf();
+    var relay=list.Where(x=>x.RelayUrl!=null).ToList();
+    var targets=relay.Count==0?list:relay;
+    Log(src.Caption+" 总计 "+list.Count+" 轮播 "+relay.Count);
+    if(!IsLive||section!=src||liveQueue==null||!liveQueue.Contains(targets[0]))throw new Exception("直播队列不一致");
+    if(relay.Count>0){
+     if(relay.Count>list.Count/2){
+      if(list[0].RelayUrl==null)throw new Exception("测试片排在实际频道之前");
+      var group=relay[0].ChannelGroup;
+      var button=Find<StackPanel>("shortcuts").Children.OfType<Button>().First(x=>Equals(x.Content,group));
+      button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      if(liveQueue.Count!=list.Count(x=>x.ChannelGroup==group))throw new Exception("轮播分组错误");
+      if(liveQueue.Count>batch){
+       TurnPage(1);
+       if(rows.Items[0]!=liveQueue[batch])throw new Exception("直播翻页错误");
+       TurnPage(-1);
+      }
+      if(yyOnly)Capture(w,"yy-list.png");
+     }
+     query.Text=relay[0].Id;
+     if(!liveQueue.Contains(relay[0])||liveQueue.Any(x=>x.Id!=relay[0].Id&&!x.Detail.Contains(query.Text)&&!x.Title.Contains(query.Text)))throw new Exception("房间号筛选错误");
+     query.Clear();channelGroup=null;Filter();
+    }
+    bool played=false;
+    foreach(var entry in targets.Take(3)){
+     var deck=new Deck(this,entry,true);
+     try{
+      await deck.Start(true);
+      if(entry.RelayUrl!=null){
+       await deck.Start(true,true,true);
+       deck.VerifyRelay(entry);
+      }
+      played=true;break;
+     }catch(Exception ex){Log(src.Caption+" 抽查失败 "+ex.Message);}
+     finally{deck.Close();}
+    }
+    if(!played||activeDeck!=null||section!=src)throw new Exception("实播或返回失败");
+    Log("PASS "+src.Caption+" 主窗口实播"+(relay.Count>0?"、同房间重连":"")+"和返回");
+   }catch(Exception ex){Log(src.Caption+" "+ex.Message);failed.Add(src.Caption);}
+  }
+  if(failed.Any())throw new Exception("直播列表未通过 "+String.Join("、",failed));
+ }
  const string Huya="虎牙",Douyu="斗鱼",DyOrigin="https://m.douyu.com";
  const string dyMobile="Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
  static readonly string[] huGroups={"推荐","娱乐","网游","单机","手游"};
@@ -98,12 +166,14 @@ partial class TV {
   }
   return urls.Distinct().ToList();
  }
- async Task<List<string>> DouyuStreams(Entry room,Func<bool> cancelled,bool test){
+ async Task<List<string>> WebRoomStreams(Entry room,Func<bool> cancelled,bool test){
+  bool yy=room.Room==YY;
+  string origin=yy?YyOrigin:DyOrigin;
   var parser=new SiteParser(this);
   try{
-   await parser.Start(DyOrigin);
+   await parser.Start(origin);
    var core=parser.web.CoreWebView2;
-   core.Settings.UserAgent=dyMobile;
+   if(!yy)core.Settings.UserAgent=dyMobile;
    var urls=new List<string>();
    core.WebResourceResponseReceived+=(s,e)=>{
     if(parser.closed||e.Response.StatusCode<200||e.Response.StatusCode>=300)return;
@@ -111,12 +181,15 @@ partial class TV {
     if(!Media(url))return;
     var u=new Uri(url);
     string mime=e.Response.Headers.Contains("Content-Type")?e.Response.Headers.GetHeader("Content-Type").Split(';')[0]:"";
-    if(!Regex.IsMatch(u.Host,@"\.(douyucdn2?\.cn|douyu\.com|livehwc4\.com)$",RegexOptions.IgnoreCase))return;
-    if(!Regex.IsMatch(mime,@"^application/(vnd\.apple\.mpegurl|x-mpegurl)$",RegexOptions.IgnoreCase)&&
+    if(yy){
+     if(!u.Host.EndsWith(".yy.com",StringComparison.OrdinalIgnoreCase)||!u.Host.Contains("flv")||
+        !String.Equals(new Uri(core.Source).AbsolutePath.Trim('/'),room.Id,StringComparison.Ordinal))return;
+    }else if(!Regex.IsMatch(u.Host,@"\.(douyucdn2?\.cn|douyu\.com|livehwc4\.com)$",RegexOptions.IgnoreCase))return;
+    if(!(yy&&mime=="video/x-flv")&&!Regex.IsMatch(mime,@"^application/(vnd\.apple\.mpegurl|x-mpegurl)$",RegexOptions.IgnoreCase)&&
        !Regex.IsMatch(u.AbsolutePath,@"\.(m3u8|flv)$",RegexOptions.IgnoreCase))return;
     if(!urls.Contains(url))urls.Add(url);
    };
-   core.Navigate(DyOrigin+"/"+room.Id);
+   core.Navigate(origin+"/"+room.Id);
    for(int i=0;i<30;i++){
     await Task.Delay(400);
     if(cancelled()||parser.closed)throw new OperationCanceledException();
@@ -130,7 +203,7 @@ partial class TV {
       if(v){v.muted=true;if(v.currentSrc&&v.paused&&!v.dataset.started){v.dataset.started='1';v.play().catch(()=>{});}}
       return v?(v.error?'error':v.readyState):'pending';
     })()");
-    if(test&&i%10==3)Log("斗鱼视频状态 "+state);
+    if(test&&i%10==3)Log(room.Room+"视频状态 "+state);
    }
    return urls;
   }finally{parser.Close();}

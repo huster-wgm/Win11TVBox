@@ -77,6 +77,7 @@ partial class TV {
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
+    if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
     if(name=="直播换源"){await CheckStations();continue;}
     if(name=="媒体错误"){await CheckMediaErrors();continue;}
     if(name=="配置缓存"){await CheckCachedConfig();continue;}

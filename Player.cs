@@ -277,13 +277,39 @@ partial class TV {
    }
   }
   string lastRoomStream;
+  public void VerifyRelay(Entry entry){
+   if(!testingDeck||queue[current]!=entry||Actual!=entry.Room||lastRoomStream==null||!episodes.Items.Cast<Entry>().SequenceEqual(tv.liveQueue))
+    throw new Exception("房间或直播队列发生变化");
+   Log("重连 "+Actual+" 房间 "+entry.Id+(lastRoomStream==entry.RelayUrl?" 订阅线路":" 平台线路"));
+  }
   async Task PlayRoom(Entry room,bool recovering){
    generation++;Stop();
    clock.Text=recovering?"正在重连…":"正在连接…";
    Get<TextBlock>("nowPlaying").Text=room.Title;
    Get<TextBlock>("trackTitle").Text=room.Title;
    Get<TextBlock>("trackInfo").Text=room.Detail;
-   var links=room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.DouyuStreams(room,()=>closed,testingDeck);
+   if(room.RelayUrl!=null){
+    bool alternateFirst=recovering&&tv.autoSwitch&&lastRoomStream==room.RelayUrl;
+    if(alternateFirst){
+     try{await PlayPlatform(room,true);return;}
+     catch(OperationCanceledException){if(closed)throw;}
+     catch(Exception){if(closed)throw new OperationCanceledException();}
+     generation++;Stop();
+    }
+    try{
+     await LoadTrack(room,room.RelayUrl);
+     lastRoomStream=room.RelayUrl;
+     if(testingDeck)Log(room.Room+" 轮播原线路 "+room.Id);
+     return;
+    }catch(Exception){
+     if(closed||!tv.autoSwitch||alternateFirst)throw;
+     generation++;Stop();clock.Text="正在连接同一直播间…";
+    }
+   }
+   await PlayPlatform(room,recovering);
+  }
+  async Task PlayPlatform(Entry room,bool recovering){
+   var links=room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
    if(closed)throw new OperationCanceledException();
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
@@ -319,7 +345,7 @@ partial class TV {
     panel.Controls[0].Text="♫   "+ep.Series+"\n\n"+ep.Title;
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
-   Get<TextBlock>("sourceName").Text=Origin(ep);
+   Get<TextBlock>("sourceName").Text=Origin(ep)+(ep.RelayUrl==null?"":roomUrl==ep.RelayUrl?" · 轮播":" · 直播间");
    var title=Music(ep.Site)||String.IsNullOrWhiteSpace(ep.Series)?ep.Title:ep.Series+"   "+ep.Title;
    Get<TextBlock>("nowPlaying").Text=title;
    win.Title=title+"   ·   WinTVBox";
@@ -349,7 +375,15 @@ partial class TV {
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":null;
-   engine=new MediaEngine(panel.Handle,ep.UA,referer,(int)volume.Value,test||muted,audioOnly);
+   string agent=ep.UA;
+   if(ep.RelayUrl!=null){
+    if(roomUrl==ep.RelayUrl)referer=null;
+    else{
+     referer=(ep.Room==Huya?"https://www.huya.com/":ep.Room==YY?YyOrigin+"/":DyOrigin+"/")+ep.Id;
+     agent=ep.Room==Douyu?dyMobile:desktop;
+    }
+   }
+   engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
    var reading=ReadEvents(engine,run);
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
@@ -435,12 +469,16 @@ partial class TV {
  }
  async Task VerifyEmbeddedReturn(){
   var original=list;
+  bool paged=IsLive&&!InRooms,originalCompact=compactLive;
+  int originalPage=livePage;
+  string originalGroup=channelGroup;
   try{
    var source=sources.First(s=>s.Category==null);
    var stream=(await Load(source,1)).First();
    list=Enumerable.Range(1,90).Select(n=>new Entry{Title="节目 "+n,Detail="窗口返回测试",Label="选集"}).ToList();
    list[60]=stream;
-   Filter();rows.SelectedIndex=60;rows.ScrollIntoView(stream);rows.UpdateLayout();
+   if(paged){compactLive=true;livePage=60/batch;channelGroup=null;}
+   Filter();rows.SelectedItem=stream;rows.ScrollIntoView(stream);rows.UpdateLayout();
    await Task.Delay(250);
    var scroll=ResultsScroll(rows);var offset=scroll.VerticalOffset;
    if(offset<=0||rows.SelectedItem!=stream)throw new Exception("测试列表未滚动");
@@ -450,11 +488,11 @@ partial class TV {
     await deck.Start(true);
     deck.TestReturn();
     await Task.Delay(180);
-    if(activeDeck!=null||rows.SelectedItem!=stream||Math.Abs(scroll.VerticalOffset-offset)>.1||w.Title!=before)
+    if(activeDeck!=null||rows.SelectedItem!=stream||Math.Abs(scroll.VerticalOffset-offset)>.1||w.Title!=before||paged&&(livePage!=60/batch||rows.SelectedIndex!=60%batch))
      throw new Exception("返回未还原原列表");
     Log("PASS 原窗口播放并返回，保留第 61 项和滚动位置 "+offset);
    }finally{deck.Close();}
-  }finally{list=original;Filter();}
+  }finally{list=original;compactLive=originalCompact;livePage=originalPage;channelGroup=originalGroup;Filter();}
  }
  async Task Watch(Entry ep,bool test){
   var deck=new Deck(this,ep,test);

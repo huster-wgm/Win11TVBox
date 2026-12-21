@@ -20,6 +20,8 @@ public class Entry {
  internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  internal Source PlaylistSource;
+ internal string RelayUrl;
+ public string ChannelCaption{get{return RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  public string ChannelGroup{get;set;} public string Number{get;set;}
  public string Mark{get{
@@ -118,7 +120,9 @@ partial class TV {
   AddVod(sites);AddLib(sites);AddCatalogs(plan);if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
- static int Rank(Entry e){var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
+ static int Rank(Entry e){
+  if(e.Url.StartsWith("https://cdn.jsdelivr.net/gh/feiyang666999/testvideo/",StringComparison.Ordinal))return 20;
+  var u=new Uri(e.Url);int n=Array.IndexOf(priority,u.Host);return n>=0&&u.Scheme=="https"?n:10;}
  static List<Entry> Playlist(string text,Source src){
   var result=new List<Entry>();string group="",title="",ua=src.UA,logo=null;
   var seen=new HashSet<string>();
@@ -127,7 +131,12 @@ partial class TV {
    if(s.StartsWith("#EXTINF")){
     var pic=Regex.Match(s,"tvg-logo=\\\"(https://[^\\\"]+)").Groups[1].Value;
     logo=Media(pic)?pic:null;
-    title=s.Substring(s.LastIndexOf(',')+1);group=Regex.Match(s,"group-title=\"([^\"]+)").Groups[1].Value;
+    int split=-1;bool quoted=false;
+    for(int i=8;i<s.Length;i++){
+     if(s[i]=='"')quoted=!quoted;
+     if(!quoted&&s[i]==','){split=i;break;}
+    }
+    title=split<0?"":s.Substring(split+1).Trim();group=Regex.Match(s,"group-title=\"([^\"]+)").Groups[1].Value;
     var a=Regex.Match(s,"http-user-agent=\"([\\w./-]+)\"");ua=a.Success?a.Groups[1].Value:src.UA;continue;
    }
    if(s.StartsWith("#")||s=="")continue;
@@ -137,7 +146,9 @@ partial class TV {
     string url=raw.Split('$','|')[0].Trim();
     if(group=="列表更新时间"||!Media(url)||!seen.Add(url))continue;
     Uri u=new Uri(url);
-    result.Add(new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=ua});
+    var item=new Entry{Title=title,Label="LIVE",PlaylistSource=src,Image=logo,ChannelGroup=group==""?"其他":group,Detail=group+"   ·   "+u.Host,Url=url,UA=ua};
+    IdentifyRelay(item);
+    result.Add(item);
    }
   }
   var sorted=result.OrderBy(Rank).ToList();
