@@ -8,6 +8,7 @@ partial class TV {
  bool OnCatalog{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="catalog";}}
 
  static string CatalogHint(Catalog site){
+  if(site.Key==SixKey)return "新6V  ·  选择节目查看资源链接，点击链接行即可复制。";
   if(site.Plugin!=null)return site.Name+"  ·  Windows 插件";
   if(site.Api!=null)return site.Name+"  ·  订阅片库";
   if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
@@ -16,8 +17,8 @@ partial class TV {
  void AddCatalogs(ImportPlan plan){
   int index=0;
   var builtins=nativeRules.Keys.Select(k=>k=="韩剧"?"韩迷":k).Select(k=>new Catalog{Key=k,Name=k});
-  cloudSites=plan.Plugins.Where(x=>x.Cloud&&x.Searchable).ToArray();
-  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Feeds))
+  cloudSites=plan.Plugins.Concat(plan.Resources).Where(x=>x.Cloud&&x.Searchable).ToArray();
+  foreach(var site in builtins.Concat(plan.Plugins.Where(x=>!x.Cloud)).Concat(plan.Resources).Concat(plan.Feeds))
    sources.Insert(index++,new Source{Site=site,Name=site.Name,Section="推荐",Category="catalog"});
  }
  static List<Entry> CatalogFilms(Catalog site,D data){
@@ -62,6 +63,7 @@ partial class TV {
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
+    if(name=="新6V"){await CheckSix();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="直链"){

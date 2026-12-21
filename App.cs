@@ -36,7 +36,7 @@ public class Entry {
  public bool DirectInput,LiveInput;
  public string ShareLink;
  public bool Single;
- public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return ShareLink!=null?"复制链接":Site!=null&&Site.Cloud?"查看分享":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
+ public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}
 }
 public class Catalog {
  public string Key, Name, Api, Format, Plugin;
@@ -279,6 +279,7 @@ partial class TV {
  [STAThread]static void Main(string[] args){
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
+   if(args.Length==1&&args[0]=="--probe-six"){Environment.ExitCode=ProbeSix().GetAwaiter().GetResult();return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
    tv.w.Loaded+=async(s,e)=>{if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
    if (args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}

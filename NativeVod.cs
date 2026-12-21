@@ -21,6 +21,7 @@ partial class TV {
   try{return await Feed(line,query);}catch(Exception ex){if(Environment.GetCommandLineArgs().Contains("--test"))Log(line+" "+ex.Message);return null;}
  }
  static async Task<List<Entry>> NativePage(Source src,int page){
+  if(src.Site.Key==SixKey)return await SixPage(src,page);
   if(src.Site.Plugin!=null)return await PluginPage(src,page);
   if(src.Site.Api!=null)return await FeedPage(src,page);
   if(src.Site.Key=="糯米")return await NuomiPage(src,page);

@@ -29,6 +29,17 @@ function decode(p,audio=false){
 }
 const clean=e=>/^(guard_|drpy_|mpv_|no_direct_stream)[a-z_]*$/.test(e.message)?e.message:'请求失败';
 async function probe(s){
+ if(s.api==='csp_SixVGuard'&&String(s.ext).replace(/\/$/,'')==='https://www.xb6v.com'){
+  return new Promise(resolve=>{
+   const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-six'],{windowsHide:true,stdio:'ignore'});
+   const limit=setTimeout(()=>child.kill(),35000);
+   child.on('error',()=>resolve('新6V 检查程序无法启动'));
+   child.on('close',code=>{
+    clearTimeout(limit);
+    resolve('原生资源目录 · '+({0:'检索、详情及磁力格式验证通过',2:'检索未匹配',3:'详情无磁力链接',4:'请求超时'}[code]||'请求失败'));
+   });
+  });
+ }
  const id=s.api.toLowerCase().replace(/^csp_/,'').replace(/guard$/,'').replace(/^s_zps$/,'szps');
  const group=Object.keys(groups).find(k=>groups[k].split(' ').includes(id));
  if(!group)return s.api.startsWith('csp_')?'无对应适配器，未联网':'外部脚本，未执行';

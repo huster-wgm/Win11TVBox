@@ -27,7 +27,7 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 ```powershell
 .\out\native\plugins\node.exe .\out\native\PluginCheck.cjs
-Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动漫=仙逆 插件换源 有声小说 网盘' -WindowStyle Hidden -Wait
+Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴士动漫=仙逆 插件换源 有声小说 新6V 网盘' -WindowStyle Hidden -Wait
 ```
 
 ## 点播来源
@@ -41,6 +41,7 @@ Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴�
 | 糯米 | 旺旺影视 vip.wwgz.cn:5200，C# 读取网页中的片单与 HLS 分集 | 站内搜索无结果时补查本源首页。实测线路 1 可用，线路 2 部分地址无法播放 |
 | 比特 | Windows 插件 Bttwoo | 支持搜索和同集换源 |
 | 巴士动漫 | Windows 插件 Dm84 | 支持搜索和同集换源 |
+| 新6V | 原生分类浏览和资源检索 | 只复制磁力、电驴或已识别的网盘地址，不自动下载或启动外部工具 |
 | 有声小说 | Windows 插件 YueTing | 按原配置只浏览分类和收听，不参加影视换源 |
 | 立播 | 在主窗口中用 WebView2 读取页面和播放地址，优先 BD 线路 | 网盘资源不能直接播放，部分线路可能超时 |
 | B 站 | 官方搜索 | 可能有地区或会员限制，不用于自动换源 |
@@ -51,7 +52,7 @@ Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 比特=仙逆 巴�
 
 点播侧栏每个片源只显示一次。选择片源后，在右侧标题下切换分类或打开「全部分类」。立播默认显示最近更新，B 站的影视分区、合集和教育专题共用一个入口，兔小贝也按分类浏览。翻页或从搜索返回时保留所选分类。按 Ctrl+F 输入片名可筛选当前页面，按回车并行查询可搜索的原生和订阅来源。结果陆续返回后即可点开。打开影片后可以切换来源、线路和分集。按 Esc 清除筛选或返回，Alt+左方向键返回上一页。
 
-在搜索结果页点击「网盘分享」，用同一个片名检索 YpanSo、BpanSo。选择条目查看分享，点击链接行复制地址。该页签按需查询，不会把网盘链接送入播放队列或自动换源。分享可能过期，客户端不代登录、不代取文件。
+在搜索结果页点击「网盘与磁力」，用同一个片名检索 YpanSo、BpanSo 和新6V。新6V 使用 Windows 原生 HTTP 接口读取网站的推荐、分类、分页和详情，关键词搜索暂取第一页。选择条目查看分享，点击链接行复制地址。该页签按需查询，不会把网盘链接送入播放队列或自动换源。分享可能过期，客户端不代登录、不代取文件。
 
 直播页支持频道卡片和列表视图。按分组和关键词筛选后，每页显示 48 条线路，播放器的频道列表保留筛选结果。没有台标时显示频道简称。同名频道可能有不同线路。
 

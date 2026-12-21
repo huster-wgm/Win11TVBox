@@ -52,7 +52,7 @@ partial class TV {
   return a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
  IEnumerable<Source> Providers(string term,bool bili){
-  foreach(var s in sources.Where(x=>x.Site!=null&&x.Site.Searchable&&(bili||x.Site.Changeable)).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
+  foreach(var s in sources.Where(x=>x.Site!=null&&!x.Site.Cloud&&x.Site.Searchable&&(bili||x.Site.Changeable)).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
    yield return new Source{Category="catalogSearch",Site=s.Site,Url=term,Name=s.Site.Name};
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
   if(bili)yield return new Source{Category="search",Name="B 站",Url=term};
@@ -80,7 +80,7 @@ partial class TV {
   status.Text="正在检索 "+providers.Count+" 个来源…";
   Action<Source,List<Entry>> publish=(provider,films)=>{
    if(stale()||!completed.Add(provider.Name))return;
-   status.Text=(cloud?"网盘搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   status.Text=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
@@ -110,7 +110,7 @@ partial class TV {
   Find<Button>("next").IsEnabled=list.Count>0;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   status.Text=(list.Count==0?"未找到匹配的节目":"共 "+list.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
-  if(cloud&&list.Count>0)status.Text+="   ·   查看分享后可复制链接，网盘资源不参与换源";
+  if(cloud&&list.Count>0)status.Text+="   ·   查看资源后可复制链接，资源不参与换源";
   if(list.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(3),Films=list,Summary=status.Text};

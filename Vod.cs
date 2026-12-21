@@ -71,6 +71,6 @@ partial class TV {
  void Back(){
   if(parent==null){sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=CloudResults?"选择节目查看网盘分享":"选择节目查看分集";
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=CloudResults?"选择节目查看资源链接":"选择节目查看分集";
  }
 }

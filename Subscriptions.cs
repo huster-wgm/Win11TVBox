@@ -59,6 +59,7 @@ partial class TV {
   return link.StartsWith("https://nos.netease.com/")&&Media(link)?link:"";
  }
  class ImportPlan{
+  public readonly List<Catalog> Resources=new List<Catalog>();
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
   public List<Catalog> Plugins=new List<Catalog>();
@@ -76,6 +77,13 @@ partial class TV {
    string type=Read(site,"type"),rule,reason=null;
    if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
     reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);
+   else if(type=="3"&&api=="csp_SixVGuard"&&Read(site,"ext").TrimEnd('/')==SixRoot){
+    if(used.Add("新6V")){
+     var resource=new Catalog{Key=SixKey,Name="新6V",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     plan.Resources.Add(resource);
+     reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 仅复制链接";
+    }else reason="重复片源，已合并";
+   }
    else if(BiliFeed(site)!="")reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(IsRabbit(site))reason="兔小贝分类";
