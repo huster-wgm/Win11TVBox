@@ -274,6 +274,15 @@
    <TextBlock Name="shareProvider" TextTrimming="CharacterEllipsis" Margin="16,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
   </DockPanel>
   <Grid Grid.Row="1" Name="shareBrowser"/>
-  <TextBlock Grid.Row="2" Name="shareStatus" Foreground="#A5B8CE" TextWrapping="Wrap" Margin="20,10" FontSize="13"/>
+  <DockPanel Grid.Row="2" Background="#191C21" LastChildFill="True">
+   <StackPanel Name="shareControls" Orientation="Horizontal" Visibility="Collapsed" Margin="12,7,0,7">
+    <Button Name="sharePause" Content="暂停" Background="#23537A" MinWidth="64"/>
+    <Button Name="shareRewind" Content="−10 秒" ToolTip="后退 10 秒"/>
+    <Button Name="shareForward" Content="+10 秒" ToolTip="前进 10 秒"/>
+    <Button Name="shareMute" Content="静音" ToolTip="切换此页声音"/>
+    <TextBlock Name="shareClock" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#BFDFFF"/>
+   </StackPanel>
+   <TextBlock Name="shareStatus" Foreground="#A5B8CE" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20,10" FontSize="13"/>
+  </DockPanel>
  </Grid>
 </Grid></Window>
