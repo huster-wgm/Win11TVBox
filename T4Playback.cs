@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ sealed class T4Option {
+  public string Url,Name;
+  public PlaybackHeaders Headers;
+  public string Identity{get{return Url+"\n"+Headers.Agent+"\n"+Headers.Referer;}}
+ }
+ static bool T4Direct(D row){return Read(row,"parse","0")=="0"&&Read(row,"jx","0")=="0";}
+ static List<T4Option> T4Options(D data,PlaybackHeaders defaults){
+  if(!T4Direct(data))throw new IOException("此线路要求额外解析");
+  var options=new List<T4Option>();
+  var seen=new HashSet<string>(StringComparer.Ordinal);
+  var common=defaults.Copy();common.Fields(data);
+  object raw;
+  data.TryGetValue("url",out raw);
+  var array=raw as System.Collections.IList;
+  string label="";
+  foreach(var item in (array==null?new object[]{raw}:array.Cast<object>()).Take(64)){
+   var headers=common.Copy();
+   var map=item as D;
+   string value=item as string;
+   if(map!=null){
+    label="";
+    if(!T4Direct(map))continue;
+    headers.Fields(map);
+    value=Read(map,"url");label=Read(map,"name",Read(map,"title"));
+   }
+   if(String.IsNullOrWhiteSpace(value)){label="";continue;}
+   string url=headers.MediaPath(value);
+   if(!Media(url)){
+    label=map==null?value:"";continue;
+   }
+   var option=new T4Option{Url=url,Headers=headers,Name=Regex.IsMatch(label,@"\A[\p{L}\p{N} ._+()（）-]{1,20}\z")?label.Trim():""};
+   label="";
+   if(seen.Add(option.Identity))options.Add(option);
+  }
+  if(options.Count==0)throw new IOException("该线路未提供可直接播放的媒体地址");
+  return options;
+ }
+ partial class Deck {
+  string lastT4;
+  async Task PlayT4(Entry ep,bool recovering,Func<bool> restored){
+   if(!recovering){lastT4=null;generation++;Stop();}
+   clock.Text="正在获取播放线路…";
+   var data=await QueryFeed(ep.Site,"play="+Uri.EscapeDataString(ep.PlayId)+"&flag="+Uri.EscapeDataString(ep.Label));
+   if(closed||restored!=null&&restored())throw new OperationCanceledException();
+   var options=T4Options(data,new PlaybackHeaders{Agent=ep.Site.Agent??ep.UA,Referer=ep.Site.Referer??ep.Referer});
+   Exception failure=new IOException("当前线路已中断");
+   foreach(var option in options.Where(x=>!recovering||x.Identity!=lastT4).Take(tv.autoSwitch?3:1)){
+    try{
+     await LoadTrack(ep,option.Url,option);
+     if(closed)throw new OperationCanceledException();
+     lastT4=option.Identity;
+     return;
+    }catch(Exception ex){
+     if(closed)throw new OperationCanceledException();
+     if(testingDeck)Log("T4 "+option.Name+" 线路失败 "+ex.GetType().Name);
+     failure=ex;generation++;Stop();
+    }
+   }
+   throw failure;
+  }
+  public async Task CheckT4Recovery(){
+   await Start(true);
+   if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"))throw new IOException("首选线路不正确");
+   var first=lastT4;
+   var before=pos;
+   await Recover(true);
+   await WaitFor(()=>pos>=before-2&&pos<before+6,15000,"T4 恢复进度");
+   var resumed=pos;
+   await WaitFor(()=>pos>resumed+.7,6000,"T4 切换后继续播放");
+   AssertEmbedded();Log("PASS T4 断点续播 "+resumed.ToString("0.0")+" 秒");
+   if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"))throw new IOException("未换到备用线路");
+  }
+ }
+ static async Task ServeT4(TcpListener server,byte[] body){
+  for(int n=0;n<2;n++){
+   using(var client=await server.AcceptTcpClientAsync())
+   using(var stream=client.GetStream()){
+    var reader=new StreamReader(stream,Encoding.ASCII);
+    var line=await reader.ReadLineAsync();
+    if(line==null||!line.StartsWith("GET /api?play=test%26id&flag=test "))throw new IOException("T4 参数不匹配");
+    while(!String.IsNullOrEmpty(await reader.ReadLineAsync())){}
+    var head=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
+    await stream.WriteAsync(head,0,head.Length);await stream.WriteAsync(body,0,body.Length);
+   }
+  }
+ }
+ async Task CheckT4(){
+  var sample=Json(@"{""url"":[""高清"",""https://example.org/a|User-Agent=A"",""https://example.org/a|User-Agent=A"",""file:///bad"",""http://localhost/test"",{""url"":""https://example.org/b"",""parse"":1},{""url"":""https://example.org/c"",""name"":""标清""}]}");
+  var rows=T4Options(sample,new PlaybackHeaders{Agent="B"});
+  if(rows.Count!=2||rows[0].Name!="高清"||rows[0].Headers.Agent!="A"||rows[1].Headers.Agent!="B"||rows[1].Name!="标清")throw new IOException("多线解析错误");
+  sample["jx"]=1;
+  try{T4Options(sample,new PlaybackHeaders());throw new Exception("未拒绝解析请求");}catch(IOException){}
+  Log("PASS T4 地址数组、对象、去重、请求头隔离和拒绝非直连");
+  var src=sources.Single(x=>ShortDrama(x.Site)&&x.Site.Key=="short-nl");
+  var films=await NativePage(src,1);
+  var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First();
+  var body=Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{
+   url=new object[]{"主线",video.PlayId,new{name="备用",url=video.PlayId,header=new{ua="WinTVBox/1.0"}}}
+  }));
+  var prior=list;bool enabled=autoSwitch;
+  var server=new TcpListener(IPAddress.Loopback,0);server.Start();
+  try{
+   var serving=ServeT4(server,body);
+   var catalog=new Catalog{Format="4",Agent=desktop,Key="t4-test",Name="测试片库",Api="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/api"};
+   var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="短剧实播",Title=video.Title};
+   list=new List<Entry>{ep};autoSwitch=true;
+   var deck=new Deck(this,ep,true);
+   try{await deck.CheckT4Recovery();await serving;}finally{deck.Close();}
+   Log("PASS 本机 T4 接口模拟中断，同集两组请求头在主窗实播");
+  }finally{server.Stop();list=prior;autoSwitch=enabled;}
+ }
+}

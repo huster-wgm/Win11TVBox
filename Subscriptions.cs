@@ -385,20 +385,9 @@ partial class TV {
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
   return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();
  }
- static string FeedPlayback(D data,PlaybackHeaders headers){
-  if(Read(data,"parse","0")!="0"||Read(data,"jx","0")!="0")throw new IOException("此线路要求额外解析");
-  headers.Fields(data);
-  string url=headers.MediaPath(Read(data,"url"));
-  if(!Media(url))throw new IOException("该线路未提供可直接播放的媒体地址");
-  return url;
- }
- static async Task<string> FeedStream(Entry ep,PlaybackHeaders headers){
+ static string FeedStream(Entry ep,PlaybackHeaders headers){
   headers.Agent=ep.Site.Agent??headers.Agent;headers.Referer=ep.Site.Referer??headers.Referer;
   if(ep.Site.Format!="4"&&FeedMedia(ep.PlayId))return headers.MediaPath(ep.PlayId);
-  if(ep.Site.Format=="4"){
-   var data=await QueryFeed(ep.Site,"play="+Uri.EscapeDataString(ep.PlayId)+"&flag="+Uri.EscapeDataString(ep.Label));
-   return FeedPlayback(data,headers);
-  }
   throw new IOException("该线路未提供可直接播放的媒体地址");
  }
 }

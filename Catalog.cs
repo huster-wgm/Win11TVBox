@@ -127,6 +127,7 @@ partial class TV {
     if(name=="网盘预览"||name=="夸克预览"){await CheckSharePreview(name=="夸克预览");continue;}
     if(name=="糯米片单"){await CheckNuomiIndex();continue;}
     if(name=="检索翻页"){await CheckSearchPages();continue;}
+    if(name=="T4多线"){await CheckT4();continue;}
     if(name=="播放请求"){await CheckPlaybackHeaders();continue;}
     if(name=="媒体错误"){await CheckMediaErrors();continue;}
     if(name=="配置缓存"){await CheckCachedConfig();continue;}

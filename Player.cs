@@ -263,16 +263,19 @@ partial class TV {
     if(!recovering)recoveries=0;
     var initial=queue[current];
     var active=await tv.TryRoutes(initial,pool,async e=>{
-     if(recovering&&e==initial&&e.Room==null)throw new Exception("当前线路已中断");
+     bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
+     if(recovering&&e==initial&&e.Room==null&&!t4)throw new Exception("当前线路已中断");
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
      try{
       if(Gimy(e.Site))await PlayGimy(e,()=>closed,test,async url=>{
        try{await LoadTrack(e,url);}
        catch{generation++;Stop();throw;}
       });
+      else if(t4)await PlayT4(e,recovering&&e==initial,restored);
       else if(e.Room==null)await LoadTrack(e);
       else await PlayRoom(e,recovering);
      }catch(Exception err){
+      if(restored!=null&&restored())throw new OperationCanceledException();
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
@@ -357,7 +360,7 @@ partial class TV {
    }
    throw failure;
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null){
    bool test=testingDeck;int run=++generation;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
@@ -404,8 +407,9 @@ partial class TV {
     if(test)Log(name+" 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
-   var headers=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
-   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?await FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   var headers=option==null?new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer}:option.Headers;
+   if(option!=null&&option.Name!="")Get<TextBlock>("sourceName").Text=Origin(ep)+" · "+option.Name;
+   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;

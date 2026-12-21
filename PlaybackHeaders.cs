@@ -68,12 +68,12 @@ partial class TV {
      sample.Take(2).Any(x=>x.Referer!=refUrl)||sample.Skip(2).Any(x=>x.Referer!=null||x.UA!=src.UA))
    throw new IOException("直播请求头识别或隔离错误");
   var t4=new D{{"url","https://media.example.org/watch"},{"header","{\"user-agent\":\"Player 2.0\",\"Referer\":\""+refUrl+"\"}"}};
-  var h=new PlaybackHeaders();
-  if(FeedPlayback(t4,h)!="https://media.example.org/watch"||h.Agent!="Player 2.0"||h.Referer!=refUrl)throw new IOException("T4 字符串请求头错误");
+  var single=T4Options(t4,new PlaybackHeaders()).Single();
+  if(single.Url!="https://media.example.org/watch"||single.Headers.Agent!="Player 2.0"||single.Headers.Referer!=refUrl)throw new IOException("T4 字符串请求头错误");
   t4["header"]=new D{{"User-Agent","Player 3.0"},{"Referer",refUrl}};
   t4["url"]="https://media.example.org/watch|User-Agent=Test%204.0";
-  h=new PlaybackHeaders();
-  if(FeedPlayback(t4,h)!="https://media.example.org/watch"||h.Agent!="Test 4.0"||h.Referer!=refUrl)throw new IOException("T4 对象或地址请求头错误");
+  single=T4Options(t4,new PlaybackHeaders()).Single();
+  if(single.Url!="https://media.example.org/watch"||single.Headers.Agent!="Test 4.0"||single.Headers.Referer!=refUrl)throw new IOException("T4 对象或地址请求头错误");
   Log("PASS 直播、T4 请求头优先级、换台隔离和无效值过滤");
   var saved=list;var savedQueue=liveQueue;bool previous=autoSwitch;
   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
