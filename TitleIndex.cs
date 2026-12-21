@@ -12,7 +12,9 @@ using System.Windows.Controls;
 partial class TV {
  const string CzSection="cz-index";
  const string CzHint="厂长仅提供片目   ·   已匹配的片名可直接在标注来源选集，其他片名继续全源搜索";
- bool hasCz;
+ bool indexAvailable;
+ string indexTiming;
+ bool hasCz{get{return indexAvailable&&ScopeLevel("index",1)>0;}}
  bool InIndex{get{return parent==null&&sub!=null&&sub.Category=="all"&&sub.Section==CzSection;}}
  static List<Entry> CzTitles(string text){
   var rows=new List<Entry>();
@@ -38,7 +40,7 @@ partial class TV {
  CancellationTokenSource indexCancel;
  void ResetIndex(){
   var stop=indexCancel;
-  indexRequest=null;indexCancel=null;indexedTerm=null;
+  indexRequest=null;indexCancel=null;indexedTerm=null;indexTiming=null;
   if(stop!=null)stop.Cancel();
  }
  async Task<List<Entry>> FetchTitles(string term,CancellationTokenSource stop){
@@ -62,8 +64,11 @@ partial class TV {
   ResetIndex();
   indexedTerm=term;indexExpires=DateTime.UtcNow.AddMinutes(3);
   indexCancel=new CancellationTokenSource(10000);
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  indexTiming="正在检索…";
   var request=indexRequest=FetchTitles(term,indexCancel);
   await request;
+  if(indexRequest==request)indexTiming=request.Result==null?"未响应":timer.ElapsedMilliseconds+" 毫秒 · "+request.Result.Count+" 项";
   if(indexRequest==request&&sub!=null&&sub.Url==term&&sub.Section==null&&parent==null)Shortcuts();
  }
  string IndexCaption(){

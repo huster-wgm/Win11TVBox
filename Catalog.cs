@@ -86,6 +86,7 @@ partial class TV {
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
+    if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}

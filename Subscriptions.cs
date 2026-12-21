@@ -76,6 +76,7 @@ partial class TV {
   public readonly List<Catalog> Feeds=new List<Catalog>();
   public readonly List<string> Details=new List<string>();
   public bool DriveSearch,Seed;
+  public readonly Dictionary<string,int> NativeScope=new Dictionary<string,int>();
   public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  static ImportPlan Scan(string address,List<D> sites,string wogg=null){
@@ -107,8 +108,12 @@ partial class TV {
     plan.Details.Add(name+"    /    ZPan · 已接入 PanSou，原站待验证"+(enabled?" · 仅手动明文 HTTP":" · 已关闭搜索"));
     continue;
    }
-   if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api)
-    reason="已映射到内置片库 · "+(key=="韩剧"?"韩迷":key);
+   if(type=="3"&&nativeRules.TryGetValue(key,out rule)&&rule==api){
+    string label=key=="韩剧"?"韩迷":key;
+    int mode=Read(site,"searchable","1")=="0"?0:Read(site,"changeable","1")=="0"?1:2;
+    plan.NativeScope[label]=mode;
+    reason="内置片库 · "+label+" · 订阅建议"+(mode==0?"仅浏览":mode==1?"仅搜索":"搜索和换源");
+   }
    else if(type=="3"&&(api=="csp_DouDouGuard"||api=="csp_DouDou")){
     if(used.Add("豆瓣片单")){
      plan.Resources.Add(new Catalog{Key=DiscoveryKey,Name="豆瓣片单",Searchable=false,Changeable=false});
@@ -130,7 +135,8 @@ partial class TV {
    else if(SeedSite(address,site)){
     plan.Seed=true;
     plan.Unsupported++;
-    reason="聚剧 · 网盘与磁力中可手动打开 SeedHub，原插件未适配";
+    plan.Details.Add(name+"    /    聚剧 · 网盘与磁力中可手动打开 SeedHub，原插件未适配");
+    continue;
    }
    else if(type=="3"&&WoggApi(api)){
     string endpoint=WoggRoot(site,wogg??CachedText(WoggSetting(address),5256000)),label=key==""?name:key;

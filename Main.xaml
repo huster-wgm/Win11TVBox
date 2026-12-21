@@ -155,6 +155,7 @@
     <TextBlock Name="info" Foreground="#97A3B4" Margin="10,0,0,8" FontSize="12">饭太硬</TextBlock>
    </StackPanel>
    <Button Name="settings" DockPanel.Dock="Bottom" Margin="0,4,4,0" ToolTip="设置配置地址"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Text="&#xE713;" Margin="0,0,9,0"/><TextBlock Text="设置"/></StackPanel></Button>
+   <Button Name="scope" DockPanel.Dock="Bottom" Margin="0,4,4,0" ToolTip="设置统一搜索和自动换源的候选片库" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Text="&#xE71C;" Margin="0,0,9,0"/><TextBlock Text="搜索范围"/></StackPanel></Button>
    <Button Name="openUrl" DockPanel.Dock="Bottom" Margin="0,4,4,0" ToolTip="打开网络媒体地址 (Ctrl+O)"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Text="&#xE71B;" Margin="0,0,9,0"/><TextBlock Text="打开链接"/></StackPanel></Button>
    <Button Name="reload" DockPanel.Dock="Bottom" Margin="0,10,4,0" Background="#22262D" ToolTip="重新读取当前配置"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Text="&#xE72C;" Margin="0,0,9,0"/><TextBlock Text="刷新片源"/></StackPanel></Button>
    <ListBox Name="nav"><ListBox.ItemTemplate><DataTemplate><DockPanel>

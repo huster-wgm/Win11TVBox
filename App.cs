@@ -141,8 +141,8 @@ partial class TV {
    }catch(HttpRequestException){}catch(TaskCanceledException){}
    int k=0;foreach(string id in ids.Split('&'))sources.Add(new Source{Name="兔小贝",Section=names.Split('&')[k++],Category=id});
   }
-  var plan=Scan(configUrl,sites);hasCz=plan.Indexes>0;hasSeed=plan.Seed;
-  AddVod(sites);AddLib(sites);AddCatalogs(plan);if(sources.Count==0)throw new Exception("没有找到已适配的来源");
+  var plan=Scan(configUrl,sites);indexAvailable=plan.Indexes>0;hasSeed=plan.Seed;ReadScope(plan);
+  AddVod(sites);AddLib(sites);AddCatalogs(plan);Find<Button>("scope").IsEnabled=true;if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
  static int Rank(Entry e){
@@ -213,7 +213,7 @@ partial class TV {
  bool bypassHome;
 
  async Task Refresh(bool force=false){
-  w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;
+  w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;Find<Button>("scope").IsEnabled=false;
   ClearChannelSearch();ResetIndex();recent.Clear();bypassHome=force;
   ++version;if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
@@ -413,6 +413,7 @@ partial class TV {
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
   w.PreviewKeyDown+=(s,e)=>{if(sharePage==null&&activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();
+  Find<Button>("scope").Click+=(s,e)=>EditScope();
 
 
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};

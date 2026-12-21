@@ -53,6 +53,9 @@ partial class TV {
   return a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
  IEnumerable<Source> Providers(string term,bool bili){
+  return AvailableProviders(term,bili).Where(x=>ScopeLevel(ScopeKey(x),ScopeLimit(x))>=(bili?1:2));
+ }
+ IEnumerable<Source> AvailableProviders(string term,bool bili){
   foreach(var s in sources.Where(x=>x.Site!=null&&!x.Site.Cloud&&x.Site.Searchable&&(bili||x.Site.Changeable)).OrderBy(x=>x.Site.Key=="热播"?0:1).ToArray())
    yield return new Source{Category="catalogSearch",Site=s.Site,Url=term,Name=s.Site.Name};
   if(sources.Any(x=>x.Category=="lib"))yield return new Source{Category="libquery",Name="立播",Url=term};
@@ -61,6 +64,7 @@ partial class TV {
  class SearchPage{
   public DateTime Expires;
   public List<Entry> Films;
+  public Dictionary<string,int> Counts;
   public string Summary;
   public Dictionary<string,List<Entry>> Partial;
   public HashSet<string> Exhausted;
@@ -102,6 +106,10 @@ partial class TV {
   SearchPage cached;
   if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
   if(cached!=null&&cached.Partial==null){
+   if(!cloud){
+    scopeTiming.Clear();
+    if(cached.Counts!=null)foreach(var pair in cached.Counts)scopeTiming[pair.Key]="缓存 · "+pair.Value+" 项";
+   }
    list=cached.Films;loading=false;status.Text=src.SearchSummary=cached.Summary+"    ·    本地缓存";
    Find<Button>("next").IsEnabled=cached.More;Filter();return;
   }
@@ -116,6 +124,8 @@ partial class TV {
   }
   var results=new Dictionary<string,List<Entry>>();
   var completed=new HashSet<string>();
+  var elapsed=System.Diagnostics.Stopwatch.StartNew();
+  if(!cloud){scopeTiming.Clear();foreach(var provider in providers)scopeTiming[ScopeKey(provider)]="正在检索…";}
   var found=new List<Entry>();
   src.Searching=true;
   bool ended=false;
@@ -123,6 +133,7 @@ partial class TV {
   status.Text=src.SearchSummary="正在检索 "+providers.Count+" 个来源…";
   Action<Source,List<Entry>> publish=(provider,films)=>{
    if(stale()||!completed.Add(provider.Name))return;
+   if(!cloud)scopeTiming[ScopeKey(provider)]=films==null?"未响应":(cached!=null&&cached.Partial.ContainsKey(provider.Name)?"缓存":elapsed.ElapsedMilliseconds+" 毫秒")+" · "+films.Count+" 项";
    src.SearchSummary=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
    if(parent==null)status.Text=src.SearchSummary;
    if(films==null)return;
@@ -165,6 +176,7 @@ partial class TV {
   }
   if(stale())return;
   ended=true;src.Searching=false;
+  if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)))scopeTiming[ScopeKey(item)]="超时";
   bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
    (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
   Find<Button>("next").IsEnabled=more;
@@ -174,6 +186,7 @@ partial class TV {
   if(found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
+    Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
     Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
   }
   if(parent==null){loading=false;status.Text=src.SearchSummary;Filter(true);}
