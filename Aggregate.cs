@@ -87,6 +87,10 @@ partial class TV {
   public bool More=true;
  }
  readonly Dictionary<string,SearchPage> recent=new Dictionary<string,SearchPage>();
+ void RememberSearch(string key,SearchPage result){
+  if(recent.Count>=20&&!recent.ContainsKey(key))recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
+  recent[key]=result;
+ }
  System.Threading.CancellationTokenSource subscriptionSearch;
  Entry SearchRow(){
   var current=rows.SelectedItem as Entry;
@@ -127,7 +131,7 @@ partial class TV {
   bool includeSeed=cloud&&IncludeSeed;
   string key=(includeSeed?"cloud+seed|":cloud?"cloud|":"")+p+"|"+src.Url;
   SearchPage cached;
-  if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
+  if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow){recent.Remove(key);cached=null;}
   if(includeSeed&&cached!=null&&cached.Seed!=null&&(src.SeedCache==null||src.SeedCache.Rows.Count<cached.Seed.Rows.Count))
    src.SeedCache=cached.Seed;
   if(cached!=null&&cached.Partial==null){
@@ -149,6 +153,9 @@ partial class TV {
    providers.RemoveAll(provider=>exhausted.Contains(provider.Name));
   }
   var results=new Dictionary<string,List<Entry>>();
+  // Save only completed provider pages. A preview can still gain episodes or disappear.
+  var checkpoint=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
+   Partial=cached==null?new Dictionary<string,List<Entry>>():new Dictionary<string,List<Entry>>(cached.Partial)};
   var completed=new HashSet<string>();
   var elapsed=System.Diagnostics.Stopwatch.StartNew();
   if(!cloud){scopeTiming.Clear();foreach(var provider in providers)scopeTiming[ScopeKey(provider)]="正在检索…";}
@@ -174,8 +181,14 @@ partial class TV {
     foreach(var f in rows)if(prior==null||!prior.Contains(f))f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
    }
    results[provider.Name]=rows;
+   if(!partial){
+    if(rows.Count>0)previewing.Remove(provider.Name);
+    if(!cloud&&!checkpoint.Partial.ContainsKey(provider.Name)){
+     checkpoint.Partial[provider.Name]=rows;
+     if(rows.Count>0)RememberSearch(key,checkpoint);
+    }
+   }
    if(rows.Count==0)return;
-   if(!partial)previewing.Remove(provider.Name);
    if(!partial&&!cloud&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
@@ -229,12 +242,11 @@ partial class TV {
   src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
   if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
   if(previewing.Count==0&&found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
-   if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
-   recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
+   RememberSearch(key,new SearchPage{Expires=checkpoint.Expires,
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
-    Seed=includeSeed?src.SeedCache:null,Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
+    Seed=includeSeed?src.SeedCache:null,Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results});
   }
-  if(parent==null&&src.Section!=CzSection){loading=false;status.Text=src.SearchSummary;Filter(true);}
+  if(parent==null&&src.Section!=CzSection){list=found;loading=false;status.Text=src.SearchSummary;Filter(true);}
  }
  async Task<List<Entry>> ReadFilm(Entry film,CancellationToken stop=default(CancellationToken)){
   var data=film.Site!=null?await NativeEpisodes(film,stop):await LibPage(film.LibPath,film,stop);
@@ -591,8 +603,18 @@ partial class TV {
      ++version;subscriptionSearch.Cancel();
      var replacement=list=new List<Entry>{new Entry{Title="新查询"}};
      gate.SetResult(new List<Entry>{later});await pending;
-     if(!token.IsCancellationRequested||list!=replacement||recent.ContainsKey(key))throw new Exception("旧请求覆盖新查询");
-     Log("PASS 新查询取消旧批次，迟到结果不写入页面或缓存");
+     if(!token.IsCancellationRequested||list!=replacement||recent[key].Partial.ContainsKey(b.Name)||
+        recent[key].Partial[a.Name].Single()!=first)throw new Exception("取消前结果未保留或迟到结果写入缓存");
+     int retried=0;
+     var retryGate=new TaskCompletionSource<List<Entry>>();
+     var again=SearchAll(sub,1,++version,(s,p,t)=>{
+      retried++;return retryGate.Task;
+     });
+     bool immediate=list.Count==1&&list[0]==first&&!again.IsCompleted;
+     retryGate.SetResult(new List<Entry>{later});await again;
+     if(!immediate||retried!=1||recent[key].Partial!=null||list.Single().Versions.Length!=2)
+      throw new Exception("提前离开后重复查询或未补齐");
+     Log("PASS 新查询取消旧批次，迟到结果隔离，返回立即显示已完成来源，仅补查未完成来源");
      continue;
     }
     Play(first);
@@ -615,6 +637,25 @@ partial class TV {
     if(calls!=0||list.Single()!=card)throw new Exception("缓存未复用");
     Log(pass==0?"PASS 选集时补齐同名来源并保留分集，返回复用结果":"PASS 提前返回继续接收结果，重新分组保留选中项");
    }
+   recent.Remove(key);parent=null;versions=null;
+   sources.Add(new Source{Category="catalog",Site=new Catalog{Name="丙",Key="test-c"}});
+   sources.Add(new Source{Category="catalog",Site=new Catalog{Name="丁",Key="test-d"}});
+   sub=new Source{Url=term,Name=term,Category="all"};
+   var ok=item(a);
+   await SearchAll(sub,1,++version,(s,p,t)=>{
+    if(s.Site!=a)throw new TimeoutException();
+    return Task.FromResult(new List<Entry>{ok});
+   });
+   var expiry=recent[key].Expires;
+   int retries=0;
+   await SearchAll(sub,1,++version,(s,p,t)=>{retries++;throw new TimeoutException();});
+   if(list.Single()!=ok||retries<3||retries!=Providers(term,true).Count()-1||recent[key].Expires!=expiry)
+    throw new Exception("多个源未响应后未复用有效结果，或延长了有效期");
+   recent[key].Expires=DateTime.UtcNow.AddSeconds(-1);
+   int fresh=0;
+   await SearchAll(sub,1,++version,(s,p,t)=>{fresh++;return Task.FromResult(new List<Entry>());});
+   if(fresh!=retries+1||list.Count!=0||recent.ContainsKey(key))throw new Exception("过期片目未更新");
+   Log("PASS 多源超时只重试缺失来源，缓存到期重新查询全部来源");
   }finally{
    recent.Remove(key);sources=original;sub=previous;parent=previousParent;list=saved;versions=originalVersions;
    loading=false;Filter();Adjust();
