@@ -16,7 +16,7 @@ partial class TV {
   if(Listening(site))return "听友 FM   ·   点击专辑选择章节";
   if(IsWebVod(site))return site.Name+"  ·  Windows 原生检索和选集";
   if(site.Api!=null)return site.Name+"  ·  订阅片库";
-  if(site.Key=="糯米")return "糯米  ·  旺旺影视  ·  Windows 直连";
+  if(site.Key=="糯米")return "糯米  ·  站内搜索不可用时，检索公开目录和最近浏览的分类页";
   return site.Name+"  ·  Windows 原生  ·  "+(site.Key=="热播"?"ff / lz 直连":site.Key=="韩迷"?"云播直连":"专线直连");
  }
  void AddCatalogs(ImportPlan plan){
@@ -87,6 +87,7 @@ partial class TV {
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
+    if(name=="糯米目录"){await CheckNmMap();continue;}
     if(name=="糯米片单"){await CheckNuomiIndex();continue;}
     if(name=="检索翻页"){await CheckSearchPages();continue;}
     if(name=="播放请求"){await CheckPlaybackHeaders();continue;}
