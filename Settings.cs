@@ -14,8 +14,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string DefaultAddress="https://www.xn--sss604efuw.cc/tv";
  const string MirrorAddress="https://www.xn--sss604efuw.net/tv";
- static readonly string[] presetUrls={DefaultAddress,MirrorAddress,"http://www.饭太硬.com/tv/","http://www.饭太硬.com/tv","http://饭太硬.top/tv","http://fty.xxooo.cf/tv","http://肥猫.com","http://tv.nxog.top/m/","https://fm.t4tv.hz.cz/json/config.json","https://raw.githubusercontent.com/FongMi/TV/refs/heads/release/json/config.json","http://www.饭太硬.net/tv"};
- static readonly string[] presetNames={"饭太硬 · 默认 HTTPS","饭太硬 · 备用 HTTPS (.net)","饭太硬 · .com /tv/","饭太硬 · .com /tv","饭太硬 · .top","饭太硬 · xxooo","肥猫","讴歌多线","FongMi","FongMi · GitHub","饭太硬 · .net HTTP"};
+ static readonly string[] presetUrls={DefaultAddress,MirrorAddress,"http://www.饭太硬.com/tv/","http://www.饭太硬.com/tv","http://饭太硬.top/tv","http://fty.xxooo.cf/tv","http://肥猫.com","http://tv.nxog.top/m/","https://fm.t4tv.hz.cz/json/config.json","https://raw.githubusercontent.com/FongMi/TV/refs/heads/release/json/config.json","http://www.饭太硬.net/tv",RegionAddress,PortalNet,PortalCc};
+ static readonly string[] presetNames={"饭太硬 · 默认 HTTPS","饭太硬 · 备用 HTTPS (.net)","饭太硬 · .com /tv/","饭太硬 · .com /tv","饭太硬 · .top","饭太硬 · xxooo","肥猫","讴歌多线","FongMi","FongMi · GitHub","饭太硬 · .net HTTP（检测时升级）","饭太硬 · 江苏福建 HTTPS","饭太硬 · 导航目录 (.net)","饭太硬 · 导航目录 (.cc)"};
  static string ConfigName(string url){
   int i=PresetIndex(url);
   if(i<0)return "自定义";
@@ -62,7 +62,7 @@ partial class TV {
  }
  static async Task<ConfigData> DownloadConfig(string url){
   if(!Media(url))throw new IOException("请输入有效的 HTTP 或 HTTPS 地址。");
-  if(IsFtyHttps(url))return await SecureConfig(url,System.Threading.CancellationToken.None);
+  if(IsFtyPortal(url)||IsFtyHttps(url))return await SecureConfig(url,System.Threading.CancellationToken.None);
   var uri=new Uri(url);
   var wire=new UriBuilder(uri){Host=uri.IdnHost};
   return ParseConfig(url,await Get(wire.Uri.AbsoluteUri,"curl/8.12.1"));
@@ -111,7 +111,25 @@ partial class TV {
     if(stored!=CachedText(WoggSetting(input.Text),5256000))throw new Exception("预览写入站点配置");
     Log("PASS 玩偶站点编辑、地址校验和不落盘预览");
    }
-   ((TextBox)dialog.FindName("address")).Text="invalid";
+   input.Text=PortalNet;
+   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   while(!check.IsEnabled)await Task.Delay(100);
+   var lines=(ComboBox)dialog.FindName("lines");
+   if(apply.IsEnabled||!lines.IsVisible||!lines.Items.OfType<ComboBoxItem>().Any(x=>Equals(x.Tag,DefaultAddress)))
+    throw new IOException("导航目录缺少 HTTPS 主线或可直接应用");
+   var regional=lines.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,RegionAddress));
+   Log("PASS 饭太硬导航页识别 "+lines.Items.Count+" 个入口，未自动应用目录");
+   Capture(dialog,"portal.png");
+   lines.SelectedItem=regional;
+   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   while(!check.IsEnabled)await Task.Delay(100);
+   if(!apply.IsEnabled||!result.Text.Contains("原生映射"))throw new IOException("江苏福建线路无法检测");
+   input.Text="http://www.饭太硬.cc/tv";
+   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   while(!check.IsEnabled)await Task.Delay(100);
+   if(!apply.IsEnabled||input.Text!=DefaultAddress||lines.IsVisible)throw new IOException("未升级官网主线地址");
+   Log("PASS 选择江苏福建线路、直接粘贴官网 HTTP 主线升级、退出目录");
+   input.Text="invalid";
    check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(apply.IsEnabled)throw new Exception("接受错误配置");
   }finally{dialog.Close();}
@@ -210,8 +228,12 @@ partial class TV {
   var cached=LastConfig(configUrl);
   if(cached!=null)try{var data=ParseConfig(configUrl,Encoding.UTF8.GetBytes(cached));showWogg(data);result.Text="本地配置  ·  "+data.Summary;report.Text=data.Report;}catch(Exception){}
   check.Click+=async(s,e)=>{
-   reset();int id=versionId;
    string address=lines.SelectedItem==null?box.Text.Trim():(string)((ComboBoxItem)lines.SelectedItem).Tag;
+   if(address.StartsWith("http://",StringComparison.OrdinalIgnoreCase)&&FtyInput(address)!=address){
+    address=FtyInput(address);
+    if(lines.SelectedItem==null)box.Text=address;
+   }
+   reset();int id=versionId;
    result.Text="正在检测…";check.IsEnabled=false;
    try{
     var data=await DownloadConfig(address);
@@ -224,6 +246,10 @@ partial class TV {
       lines.Items.Add(new ComboBoxItem{Content=Read(line,"name")+"   "+target,Tag=target});
      }
      lines.Visibility=Visibility.Visible;lines.SelectedIndex=0;
+     if(IsFtyPortal(address)){
+      result.Text="识别到 "+data.Lines.Count+" 条导航线路。请选择可信线路，再点「检测地址」。";
+      report.Text=String.Join(Environment.NewLine,data.Lines.Select(x=>Read(x,"name")+"    /    "+Read(x,"url")));
+     }
      if(data.Usable){showWogg(data);preview(data);}
      else woggRow.Visibility=Visibility.Collapsed;
      return;
