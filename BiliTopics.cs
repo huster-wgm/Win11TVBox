@@ -106,15 +106,80 @@ partial class TV {
  }
  static List<Entry> BiliTopics(Source src,D data){
   var filters=Field(data,"filters");
-  return Items(data,"class").Where(ValidBiliTopic).Take(1000)
-   .Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id"),
-    BiliFilters=Items(filters,Read(x,"type_id")).Where(f=>new[]{"tid","duration","order"}.Contains(Read(f,"key"))).Take(3).ToArray()}).ToList();
+  var classes=Items(data,"class").Where(ValidBiliTopic).Take(1000)
+   .GroupBy(x=>Read(x,"type_id")).Select(g=>g.First()).ToList();
+  // Only share identical sort and duration controls within this topic document.
+  // Category choices contain search terms specific to a single class.
+  var declared=classes.SelectMany(x=>Items(filters,Read(x,"type_id"))).ToList();
+  var common=new List<D>();
+  foreach(string key in new[]{"order","duration"}){
+   var controls=declared.Where(f=>Read(f,"key")==key).ToList();
+   if(controls.Count==0)continue;
+   Func<D,IEnumerable<Tuple<string,string>>> signature=f=>Items(f,"value").Select(o=>Tuple.Create(Read(o,"v")=="0"?"":Read(o,"n"),Read(o,"v")));
+   var first=signature(controls[0]).ToList();
+   if(first.Count>0&&first[0].Item2=="0"&&controls.All(f=>signature(f).SequenceEqual(first)))common.Add(controls[0]);
+  }
+  return classes.Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id"),
+   BiliFilters=Items(filters,Read(x,"type_id")).Concat(common).Where(f=>new[]{"tid","duration","order"}.Contains(Read(f,"key")))
+    .GroupBy(f=>Read(f,"key")).Select(g=>g.First()).ToArray()}).ToList();
+ }
+ void CloseTopicPanel(){
+  var panel=Find<Grid>("topicPanel");
+  if(panel.Visibility!=Visibility.Visible)return;
+  panel.Visibility=Visibility.Collapsed;
+  Find<WrapPanel>("topicOptions").Children.Clear();
+  Find<TextBox>("topicQuery").Clear();
+ }
+ void FilterTopicPanel(){
+  string term=Find<TextBox>("topicQuery").Text.Trim();
+  Find<TextBlock>("topicHint").Visibility=term.Length==0?Visibility.Visible:Visibility.Collapsed;
+  int count=0;
+  foreach(Button button in Find<WrapPanel>("topicOptions").Children){
+   bool match=((string)button.Content).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0;
+   button.Visibility=match?Visibility.Visible:Visibility.Collapsed;
+   if(match)count++;
+  }
+  Find<TextBlock>("topicCount").Text=count==0?"没有匹配项":"分类  ·  "+count+" 项";
+  Find<ScrollViewer>("topicScroll").ScrollToTop();
+ }
+ void SetupTopicPanel(){
+  var panel=Find<Grid>("topicPanel");
+  Find<Button>("topicClose").Click+=(s,e)=>CloseTopicPanel();
+  Find<Border>("topicShade").MouseLeftButtonDown+=(s,e)=>{e.Handled=true;CloseTopicPanel();};
+  var input=Find<TextBox>("topicQuery");
+  input.TextChanged+=(s,e)=>FilterTopicPanel();
+  panel.PreviewKeyDown+=(s,e)=>{
+   if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;CloseTopicPanel();}
+   if(e.Key==System.Windows.Input.Key.Enter&&input.IsKeyboardFocusWithin){
+    e.Handled=true;
+    var hit=Find<WrapPanel>("topicOptions").Children.OfType<Button>().FirstOrDefault(b=>b.Visibility==Visibility.Visible);
+    if(hit!=null)hit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   }
+  };
+ }
+ void OpenTopicPanel(List<D> options,D active,Action<D> apply){
+  CloseTopicPanel();
+  var wrap=Find<WrapPanel>("topicOptions");
+  foreach(var opt in options){
+   var button=new Button{Content=Read(opt,"n"),ToolTip=Read(opt,"v"),Background=opt==active?selected:clear,
+    Margin=new Thickness(0,0,5,5),MaxWidth=300};
+   button.Click+=(s,e)=>{CloseTopicPanel();apply(opt);};
+   wrap.Children.Add(button);
+  }
+  Find<Grid>("topicPanel").Visibility=Visibility.Visible;
+  FilterTopicPanel();Find<TextBox>("topicQuery").Focus();
  }
  void BiliButtons(StackPanel strip,Source src){
   foreach(var filter in src.BiliFilters){
    string key=Read(filter,"key");
    var options=Items(filter,"value").Where(x=>Read(x,"n")!=""&&Read(x,"v")!=""&&Read(x,"v").Length<=100).Take(500).ToList();
    if(options.Count==0)continue;
+   if(key=="tid"&&Read(options[0],"v")!="0"&&Read(options[0],"v")!=src.Url)
+    options.Insert(0,new D{{"n","原分类"},{"v","0"}});
+   Action<D> apply=opt=>{
+    if(sub!=src||parent!=null)return;
+    src.BiliChoice[key]=Read(opt,"v");ShowList(1);
+   };
    var active=src.BiliChoice.ContainsKey(key)?options.FirstOrDefault(x=>Read(x,"v")==src.BiliChoice[key]):null;
    var label=Read(active??options[0],"n");
    if(label=="全部")label="全部"+Read(filter,"name");
@@ -123,18 +188,54 @@ partial class TV {
     var menu=new ContextMenu{PlacementTarget=button,MaxHeight=440,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
     foreach(var opt in options){
      var item=new MenuItem{Header=Read(opt,"n"),IsChecked=opt==(active??options[0])};
-     item.Click+=(sender,ev)=>{
-      if(sub!=src||parent!=null)return;
-      src.BiliChoice[key]=Read(opt,"v");ShowList(1);
-     };
+     item.Click+=(sender,ev)=>apply(opt);
      menu.Items.Add(item);
     }
     return menu;
    };
    button.Tag=buildMenu;
-   button.Click+=(s,e)=>buildMenu().IsOpen=true;
+   button.Click+=(s,e)=>{
+    if(options.Count>20)OpenTopicPanel(options,active??options[0],apply);
+    else{CloseTopicPanel();buildMenu().IsOpen=true;}
+   };
    strip.Children.Add(button);
   }
+ }
+ async Task CheckBiliOptions(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>x.Name=="B 站");
+  SelectSection(sections.Single(x=>x.Section=="明星 MV"));await WaitShelf();
+  var mv=list.Single(x=>x.Keyword=="MV");
+  var artist=list.Single(x=>x.Keyword=="阿黛尔MV");
+  if(!artist.BiliFilters.Any(f=>Read(f,"key")=="duration")||!artist.BiliFilters.Any(f=>Read(f,"key")=="order")||
+    artist.BiliFilters.Any(f=>Read(f,"key")=="tid"))throw new IOException("歌手分类筛选继承不正确");
+  Play(mv);await WaitShelf();
+  Action show=()=>{
+   var button=Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.ToolTip,"分类"));
+   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(Find<Grid>("topicPanel").Visibility!=Visibility.Visible)throw new IOException("长分类选择器未打开");
+  };
+  show();
+  var input=Find<TextBox>("topicQuery");
+  var choices=Find<WrapPanel>("topicOptions").Children.OfType<Button>();
+  int total=choices.Count();
+  if(total<21||!choices.Any(x=>Equals(x.Content,"原分类")))throw new IOException("缺少原分类");
+  var before=list;int id=version;
+  input.Text="无法匹配的歌手123";
+  if(choices.Any(x=>x.Visibility==Visibility.Visible))throw new IOException("空结果错误");
+  input.Text="周";await Task.Delay(280);Capture(w,"bili-options.png");
+  input.Text="周杰伦";
+  var pick=choices.Single(x=>x.Visibility==Visibility.Visible);
+  if(list!=before||version!=id)throw new IOException("本地筛选触发了请求");
+  pick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await WaitShelf();
+  if(sub.BiliChoice["tid"]!="周杰伦MV4K"||!list.Any(x=>x.Title.Contains("周杰伦")))throw new IOException("选择歌手失败");
+  Log("MV 选项 "+total+" 项，周杰伦 "+list.Count+" 条");
+  show();
+  choices.Single(x=>Equals(x.Content,"原分类")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await WaitShelf();
+  if(sub.BiliChoice["tid"]!="0"||sub.Url!="MV"||input.Text!="")throw new IOException("还原 MV 分类失败");
+  show();Back();await WaitShelf();
+  if(Find<Grid>("topicPanel").Visibility!=Visibility.Collapsed)throw new IOException("返回后仍显示分类选择器");
+  Log("PASS 长分类本地筛选、歌手搜索、还原关键词与返回");
  }
  async Task CheckBiliTopics(){
   var topics=sources.Where(s=>s.Category=="bv").ToList();

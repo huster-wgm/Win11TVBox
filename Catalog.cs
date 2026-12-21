@@ -159,6 +159,7 @@ partial class TV {
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="弹幕导入"){await CheckImportedComments();continue;}
     if(name=="弹幕"){await CheckComments();continue;}
+    if(name=="专题筛选"){await CheckBiliOptions();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
     if(name=="官网停滞"||name=="官网失联"||name=="官网跳转"){await CheckWebStall(name=="官网失联",name=="官网跳转");continue;}
     if(name=="停滞换源"){await CheckStall();continue;}

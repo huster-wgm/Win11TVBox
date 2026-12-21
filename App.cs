@@ -272,6 +272,7 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
+  CloseTopicPanel();
   ClearChannelSearch();
   int id=++version;
   if(subscriptionSearch!=null)subscriptionSearch.Cancel();
@@ -468,7 +469,7 @@ partial class TV {
  void Init(){
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
-  SetupLibrary();SetupSharePreview();
+  SetupLibrary();SetupSharePreview();SetupTopicPanel();
   w.Closed+=(s,e)=>{ClearGzSearch();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
   w.PreviewKeyDown+=(s,e)=>{if(sharePage==null&&activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};

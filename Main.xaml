@@ -217,6 +217,27 @@
     <TextBlock Name="emptyText" TextAlignment="Center" TextWrapping="Wrap" Margin="0,16" Foreground="#B9C3D1"/>
     <Button Name="retry" Content="重新加载" Background="#283443" HorizontalAlignment="Center"/>
    </StackPanel>
+   <Grid Name="topicPanel" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+    <Border Name="topicShade" Background="#78000000"/>
+    <Border Background="#1A1E25" BorderBrush="#394453" BorderThickness="1" CornerRadius="9"
+            VerticalAlignment="Top" Margin="8,0,12,10" Padding="16" MaxHeight="442">
+     <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+       <Button Name="topicClose" DockPanel.Dock="Right" Content="关闭" ToolTip="Esc"/>
+       <TextBlock Name="topicCount" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#A0CFF8"/>
+       <Border CornerRadius="6" Background="#292F39" Margin="0,0,10,0" Padding="10,6">
+        <Grid>
+         <TextBlock Name="topicHint" Foreground="#AAB6C6" IsHitTestVisible="False" Margin="3,0" VerticalAlignment="Center">输入名称筛选，回车选择</TextBlock>
+         <TextBox Name="topicQuery" Background="Transparent" Foreground="White" CaretBrush="White" MaxLength="100" BorderThickness="0" VerticalContentAlignment="Center"/>
+        </Grid>
+       </Border>
+      </DockPanel>
+      <ScrollViewer Name="topicScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <WrapPanel Name="topicOptions"/>
+      </ScrollViewer>
+     </DockPanel>
+    </Border>
+   </Grid>
   </Grid>
  </DockPanel>
 </Grid>

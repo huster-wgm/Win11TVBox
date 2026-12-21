@@ -106,6 +106,7 @@ partial class TV {
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
  }
  void Shortcuts(){
+  if(!InBiliSearch)CloseTopicPanel();
   var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
   if(InDrive){DriveButtons(strip);return;}
   if(InDriveSearch&&sub.Category==DriveSection){
