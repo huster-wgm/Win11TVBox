@@ -73,6 +73,7 @@
    <DockPanel DockPanel.Dock="Top" Margin="8,6,0,12"><Button Name="closeQueue" Style="{DynamicResource Icon}" DockPanel.Dock="Right" Content="&#xE711;" ToolTip="收起"/>
     <TextBlock Name="queueTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
    </DockPanel>
+   <WrapPanel Name="directRoutes" DockPanel.Dock="Top" Margin="0,0,0,10" Visibility="Collapsed"/>
    <ListBox Name="episodes" DisplayMemberPath="Title" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
   </DockPanel>
  </Border>

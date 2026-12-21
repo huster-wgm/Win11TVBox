@@ -58,7 +58,7 @@ public class Entry {
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
- internal Entry[] DirectParts;
+ internal Entry[] DirectParts,DirectRoutes;
  public string ShareLink,IndexId;
  public bool IsIndexCard{get{return IndexId!=null;}}
  internal string SeedQuery;
@@ -344,8 +344,44 @@ partial class TV {
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
  }
- // TVBox vod_play_url for one line. Always validate the entire queue before opening item one.
+ // Episode numbers may differ in padding. Keep channel names, specials and seasons literal.
+ static string DirectKey(Entry ep){
+  return !ep.LiveInput&&Regex.IsMatch(ep.Title,@"^(?:第|[Ee][Pp])?[0-9]+(?:集|话|期)?$")?
+   "n:"+EpisodeKey(ep.Title):"t:"+ep.Title;
+ }
  static Entry DirectPlaylist(string text,bool live){
+  var lines=text.Split(new[]{"$$$"},StringSplitOptions.None);
+  if(lines.Length==1)return DirectLine(text,live);
+  if(lines.Length>5)return null;
+  var groups=new Dictionary<string,List<Entry>>();
+  Entry[] primary=null;
+  int total=0;
+  for(int i=0;i<lines.Length;i++){
+   var start=DirectLine(lines[i].Trim(),live);
+   if(start==null||(total+=start.DirectParts.Length)>100)return null;
+   if(i==0)primary=start.DirectParts;
+   var seen=new HashSet<string>();
+   foreach(var ep in start.DirectParts){
+    string key=DirectKey(ep);
+    if(!seen.Add(key))return null;
+    if(i==0)groups[key]=new List<Entry>();
+    if(!groups.ContainsKey(key))return null;
+    ep.Label="片单线路 "+(i+1);
+    if(!groups[key].Any(x=>x.Url==ep.Url))groups[key].Add(ep);
+   }
+  }
+  // Follow the selected line in primary order. Missing episodes retain the original address.
+  foreach(var group in groups.Values){
+   var routes=group.ToArray();
+   foreach(var ep in group)ep.DirectRoutes=routes;
+  }
+  foreach(var line in groups.Values.SelectMany(x=>x).GroupBy(x=>x.Label)){
+   var queue=primary.Select(ep=>ep.DirectRoutes.FirstOrDefault(x=>x.Label==line.Key)??ep).ToArray();
+   foreach(var ep in line)ep.DirectParts=queue;
+  }
+  return primary[0];
+ }
+ static Entry DirectLine(string text,bool live){
   var items=new List<Entry>();
   foreach(var line in Regex.Split(text,@"#|\r?\n")){
    string row=line.Trim();
@@ -365,8 +401,10 @@ partial class TV {
   return queue[0];
  }
  static string DirectSummary(Entry entry){
-  var hosts=entry.DirectParts.Select(x=>x.Detail).Distinct().ToList();
-  return "片单 "+entry.DirectParts.Length+" 项，按 L 选集。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
+  var all=entry.DirectParts.SelectMany(x=>x.DirectRoutes??new[]{x}).ToArray();
+  var hosts=all.Select(x=>x.Detail).Distinct().ToList();
+  int lines=all.Select(x=>x.Label).Distinct().Count();
+  return "片单 "+entry.DirectParts.Length+" 项"+(lines>1?"，"+lines+" 条线路":"")+"，按 L 选集。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
    (hosts.Count>3?" 等 "+hosts.Count+" 个站点":"");
  }
  static Entry AddressEntry(string input,bool live){
@@ -480,7 +518,7 @@ partial class TV {
    hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
     bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
     value!=null&&value.DirectParts!=null?DirectSummary(value):
-    "支持 TVBox 片单，格式为 集名$HTTPS视频地址，多集用 # 或换行分隔。链接不会发往搜索源。";
+    "支持 TVBox 片单，格式为 集名$HTTPS视频地址，多集用 # 或换行，备用线路用 $$$ 分隔。";
   };
   input.TextChanged+=(s,e)=>describe();describe();
   input.PreviewKeyDown+=(s,e)=>{

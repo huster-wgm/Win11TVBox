@@ -112,6 +112,29 @@ partial class TV {
    drawer.Visibility=drawer.IsVisible?Visibility.Collapsed:Visibility.Visible;
    episodes.SelectedIndex=current;episodes.ScrollIntoView(queue[current]);Wake();
   }
+  void ShowDirectRoutes(){
+   var strip=Get<WrapPanel>("directRoutes");
+   strip.Children.Clear();strip.Visibility=Visibility.Collapsed;
+   var item=queue[current];
+   if(item.DirectRoutes==null||item.DirectRoutes.Length<2)return;
+   strip.Visibility=Visibility.Visible;
+   foreach(var ep in item.DirectRoutes){
+    var button=new Button{Content=ep.Label,ToolTip=ep.Detail,Tag=ep,IsEnabled=item!=ep,
+     Padding=new Thickness(9,6,9,6),Margin=new Thickness(0,0,5,5)};
+    if(ep==item)button.Background=tv.selected;
+    button.Click+=async(s,e)=>await PickDirectRoute(ep);
+    strip.Children.Add(button);
+   }
+  }
+  async Task PickDirectRoute(Entry ep){
+   if(changing||closed||queue[current]==ep||queue[current].DirectRoutes==null||!queue[current].DirectRoutes.Contains(ep))return;
+   double resume=pos;
+   queue=pool=ep.DirectParts;
+   current=Array.IndexOf(queue,ep);
+   episodes.ItemsSource=queue;episodes.SelectedIndex=current;
+   await Next();
+   if(!closed&&!live&&resume>4&&resume<length-3)Send("seek",resume,"absolute");
+  }
   async Task Switch(int index){
    if(changing||index<0||index>=queue.Length||index==current){episodes.SelectedIndex=current;return;}
    current=index;await Next();
@@ -161,7 +184,8 @@ partial class TV {
   readonly ProgressWatch watch=new ProgressWatch();
   bool CanRecover(){
    var ep=queue[current];
-   return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&!ep.DirectInput&&ep.LocalFile==null&&
+   if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1;
+   return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
     (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!ep.ShortForm&&!ShortDrama(ep.Site)&&!IsMdd(ep.Site));
   }
   bool CheckProgress(ProgressWatch state,long now,double position){
@@ -286,16 +310,17 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&!initial.DirectInput&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){
      if(test)Log("从首次尝试到换源就绪（含查找） "+switching.ElapsedMilliseconds+"ms");
-     if(live&&!queue.Contains(active)){
+     if(active.DirectRoutes!=null)queue=active.DirectParts;
+     else if(live&&!queue.Contains(active)){
       queue=(Entry[])queue.Clone();
       queue[current]=active;
      }
-     if(!live)queue=pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
+     else if(!live)queue=pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
      current=Array.IndexOf(queue,active);
      episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(active);
      Get<TextBlock>("queueTitle").Text=(live?"频道":"播放列表")+"  ·  "+queue.Length;
@@ -305,7 +330,7 @@ partial class TV {
    }
    finally{
     changing=false;
-    if(!closed){skip.IsEnabled=current+1<queue.Length;previous.IsEnabled=current>0;}
+    if(!closed){skip.IsEnabled=current+1<queue.Length;previous.IsEnabled=current>0;ShowDirectRoutes();}
    }
   }
   string lastRoomStream;
@@ -459,7 +484,7 @@ partial class TV {
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
    var playback=opened.Task;
-   int timeout=Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
+   int timeout=tv.autoSwitch&&ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1?(live?10000:16000):Gimy(ep.Site)?10500:ep.Room!=null?9000:audioOnly?30000:tv.autoSwitch&&live&&!ep.DirectInput?10000:tv.autoSwitch&&ep.PlayId!=null?16000:30000;
    var finished=await tv.WaitForMedia(ep,pool,standby,playback,reading,timeout);
    if(test&&standby!=null&&standby.Selected!=null)Log("已检查同集备用清单 "+Origin(standby.Selected));
    if(closed||run!=generation)return;
@@ -526,6 +551,25 @@ partial class TV {
    if(episodes.SelectedItem!=queue[2]||commentId!=queue[2].Cid)throw new Exception("自动连播队列或弹幕未更新");
    AssertEmbedded();
    Log("PASS 短视频片尾自动连播 "+width+"x"+height);
+  }
+  public bool OfferDirectRoutes(){
+   var routes=queue[current].DirectRoutes;
+   if(closed||routes==null||routes.Length<2)return false;
+   clock.Text="加载失败";
+   Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他线路或分集";
+   if(!drawer.IsVisible)ShowQueue();
+   return true;
+  }
+  public async Task VerifyManualDirect(){
+   if(!testingDeck||queue.Length!=2)throw new Exception("缺少手动换线样本");
+   try{await Start(false,false,true);}
+   catch(Exception){if(!OfferDirectRoutes())throw;}
+   if(!drawer.IsVisible)throw new Exception("首线失败未显示备选线路");
+   var button=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single(x=>x.IsEnabled);
+   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   await WaitFor(()=>!changing&&pos>.5,20000,"手动换线");
+   if(queue[0]!=button.Tag||current!=0||episodes.SelectedItem!=queue[0]||queue[1].Label!=queue[0].Label||width<=0)throw new Exception("手动换线队列异常");
+   AssertEmbedded();Log("PASS 关闭自动换源后手动选择线路 2 原窗口实播，保留后续分集");
   }
   public async Task VerifyDirectNext(){
    if(!testingDeck||queue.Length!=2||!episodes.Items.Cast<Entry>().SequenceEqual(queue)||queue[0].DirectParts!=queue)
@@ -604,6 +648,6 @@ partial class TV {
  }
  async Task Watch(Entry ep,bool test){
   var deck=new Deck(this,ep,test);
-  try{await deck.Start(test);}catch(OperationCanceledException){if(test)throw;}catch{deck.Close();throw;}finally{if(test)deck.Close();}
+  try{await deck.Start(test);}catch(OperationCanceledException){if(test)throw;}catch{if(test||!deck.OfferDirectRoutes()){deck.Close();throw;}}finally{if(test)deck.Close();}
  }
 }

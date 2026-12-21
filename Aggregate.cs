@@ -463,7 +463,15 @@ partial class TV {
   };
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
-  if(!allow||first.Room!=null||first.Series==""&&first.Label!="LIVE")throw last;
+  if(!allow||first.Room!=null)throw last;
+  // Pushed URLs must never enter the subscription or station search paths.
+  if(first.DirectInput){
+   if(first.DirectRoutes==null)throw last;
+   foreach(var ep in first.DirectRoutes)
+    if(ep!=first&&await attempt(ep)){changeQueue(ep.DirectParts);return ep;}
+   throw new Exception("片单内 "+count+" 条同集线路均无法播放。"+last.Message);
+  }
+  if(first.Series==""&&first.Label!="LIVE")throw last;
   if(ready!=null&&ready.Selected!=null&&await attempt(ready.Selected)){
    changeQueue(ready.Pool);return ready.Selected;
   }

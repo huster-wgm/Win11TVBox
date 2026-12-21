@@ -84,7 +84,7 @@ label{display:block;margin-top:1.4rem}input,textarea,button{width:100%;box-sizin
 button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
 <h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
 <form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
-<label>直链、网盘分享、B 站视频或片单（集名$HTTPS视频地址，用 # 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
+<label>直链、网盘分享、B 站视频或片单（集名$HTTPS视频地址，分集用 #，线路用 $$$ 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
   static void Reply(Stream stream,string status,string body){
    var data=Encoding.UTF8.GetBytes(body);
    var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");
@@ -202,19 +202,58 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
   }
   throw new IOException("未验证 B 站链接第二集");
  }
- async Task CheckPlaylistPush(){
+ async Task CheckPlaylistPush(bool multi=false){
+  const string first="01$https://example.org/1.mp4#02$https://example.org/2.mp4";
+  if(multi){
+   var partial=AddressEntry(first+"$$$第1集$https://example.org/a.mp4",false);
+   if(partial==null||partial.DirectRoutes.Length!=2||partial.DirectRoutes[1].DirectParts[1]!=partial.DirectParts[1])
+    throw new IOException("备用缺集处理异常");
+   int calls=0;
+   foreach(bool allow in new[]{false,true}){
+    calls=0;
+    try{await TryRoutes(partial,partial.DirectParts,x=>{calls++;throw new IOException("测试中断");},()=>false,allow,q=>{});}
+    catch(Exception ex){if(allow?!ex.Message.StartsWith("片单内 2 条"):ex.Message!="测试中断")throw;}
+    if(calls!=(allow?2:1))throw new IOException("推送片单越界换源");
+   }
+   var channels=AddressEntry("CCTV5$https://example.org/a.m3u8$$$CCTV5$https://example.org/b.m3u8",true);
+   if(channels==null||channels.DirectRoutes.Length!=2||!channels.DirectRoutes[1].LiveInput||
+      AddressEntry("CCTV5$https://example.org/a.m3u8$$$CCTV5+$https://example.org/b.m3u8",true)!=null)
+    throw new IOException("直播线路误匹配");
+   Log("PASS 备用缺集保留首线、自动换源开关、仅尝试片单内同集、直播频道精确匹配");
+  }
   var saved=list;
   var from=Providers("仙逆",false).First(s=>s.Name=="热播");
-  var film=await Equivalent(from,from.Url,"2023",()=>false);
-  var parts=film.Where(e=>e.Label=="ff"&&(EpisodeKey(e.Title)==EpisodeKey("1")||EpisodeKey(e.Title)==EpisodeKey("2")))
-   .OrderBy(e=>EpisodeKey(e.Title)).ToArray();
-  if(parts.Length!=2)throw new IOException("热播样本缺少前两集");
+  Entry[] parts=null;
+  for(int pass=0;pass<2;pass++){
+   var film=await Equivalent(from,from.Url,"2023",()=>false);
+   if(film==null)continue;
+   parts=film.Where(e=>EpisodeKey(e.Title)==EpisodeKey("1")||EpisodeKey(e.Title)==EpisodeKey("2"))
+    .GroupBy(e=>e.Label).OrderByDescending(g=>g.Key=="ff")
+    .Where(g=>g.Count()==2&&g.Select(e=>EpisodeKey(e.Title)).Distinct().Count()==2)
+    .Select(g=>g.OrderBy(e=>EpisodeKey(e.Title)).ToArray()).FirstOrDefault();
+   if(parts!=null)break;
+  }
+  if(parts==null)throw new IOException("热播样本缺少前两集");
   var value=String.Join("#",parts.Select(e=>e.Title+"$"+DirectStream(e)));
+  if(multi)value=first+"$$$"+String.Join("#",value.Split('#').Reverse());
   var entry=AddressEntry(await PushFixture(value),false);
-  if(entry==null||entry.DirectParts.Length!=2||entry.DirectParts[1].Url!=DirectStream(parts[1]))throw new IOException("片单传输异常");
+  var target=multi?entry.DirectRoutes[1]:entry;
+  if(target.DirectParts.Length!=2||target.Url!=DirectStream(parts[0])||target.DirectParts[1].Url!=DirectStream(parts[1]))
+   throw new IOException("片单传输或分集排序异常");
   var deck=new Deck(this,entry,true);
-  try{await deck.Start(true);await deck.VerifyDirectNext();}
-  finally{deck.Close();}
+  bool savedSwitch=autoSwitch;
+  try{
+   autoSwitch=true;
+   await deck.Start(true,multi,multi);
+   if(deck.Actual!=target.Label)throw new IOException("未切到对应线路");
+   await deck.VerifyDirectNext();
+   if(multi)Log("PASS 模拟第一线路中断，逆序备用线路按原顺序实播两集");
+  }finally{autoSwitch=savedSwitch;deck.Close();}
+  if(multi){
+   deck=new Deck(this,entry,true);
+   try{autoSwitch=false;await deck.VerifyManualDirect();}
+   finally{autoSwitch=savedSwitch;deck.Close();}
+  }
   if(list!=saved||activeDeck!=null)throw new IOException("片单返回异常");
   Log("PASS 热播真实直链回环推送、第一集主窗口实播、切换第二集和返回");
  }
@@ -229,7 +268,12 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
   foreach(var badRow in new[]{"","file:///bad","https://localhost/b.mp4","https://user@example.org/b.mp4","https://example.org/b.js","http://example.org/b.mp4","https://example.org/b.mp4|referer=bad"})
    if(AddressEntry(one+"#下集$"+badRow,false)!=null)throw new IOException("片单错误条目被忽略");
   if(AddressEntry(String.Join("#",Enumerable.Repeat(one,101)),false)!=null||AddressEntry(one+"$$$"+two,false)!=null)
-   throw new IOException("超限或多线路片单未拒绝");
+   throw new IOException("超限或错集片单未拒绝");
+  var repeated=AddressEntry(one+"$$$"+one,false);
+  if(repeated==null||repeated.DirectRoutes.Length!=1||AddressEntry(one+"$$$"+one+"#"+one,false)!=null||
+     AddressEntry(one+"$$$",false)!=null||AddressEntry(String.Join("$$$",Enumerable.Repeat(one,6)),false)!=null||
+     AddressEntry(one+"$$$上集$file:///invalid.mp4",false)!=null)throw new IOException("多线路校验错误");
+  Log("PASS 多线路重复地址去重，拒绝错集、重名、空线路、超限及非法备用地址");
   Log("PASS 片单回环推送、分隔符、参数保留、直播队列、整单校验和上限");
   using(var httpTest=new HttpClient(new HttpClientHandler{UseProxy=false}){Timeout=TimeSpan.FromSeconds(4)})
   using(var receiver=new PhoneReceiver(IPAddress.Loopback)){
