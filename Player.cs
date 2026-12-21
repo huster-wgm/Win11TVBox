@@ -325,7 +325,7 @@ partial class TV {
    await PlayPlatform(room,recovering);
   }
   async Task PlayPlatform(Entry room,bool recovering){
-   var links=room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
+   var links=room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
    if(closed)throw new OperationCanceledException();
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
@@ -414,7 +414,12 @@ partial class TV {
    EnableComments(ep);
   }
   async Task VerifyControls(Entry ep){
-   if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
+   if(live){
+    if(ep.Room==BallLabel){
+     double start=pos;
+     await WaitFor(()=>width>0&&height>0&&pos>=start+5,14000,"赛事连续播放");
+    }
+    AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
     AssertEmbedded();
     if((ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");

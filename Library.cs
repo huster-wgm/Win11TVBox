@@ -210,7 +210,8 @@ partial class TV {
   bool replay=section!=null&&sub==null&&Replay(section.Site);
   Find<Button>("auto").Visibility=InDrive||InDriveSearch||replay||section!=null&&sub==null&&ShortDrama(section.Site)?Visibility.Collapsed:Visibility.Visible;
   bool canSearch=InDrive||InDriveSearch?CanSearchDrive:InLessons||InMusic||replay?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
-  string hint = replay?"筛选本页球队或赛事":InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
+  bool matchCards=InRooms&&section.Room==BallLabel;
+  string hint = replay||matchCards?"筛选本页球队或赛事":InMusic?"筛选歌名、专辑或歌手":InLessons?"筛选当前课程":InDrive||InDriveSearch?(canSearch?"在我的云盘搜索":"筛选当前目录"):InRooms?(canSearch?"搜索"+section.Room+"直播间":"筛选本页直播间"):IsLive?"回车搜索全部频道":canSearch?(CloudResults?(sub!=null&&ManualMode(sub.Section)?(sub.Section==UcSection?"优汐":"ZPan")+"明文搜索":"资源搜索片名"):InIndex?"搜索厂长片目":"全源搜索片名"):parent!=null?(CloudResults?"筛选链接":"筛选分集"):"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=(InDrive||InDriveSearch)&&canSearch?"输入时筛选当前列表，回车搜索已选目录及子目录。仅在本机检索。":hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
@@ -222,7 +223,7 @@ partial class TV {
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch?"BiliCard":"Poster":"Line"];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch?"BiliCard":"Poster":"Line"];
   if(InRooms){
    liveQueue=filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;

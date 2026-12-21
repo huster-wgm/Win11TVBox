@@ -124,6 +124,11 @@ partial class TV {
      continue;
     }
    }
+   if(BallAlternative(site)&&ConfigName(address)=="饭太硬"){
+    plan.Unsupported++;
+    plan.Details.Add(name+"    /    原站未验证 · 88 看球（直播页替代）");
+    continue;
+   }
    if(type=="3"&&key=="皮蛋"&&ConfigName(address)=="饭太硬"&&(api=="csp_PianDi"||api=="csp_PianDiGuard")&&!site.ContainsKey("ext")){
     if(used.Add(PdLabel))plan.Resources.Add(new Catalog{Key=PdKey,Name=PdLabel,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
     plan.Unsupported++;
