@@ -27,7 +27,7 @@ partial class TV {
  readonly Brush selected=new SolidColorBrush(Color.FromRgb(45,61,79)),clear=Brushes.Transparent;
  bool loading,compact,wall;
  string line;
- bool EpisodeGrid{get{return !InMusic&&parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null);}}
+ bool EpisodeGrid{get{return !InMusic&&parent!=null&&list.Any(x=>x.PlayId!=null||x.LibPath!=null||x.Cid!=null||x.EP!=null);}}
  // Navigation contains one row per provider. Its sections carry the actual request.
  List<Source> VodNavigation(){
   return sources.Where(x=>x.Category!=null).GroupBy(x=>x.Name).Select(g=>g.First()).ToList();
@@ -88,7 +88,7 @@ partial class TV {
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
-  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms?225:180))));
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch?225:180))));
   rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
@@ -118,6 +118,7 @@ partial class TV {
    }
    return;
   }
+  if(parent==null&&sub!=null&&sub.Category=="search"&&sub.BiliFilters!=null&&sub.BiliFilters.Length>0){BiliButtons(strip,sub);return;}
   if(EpisodeGrid){
    if(versions!=null&&versions.Length>1){
     // Only grouped titles have multiple providers.
@@ -198,7 +199,7 @@ partial class TV {
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
-  bool hasArt=!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
+  bool hasArt=InBiliSearch||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
   wall=InShelf||(IsLive?!compactLive:hasArt&&!compact);
   bool channels=IsLive&&wall;
@@ -206,7 +207,7 @@ partial class TV {
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
   rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch?"BiliCard":"Poster":"Line"];
   if(InRooms){
    liveQueue=filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;

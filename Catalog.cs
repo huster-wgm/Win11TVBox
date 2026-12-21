@@ -85,6 +85,7 @@ partial class TV {
     if(name=="糯米换源"){await CheckNuomi();continue;}
     if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
+    if(name=="哔哩专题"){await CheckBiliTopics();continue;}
     if(name=="停滞换源"){await CheckStall();continue;}
     if(name=="并行换源"){await CheckProbes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}

@@ -42,18 +42,17 @@ partial class TV {
   }
   if(src.Category=="bv"){
    var data=Json(Encoding.UTF8.GetString(await Get(src.Url,desktop)));
-   return Items(data,"class").Where(x=>Read(x,"type_id")!="peizhi"&&Read(x,"type_id")!="").Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id")}).ToList();
+   return BiliTopics(src,data);
   }
-  var videos=await Request("x/web-interface/search/type?search_type=video&keyword="+Uri.EscapeDataString(src.Url)+"&page="+p,"data");
-  return Items(videos,"result").Where(x=>Regex.IsMatch(Read(x,"bvid"),"^BV[a-zA-Z0-9]+$")).Select(x=>new Entry{Title=WebUtility.HtmlDecode(Regex.Replace(Read(x,"title"),"<[^>]*>","")),Label="视频",BV=Read(x,"bvid"),Image=Cover(Read(x,"pic")),Detail=Read(x,"author")+"    "+Read(x,"duration")+"    "+Read(x,"play")+" 次播放"}).ToList();
+  return await BiliSearch(src,p,System.Threading.CancellationToken.None);
  }
  static async Task<List<Entry>> Episodes(Entry e){
   if(e.Season!=null){
    var season=await Request("pgc/view/web/season?season_id="+Uri.EscapeDataString(e.Season),"result");
-   return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
+   return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Number=Read(x,"title"),Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
   }
   var video=await Request("x/web-interface/view?bvid="+e.BV,"data");
-  return Items(video,"pages").Select(x=>new Entry{Label="分集",Title="P"+Read(x,"page")+"   "+Read(x,"part"),Detail=e.Title,BV=e.BV,Cid=Read(x,"cid"),Part=Read(x,"page"),UA=desktop}).ToList();
+  return Items(video,"pages").Select(x=>new Entry{Label="分集",Number="P"+Read(x,"page"),Title="P"+Read(x,"page")+"   "+Read(x,"part"),Detail=e.Title,BV=e.BV,Cid=Read(x,"cid"),Part=Read(x,"page"),UA=desktop}).ToList();
  }
  static async Task<string> BiliUrl(Entry e){
   var data=await Request((e.EP!=null?"pgc/player/web/playurl?ep_id="+e.EP:"x/player/playurl?bvid="+e.BV+"&cid="+Uri.EscapeDataString(e.Cid))+"&qn=64&fnval=0",e.EP!=null?"result":"data");

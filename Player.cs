@@ -39,6 +39,7 @@ partial class TV {
   T Get<T>(string id)where T:class{return (T)view.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
    testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&(Listening(ep.Site)||x.Label==ep.Label)&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
+   if(ep.Cid!=null||ep.EP!=null)queue=owner.list.Where(x=>ep.EP!=null?x.EP!=null:x.Cid!=null&&x.BV==ep.BV).ToArray();
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?owner.list.ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
@@ -360,6 +361,7 @@ partial class TV {
    if(live){AssertEmbedded();Log("PASS 直播 "+ep.Title+" "+width+"x"+height+" position="+pos);return;}
    {
     AssertEmbedded();
+    if((ep.Cid!=null||ep.EP!=null)&&queue.Length!=tv.list.Count)throw new Exception("B 站队列未包含全部分集");
     if(Music(ep.Site)){
      if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
      Capture(win,"music-player.png");
@@ -396,6 +398,16 @@ partial class TV {
     if(closed||timer.ElapsedMilliseconds>timeout)throw new Exception(action+" failed at "+pos);
     await Task.Delay(150);
    }
+  }
+  public async Task VerifyBiliNext(){
+   if(!testingDeck||queue.Length<2||queue[0].Cid==queue[1].Cid)throw new Exception("缺少第二集");
+   int before=generation;
+   await Switch(1);
+   if(current!=1||generation!=before+1||engine==null||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
+   double start=pos;
+   await WaitFor(()=>pos>start+.8,8000,"第二集播放");
+   AssertEmbedded();
+   Log("PASS B 站切到 "+queue[1].Title+" "+width+"x"+height+" "+Stamp(pos));
   }
   public void TestReturn(){Get<Button>("returnToLibrary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
   void AssertEmbedded(){

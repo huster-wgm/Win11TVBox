@@ -1,0 +1,185 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Web.Script.Serialization;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ // Read only the public page's serialized data. Never evaluate script expressions.
+ const string BiliString=@"""(?:[^""\\]|\\.)*""";
+ static readonly Regex BiliArguments=new Regex(@"\G("+BiliString+@"|void 0|null|true|false|-?[0-9.]+(?:[eE][+-]?\d+)?)(?:,|$)",RegexOptions.None,TimeSpan.FromSeconds(1));
+ static readonly Regex BiliFields=new Regex(BiliString+@"|(?:\{|,)(type|author|bvid|title|pic|duration|play|numPages|page):("+BiliString+@"|[\w$]+)",RegexOptions.None,TimeSpan.FromSeconds(1));
+ static string BiliDuration(string raw){
+  var split=raw.Split(':');
+  int min,sec;
+  if(split.Length!=2||!Int32.TryParse(split[0],out min)||!Int32.TryParse(split[1],out sec)||min<0||sec<0||sec>=60)return raw;
+  return (min<60?"":(min/60)+":")+(min%60).ToString("00")+":"+sec.ToString("00");
+ }
+ static List<Entry> BiliResults(string html,int page,out bool more){
+  more=false;
+  int start=html.IndexOf("window.__pinia=(function(",StringComparison.Ordinal);
+  if(start<0)throw new IOException("未收到 B 站公开搜索页");
+  start+="window.__pinia=(function(".Length;
+  int args=html.IndexOf("){return",start,StringComparison.Ordinal);
+  int end=html.IndexOf("))</script>",start,StringComparison.Ordinal);
+  int data=html.IndexOf("searchTypeResponse:{searchTypeResponse:{",start,StringComparison.Ordinal);
+  if(args<start||data<args||end<data||args-start>32000)throw new IOException("B 站页面结构已变化");
+  int tail=html.LastIndexOf("}(",end,StringComparison.Ordinal);
+  if(tail<data)throw new IOException("未收到 B 站视频列表");
+  var names=html.Substring(start,args-start).Split(',');
+  var tokens=html.Substring(tail+2,end-tail-2);
+  var values=new Dictionary<string,string>();
+  var decoder=new JavaScriptSerializer();
+  Func<string,string> literal=s=>s.StartsWith("\"")?decoder.Deserialize<string>(s):s=="null"||s=="void 0"?"":s;
+  int n=0;
+  foreach(Match m in BiliArguments.Matches(tokens)){
+   if(n>=names.Length)break;
+   values[names[n++]]=literal(m.Groups[1].Value);
+  }
+  if(n!=names.Length)throw new IOException("未识别 B 站页面参数");
+  var seen=new HashSet<string>();
+  var list=new List<Entry>();
+  var row=new D();
+  Action finish=()=>{
+   string bv=Read(row,"bvid"),title=RoomText(Read(row,"title"));
+   if(Read(row,"type")!="video"||!Regex.IsMatch(bv,@"\ABV[A-Za-z0-9]{10}\z")||title.Length==0||!seen.Add(bv))return;
+   list.Add(new Entry{Title=title,Label="视频",Number=BiliDuration(Read(row,"duration")),BV=bv,Image=Cover(Read(row,"pic")),Detail=RoomText(Read(row,"author"))+"   "+Read(row,"play")+" 次播放"});
+  };
+  int pages=-1,current=-1;
+  foreach(Match m in BiliFields.Matches(html.Substring(data,tail-data))){
+   if(!m.Groups[1].Success)continue;
+   string key=m.Groups[1].Value,raw=m.Groups[2].Value,value;
+   if(!values.TryGetValue(raw,out value))value=literal(raw);
+   if(key=="page"&&current<0){Int32.TryParse(value,out current);continue;}
+   if(key=="numPages"&&pages<0){Int32.TryParse(value,out pages);continue;}
+   if(key=="type"){finish();row.Clear();}
+   row[key]=value;
+  }
+  finish();
+  if(current!=page||pages<0||list.Count==0&&page<=pages)throw new IOException("B 站未返回所选页");
+  more=page<pages;
+  return list;
+ }
+ static async Task<List<Entry>> BiliSearch(Source src,int page,CancellationToken stop){
+  var choice=src.BiliChoice;
+  string word=choice.ContainsKey("tid")&&choice["tid"]!="0"?choice["tid"]:src.Url;
+  string url="https://search.bilibili.com/video?keyword="+Uri.EscapeDataString(word)+"&page="+page;
+  foreach(string key in new[]{"duration","order"})if(choice.ContainsKey(key)&&choice[key]!="0")url+="&"+key+"="+Uri.EscapeDataString(choice[key]);
+  var html=Encoding.UTF8.GetString(await Get(url,desktop,stop));
+  stop.ThrowIfCancellationRequested();
+  bool more;
+  var videos=BiliResults(html,page,out more);
+  stop.ThrowIfCancellationRequested();
+  src.MoreBili=more;
+  return videos;
+ }
+ bool InBiliSearch{get{return sub!=null&&sub.Category=="search"&&parent==null;}}
+ async Task ShowBiliVideos(Source src,int p,int id){
+  status.Text="正在读取 B 站视频…";
+  using(var batch=new CancellationTokenSource(12000)){
+   subscriptionSearch=batch;
+   try{
+    var videos=await BiliSearch(src,p,batch.Token);
+    if(id!=version)return;
+    list=videos;
+    Find<Button>("next").IsEnabled=src.MoreBili;
+    status.Text=videos.Count>0?"B 站   ·   点击视频选集，在主窗口播放":"暂无视频，可更换筛选条件";
+   }catch(Exception ex){
+    if(id==version)status.Text="B 站搜索暂不可用，可重试或返回专题。"+ex.Message;
+   }finally{
+    if(subscriptionSearch==batch)subscriptionSearch=null;
+    if(version==id){loading=false;Filter();}
+   }
+  }
+ }
+ static List<Entry> BiliTopics(Source src,D data){
+  var filters=Field(data,"filters");
+  return Items(data,"class").Where(x=>Read(x,"type_id")!="peizhi"&&Read(x,"type_id")!=""&&Read(x,"type_id").Length<=100)
+   .Select(x=>new Entry{Title=Read(x,"type_name"),Label="分类",Detail=src.Name+"   /   "+src.Section,Keyword=Read(x,"type_id"),
+    BiliFilters=Items(filters,Read(x,"type_id")).Where(f=>new[]{"tid","duration","order"}.Contains(Read(f,"key"))).Take(3).ToArray()}).ToList();
+ }
+ void BiliButtons(StackPanel strip,Source src){
+  foreach(var filter in src.BiliFilters){
+   string key=Read(filter,"key");
+   var options=Items(filter,"value").Where(x=>Read(x,"n")!=""&&Read(x,"v")!=""&&Read(x,"v").Length<=100).Take(500).ToList();
+   if(options.Count==0)continue;
+   var active=src.BiliChoice.ContainsKey(key)?options.FirstOrDefault(x=>Read(x,"v")==src.BiliChoice[key]):null;
+   var label=Read(active??options[0],"n");
+   if(label=="全部")label="全部"+Read(filter,"name");
+   var button=new Button{Content=label+"  ▾",ToolTip=Read(filter,"name"),Background=selected,MaxWidth=154,Margin=new Thickness(0,0,8,0)};
+   Func<ContextMenu> buildMenu=()=>{
+    var menu=new ContextMenu{PlacementTarget=button,MaxHeight=440,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+    foreach(var opt in options){
+     var item=new MenuItem{Header=Read(opt,"n"),IsChecked=opt==(active??options[0])};
+     item.Click+=(sender,ev)=>{
+      if(sub!=src||parent!=null)return;
+      src.BiliChoice[key]=Read(opt,"v");ShowList(1);
+     };
+     menu.Items.Add(item);
+    }
+    return menu;
+   };
+   button.Tag=buildMenu;
+   button.Click+=(s,e)=>buildMenu().IsOpen=true;
+   strip.Children.Add(button);
+  }
+ }
+ async Task CheckBiliTopics(){
+  var topics=sources.Where(s=>s.Category=="bv").ToList();
+  if(topics.Count==0)throw new IOException("无 B 站专题");
+  var groups=await Task.WhenAll(topics.Select(s=>Catalog(s,1)));
+  var failures=new List<string>();
+  foreach(var group in groups){
+   if(group.Count==0||group.Any(x=>x.Keyword=="peizhi")||!group.Any(x=>x.BiliFilters.Length>0))throw new IOException("专题分类错误");
+   var topic=group[0];
+   try{
+    var videos=await Catalog(new Source{Category="search",Url=topic.Keyword},1);
+    if(videos.Count==0||videos.Any(x=>String.IsNullOrEmpty(x.BV)||String.IsNullOrEmpty(x.Title)))throw new IOException("视频列表无效");
+    Log("PASS "+topic.Detail+" "+group.Count+" 分类，"+topic.Keyword+" "+videos.Count+" 项");
+   }catch(Exception ex){failures.Add(topic.Detail);Log("专题失败 "+topic.Detail+" "+ex.Message);}
+  }
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>x.Name=="B 站");
+  SelectSection(topics.Single(x=>x.Section=="小学课堂"));await WaitShelf();
+  Play(list.First(x=>x.Keyword=="1年级语文"));await WaitShelf();
+  var src=sub;
+  if(!InBiliSearch||!Find<Button>("next").IsEnabled)throw new IOException("未找到视频");
+  var first=list;
+  Log("专题首页 "+first.Count+" "+first.First().Detail);
+  TurnPage(1);await WaitShelf();
+  if(page!=2||list.First().BV==first.First().BV)throw new IOException("专题翻页失败");
+  Log("专题第二页 "+list.Count);
+  foreach(string filter in new[]{"人教版","60分钟以上"}){
+   var menu=Find<StackPanel>("shortcuts").Children.OfType<Button>().Select(b=>((Func<ContextMenu>)b.Tag)());
+   var choice=menu.SelectMany(m=>m.Items.OfType<MenuItem>()).Single(i=>Equals(i.Header,filter));
+   choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitShelf();
+  }
+  if(page!=1||src.BiliChoice["duration"]!="4"||src.BiliChoice["tid"]!="人教版1年级语文")throw new IOException("筛选参数错误");
+  var filtered=list;
+  await Task.Delay(800);Capture(w,"bili-topics.png");
+  Log("时长 "+String.Join(",",filtered.Take(8).Select(x=>x.Number)));
+  Log("专题筛选 "+filtered.Count+" "+filtered.First().Title+" "+filtered.First().Detail);
+  bool played=false;
+  foreach(var video in filtered.Take(6)){
+   try{
+    var parts=await Episodes(video);
+    if(parts.Count<2)continue;
+    parent=filtered;list=parts;oldFilter="";Filter();Adjust();Log("专题分集 "+parts.Count);
+    var deck=new Deck(this,parts[0],true);
+    try{await deck.Start(true);await deck.VerifyBiliNext();}
+    finally{deck.Close();}
+    Back();if(list!=filtered||!InBiliSearch||sub!=src)throw new IOException("返回筛选结果失败");
+    played=true;Log("PASS B 站专题加载、翻页、筛选和主窗分集实播");break;
+   }catch(Exception ex){Log("专题分集 "+ex.Message);}
+  }
+  if(parent!=null||list!=filtered||!played)throw new IOException("未能验证 B 站分集实播");
+  if(failures.Count!=0)throw new IOException("未通过 "+String.Join("、",failures));
+ }
+}

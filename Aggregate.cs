@@ -104,7 +104,7 @@ partial class TV {
      if(cached!=null&&cached.Partial.TryGetValue(provider.Name,out prior)){
       publish(provider,prior);return;
      }
-     var task=provider.Site!=null&&provider.Site.PanRoot!=null?PanPage(provider,p,batch.Token):
+     var task=provider.Category=="search"?BiliSearch(provider,p,batch.Token):provider.Site!=null&&provider.Site.PanRoot!=null?PanPage(provider,p,batch.Token):
       Wasu(provider.Site)?WasuPage(provider,p,batch.Token):Jianpian(provider.Site)?JpPage(provider,p,batch.Token):provider.Site!=null&&provider.Site.Api!=null?FeedPage(provider,p,batch.Token):Load(provider,p);
      publish(provider,await task);
     }catch(Exception){publish(provider,null);}
