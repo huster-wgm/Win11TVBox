@@ -72,6 +72,7 @@ public class Catalog {
  public List<Entry> PanHits;
 }
 class Source {
+ internal TV.SeedPages SeedCache;
  internal string CategoryParent;
  internal D[] FeedFilters;
  internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();
@@ -241,6 +242,7 @@ partial class TV {
   else if(indexCancel!=null)ResetIndex();
   if(InDrive){await ShowDrive(id);return;}
   if(InDriveSearch){await SearchDrive(src,id);return;}
+  if(src.Category=="all"&&src.Section==SeedPosts){await SearchSeed(src,p,id);return;}
   if(src.Category=="all"&&ManualMode(src.Section)){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   if(src.Category=="search"){await ShowBiliVideos(src,p,id);return;}
@@ -423,7 +425,7 @@ partial class TV {
 
   Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
   Find<Button>("vod").ToolTip="点播片库";
-  Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&ManualMode(sub.Section)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
+  Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=CloudResults?(sub!=null&&(ManualMode(sub.Section)||sub.Section==SeedPosts)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;

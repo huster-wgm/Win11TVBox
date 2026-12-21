@@ -193,7 +193,7 @@ partial class TV {
    else if(SeedSite(address,site)){
     plan.Seed=true;
     plan.Unsupported++;
-    plan.Details.Add(name+"    /    聚剧 · 网盘与磁力中可手动打开 SeedHub，原插件未适配");
+    plan.Details.Add(name+"    /    聚剧 · 可手动检索 SeedHub 公开频道或打开网页，原插件未适配");
     continue;
    }
    else if(type=="3"&&WoggApi(api)){

@@ -54,7 +54,7 @@ partial class TV {
    (plan.Previews>0?"  ·  试看 "+plan.Previews:"")+(plan.Mounted>0?"  ·  Windows 目录 "+plan.Mounted:"")+(plan.Indexes>0?"  ·  仅检索 "+plan.Indexes:"")+(plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
    (plan.Pending>0?"  ·  待验证 "+plan.Pending:"")+"  ·  其他 "+(sites.Count-plan.Pending-plan.Mapped-plan.FeedRows-plan.Previews-plan.Mounted-plan.Indexes-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
   return new ConfigData{Url=url,NeedsWogg=sites.Any(x=>Read(x,"type")=="3"&&WoggApi(Read(x,"api"))&&NeedsWoggAddress(x)),JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
-   Usable=plan.Pending+plan.Mapped+plan.Feeds.Count+plan.Alternatives+plan.Indexes+plan.Mounted+plan.Previews+lives>0};
+   Usable=plan.Seed||plan.Pending+plan.Mapped+plan.Feeds.Count+plan.Alternatives+plan.Indexes+plan.Mounted+plan.Previews+lives>0};
  }
  static async Task<ConfigData> DownloadConfig(string url){
   if(!Media(url))throw new IOException("请输入有效的 HTTP 或 HTTPS 地址。");
