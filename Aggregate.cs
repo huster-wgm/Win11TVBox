@@ -80,6 +80,7 @@ partial class TV {
   public List<Entry> Films;
   public Dictionary<string,int> Counts;
   public string Summary;
+  public SeedPages Seed;
   public Dictionary<string,List<Entry>> Partial;
   public HashSet<string> Exhausted;
   public bool More=true;
@@ -121,9 +122,12 @@ partial class TV {
   bool incremental=fetch==null;
   if(fetch==null)fetch=SearchProvider;
   bool cloud=src.Section=="cloud";
-  string key=(cloud?"cloud|":"")+p+"|"+src.Url;
+  bool includeSeed=cloud&&IncludeSeed;
+  string key=(includeSeed?"cloud+seed|":cloud?"cloud|":"")+p+"|"+src.Url;
   SearchPage cached;
   if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow)cached=null;
+  if(includeSeed&&cached!=null&&cached.Seed!=null&&(src.SeedCache==null||src.SeedCache.Rows.Count<cached.Seed.Rows.Count))
+   src.SeedCache=cached.Seed;
   if(cached!=null&&cached.Partial==null){
    if(!cloud){
     scopeTiming.Clear();
@@ -133,6 +137,7 @@ partial class TV {
    Find<Button>("next").IsEnabled=cached.More;Filter();return;
   }
   var providers=cloud?cloudSites.Select(site=>new Source{Site=site,Category="catalogSearch",Url=src.Url,Name=site.Name}).ToList():Providers(src.Url,true).ToList();
+  if(includeSeed)providers.Add(new Source{Site=seedCatalog,Category=SeedPosts,Url=src.Url,Name=SeedPostsLabel});
   // Carry forward only explicit end-of-list signals. A timeout or filtered page may be retried.
   var exhausted=new HashSet<string>();
   SearchPage previousPage;
@@ -194,7 +199,12 @@ partial class TV {
      if(cached!=null&&cached.Partial.TryGetValue(provider.Name,out prior)){
       publish(provider,prior);return;
      }
-     if(incremental&&Pd(provider.Site))
+     if(provider.Site==seedCatalog){
+      // Rendering adds the source name. Keep the standalone channel rows untouched.
+      var posts=await SeedPage(src,p,batch.Token);
+      publish(provider,posts.Select(x=>x.CopyWebRow()).ToList());
+     }
+     else if(incremental&&Pd(provider.Site))
       publish(provider,await PdPage(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else if(incremental&&provider.Site!=null&&provider.Site.Key=="热播"&&provider.Site.Api==null)
       publish(provider,await ReboSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
@@ -209,6 +219,7 @@ partial class TV {
   if(stale())return;
   ended=true;src.Searching=false;
   if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)))scopeTiming[ScopeKey(item)]="超时";
+  if(includeSeed&&src.SeedCache!=null&&p>=src.SeedCache.Rows.Count&&src.SeedCache.Before==null)exhausted.Add(SeedPostsLabel);
   bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
    (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
   if(src.Section!=CzSection)Find<Button>("next").IsEnabled=more;
@@ -219,7 +230,7 @@ partial class TV {
    if(recent.Count>=20)recent.Remove(recent.OrderBy(x=>x.Value.Expires).First().Key);
    recent[key]=new SearchPage{Expires=cached==null?DateTime.UtcNow.AddMinutes(3):cached.Expires,
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
-    Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
+    Seed=includeSeed?src.SeedCache:null,Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
   }
   if(parent==null&&src.Section!=CzSection){loading=false;status.Text=src.SearchSummary;Filter(true);}
  }

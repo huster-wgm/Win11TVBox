@@ -53,6 +53,35 @@ partial class TV {
   public readonly List<List<Entry>> Rows=new List<List<Entry>>();
   public string Before="";
  }
+ const string SeedOptIn="cloud-seed-posts";
+ bool IncludeSeed{get{int level;return hasSeed&&scopeLevels.TryGetValue(SeedOptIn,out level)&&level==1;}}
+ static async Task<List<Entry>> SeedPage(Source src,int p,CancellationToken stop){
+  stop.ThrowIfCancellationRequested();
+  var pages=src.SeedCache??(src.SeedCache=new SeedPages());
+  if(p<1||p>pages.Rows.Count+1||p>pages.Rows.Count&&pages.Before==null)return new List<Entry>();
+  if(p==pages.Rows.Count+1){
+   string cursor=pages.Before;
+   var data=new List<Entry>();
+   for(int n=0;n<3&&cursor!=null;n++){
+    var url=SeedFeed+"?q="+Uri.EscapeDataString(src.Url)+(cursor==""?"":"&before="+cursor);
+    using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
+     req.Headers.UserAgent.ParseAdd(desktop);
+     using(var res=await shareClient.SendAsync(req,stop)){
+      if(!res.IsSuccessStatusCode)throw new IOException("频道暂不可用");
+      var html=Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync());
+      if(!html.Contains("tgme_channel_info")||!html.Contains("seedhub_pro"))throw new IOException("频道页面无效");
+      data=SeedResults(html,src.Url);
+      var next=Regex.Match(html,@"data-before=""([1-9]\d{0,10})""").Groups[1].Value;
+      cursor=next!=""&&(cursor==""||long.Parse(next)<long.Parse(cursor))?next:null;
+      if(data.Count>0)break;
+     }
+    }
+   }
+   stop.ThrowIfCancellationRequested();
+   pages.Rows.Add(data);pages.Before=cursor;
+  }
+  return pages.Rows[p-1];
+ }
  async Task SearchSeed(Source src,int p,int id){
   if(!hasSeed||p<1||String.IsNullOrWhiteSpace(src.Url)||src.Url.Length>100){loading=false;Filter();return;}
   var pages=src.SeedCache??(src.SeedCache=new SeedPages());
@@ -60,30 +89,9 @@ partial class TV {
   using(var batch=new CancellationTokenSource(12000)){
    subscriptionSearch=batch;
    try{
-    if(p>pages.Rows.Count+1||p>pages.Rows.Count&&pages.Before==null)throw new IOException("页码超出范围");
-    if(p==pages.Rows.Count+1){
-     string cursor=pages.Before;
-     var data=new List<Entry>();
-     for(int n=0;n<3&&cursor!=null;n++){
-      var url=SeedFeed+"?q="+Uri.EscapeDataString(src.Url)+(cursor==""?"":"&before="+cursor);
-      using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
-       req.Headers.UserAgent.ParseAdd(desktop);
-       using(var res=await shareClient.SendAsync(req,batch.Token)){
-        if(!res.IsSuccessStatusCode)throw new IOException("频道暂不可用");
-        var html=Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync());
-        if(!html.Contains("tgme_channel_info")||!html.Contains("seedhub_pro"))throw new IOException("频道页面无效");
-        data=SeedResults(html,src.Url);
-        var next=Regex.Match(html,@"data-before=""([1-9]\d{0,10})""").Groups[1].Value;
-        cursor=next!=""&&(cursor==""||long.Parse(next)<long.Parse(cursor))?next:null;
-        if(data.Count>0)break;
-       }
-      }
-     }
-     if(version!=id)return;
-     pages.Rows.Add(data);pages.Before=cursor;
-    }
+    var rows=await SeedPage(src,p,batch.Token);
     if(version!=id)return;
-    list=pages.Rows[p-1];
+    list=rows;
     Find<Button>("next").IsEnabled=p<pages.Rows.Count||pages.Before!=null;
     status.Text="SeedHub 公开频道   ·   "+(list.Count==0?"本页没有匹配的网盘分享":"选择片名查看分享链接，访问权限以网盘官网为准");
    }catch(Exception){if(version==id)status.Text="聚剧频道暂不可用，请稍后重试或选择其他来源。";}
@@ -153,6 +161,39 @@ partial class TV {
   if(list!=first)throw new IOException("聚剧分享返回异常");
   Log("PASS 聚剧公开频道检索、标题匹配与分享详情");
  }
+ async Task CheckSeedCombined(){
+  if(!hasSeed||cloudSites.Length==0)throw new IOException("订阅没有聚剧和网盘来源");
+  var saved=scopeLevels;
+  try{
+   ChangeTab(true);
+   scopeLevels=new Dictionary<string,int>(saved);scopeLevels.Remove(SeedOptIn);
+   Func<Source> queryCloud=()=>new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};
+   if(IncludeSeed||Providers("仙逆",true).Any(x=>x.Site==seedCatalog))throw new IOException("聚剧未默认隔离");
+   scopeLevels[SeedOptIn]=1;
+   sub=queryCloud();parent=null;ShowList(1);await WaitShelf();
+   var hits=list.Where(x=>x.Site==seedCatalog).ToList();
+   if(hits.Count==0||!list.Any(x=>x.Site!=seedCatalog)||hits.Any(x=>x.PanShares==null||!x.Detail.StartsWith(SeedPostsLabel))||
+      Providers("仙逆",false).Any(x=>x.Site==seedCatalog))throw new IOException("网盘与频道联合检索失败 "+status.Text);
+   Log("聚剧频道 "+hits.Count+" 项，其他网盘 "+(list.Count-hits.Count)+" 项");
+   var cache=sub.SeedCache;
+   if(cache.Rows[0].Any(x=>x.Detail.StartsWith(SeedPostsLabel)))throw new IOException("聚剧独立片目受污染");
+   sub=queryCloud();ShowList(1);await WaitShelf();
+   if(sub.SeedCache!=cache||!list.Any(x=>x.Site==seedCatalog))throw new IOException("未恢复聚剧游标");
+   await SwitchIndexTab(SeedPosts);await WaitShelf();
+   if(list!=cache.Rows[0]||sub.SeedCache!=cache)throw new IOException("切换频道没有复用已有片目");
+   await SwitchIndexTab("cloud");await WaitShelf();
+   var film=list.First(x=>x.Site==seedCatalog);
+   rows.SelectedItem=film;rows.ScrollIntoView(film);
+   await Task.Delay(350);Capture(w,"seed-combined.png");
+   await OpenShare(film,playing,version);
+   if(parent==null||list.Count==0||list.Any(x=>!CanPreviewShare(x.ShareLink)))throw new IOException("频道分享详情错误");
+   await CheckShareVod(list.First(),true);Back();
+   scopeLevels.Remove(SeedOptIn);
+   sub=queryCloud();ShowList(1);await WaitShelf();
+   if(sub.SeedCache!=null||list.Any(x=>x.Site==seedCatalog))throw new IOException("关闭后仍在检索聚剧或沿用旧缓存");
+   Log("PASS 聚剧网盘联合检索、缓存游标、跨源播放、关闭后隔离");
+  }finally{scopeLevels=saved;recent.Clear();}
+ }
  static bool SeedSite(string address,D site){
   var api=Read(site,"api");
   return ConfigName(address)=="饭太硬"&&Read(site,"type")=="3"&&Read(site,"key")=="seed"&&
@@ -162,7 +203,7 @@ partial class TV {
   if(String.IsNullOrWhiteSpace(word)||word.Length>100||word=="."||word==".."||
     word.IndexOfAny(new[]{'/','\\'})>=0||word.Any(Char.IsControl))return null;
   if(wogg)return "https://www.wogg.net/index.php/vodsearch/-------------.html?wd="+Uri.EscapeDataString(word);
-  return "https://www.seedhub.cc/s/"+Uri.EscapeDataString(word)+"/?page=1";
+  return "https://sidhub.cc/s/"+Uri.EscapeDataString(word)+"/?page=1";
  }
  Task OpenSeed(string word,Action<CoreWebView2> fixture=null,bool wogg=false){
   var url=SeedUrl(word,wogg);
@@ -215,7 +256,7 @@ partial class TV {
   var demo=new D{{"key","seed"},{"type",3},{"api","csp_SeedhubGuard"}};
   if(!wogg&&(!hasSeed||!Scan(DefaultAddress,new System.Collections.Generic.List<D>{demo}).Seed||
     SeedSite("https://example.org/tv",demo)||SeedUrl("..")!=null||SeedUrl("a/b")!=null||
-    SeedUrl("A & B")!="https://www.seedhub.cc/s/A%20%26%20B/?page=1"))throw new IOException("聚剧识别或片名编码错误");
+    SeedUrl("A & B")!="https://sidhub.cc/s/A%20%26%20B/?page=1"))throw new IOException("聚剧识别或片名编码错误");
   demo["searchable"]=0;
   if(SeedSite(DefaultAddress,demo))throw new IOException("未遵循搜索开关");
   var saved=sub;var before=list;
@@ -233,7 +274,7 @@ partial class TV {
      string html=@"<!doctype html><meta charset=utf-8><a href='https://pan.quark.cn/s/demo'>夸克</a>
       <a href='https://pan.quark.cn/s/demo'>重复</a><a href='https://pan.baidu.com/s/test?pwd=Ab12'>百度</a>
       <a hidden href='https://pan.quark.cn/s/hide'>隐藏</a><a href='https://pan.quark.cn.example.org/s/bad'>错误</a>
-      <a href='https://www.seedhub.cc/s/other'>站内</a>";
+      <a href='https://sidhub.cc/s/other'>站内</a>";
      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html");
     };
    },wogg);

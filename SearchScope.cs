@@ -66,7 +66,7 @@ partial class TV {
    WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false};
   DarkTitle(dialog);
   var body=new DockPanel{Margin=new Thickness(22,16,22,16)};dialog.Content=new Border{Background=w.Background,Child=body};
-  var title=new TextBlock{Text=ConfigName(configUrl)+"   /   影视统一搜索",FontSize=20,FontWeight=FontWeights.SemiBold};
+  var title=new TextBlock{Text=ConfigName(configUrl)+"   /   搜索范围",FontSize=20,FontWeight=FontWeights.SemiBold};
   DockPanel.SetDock(title,Dock.Top);body.Children.Add(title);
   const string normal="仅影响当前订阅的统一搜索和自动换源。中间一列显示最近一次检索的耗时与返回数量。";
   var note=new TextBlock{Text=normal,TextWrapping=TextWrapping.Wrap,
@@ -79,6 +79,10 @@ partial class TV {
   var cancel=new Button{Content="取消",IsCancel=true,Margin=new Thickness(20,0,6,0)};
   var apply=new Button{Content="保存",IsDefault=true,Background=selected,Width=86};
   foreach(var button in new[]{defaults,suggested,cancel,apply})footer.Children.Add(button);
+  var seed=new CheckBox{Content="网盘与磁力同时搜聚剧频道（将片名发送至 t.me）",
+   Foreground=w.Foreground,IsChecked=IncludeSeed,Margin=new Thickness(2,10,0,2),
+   ToolTip="仅在「网盘与磁力」中查询 SeedHub 公开频道，不参与影视自动换源。"};
+  if(hasSeed&&cloudSites.Length>0){DockPanel.SetDock(seed,Dock.Bottom);body.Children.Add(seed);}
   var rowsPanel=new StackPanel();body.Children.Add(new ScrollViewer{Content=rowsPanel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
   var options=new Dictionary<string,ScopeSelector>();
   var available=AvailableProviders("",true).ToList();
@@ -102,6 +106,7 @@ partial class TV {
    line.Children.Add(name);rowsPanel.Children.Add(line);
   }
   foreach(var b in new[]{defaults,suggested})b.Click+=(s,e)=>{
+   seed.IsChecked=false;
    foreach(var pair in options){
     int level;
     pair.Value.SelectedIndex=s==suggested&&suggestedScope.TryGetValue(pair.Key,out level)?Math.Min(level,pair.Value.Children.Count-1):pair.Value.Children.Count-1;
@@ -110,11 +115,13 @@ partial class TV {
   apply.Click+=(s,e)=>{
    if(!options.Any(x=>x.Key!="index"&&x.Value.SelectedIndex>0)){note.Text="请至少保留一个影视搜索来源。";return;}
    var values=options.Where(x=>x.Value.SelectedIndex<x.Value.Children.Count-1).ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex);
+   if(hasSeed&&seed.IsChecked==true)values[SeedOptIn]=1;
    var json=new JavaScriptSerializer().Serialize(values);
    if(!(test?save(json):SaveText(ScopeFile(configUrl),json))){note.Text="无法保存搜索范围。";return;}
    scopeLevels=values;recent.Clear();ResetIndex();dialog.DialogResult=true;
   };
   if(dialog.ShowDialog()!=true||test)return;
+  if(sub!=null&&sub.Category=="all"&&sub.Section=="cloud"&&parent==null){ShowList(1);return;}
   if(sub!=null&&sub.Category=="all"&&(sub.Section==null||sub.Section==CzSection)){
    if(!hasCz)sub.Section=null;
    sub.IndexVideos=null;parent=null;versions=null;ShowList(1);
@@ -132,7 +139,14 @@ partial class TV {
    click("按订阅设置");
    if(choices["site-光影"].SelectedIndex!=1||choices["site-奶酪"].SelectedIndex!=1||choices["search"].Children.Count!=2)
     throw new IOException("未读取订阅建议或错误开放换源");
+   var seed=body.Children.OfType<CheckBox>().SingleOrDefault();
+   if(hasSeed&&cloudSites.Length>0&&seed==null)throw new IOException("缺少聚剧频道选项");
+   if(seed!=null)seed.IsChecked=true;
    click("恢复默认");
+   if(seed!=null){
+    if(seed.IsChecked!=false)throw new IOException("默认不应发送片名到聚剧频道");
+    seed.IsChecked=true;
+   }
    foreach(var c in choices.Values)c.SelectedIndex=0;
    click("保存");if(!dialog.IsVisible)throw new IOException("错误接受空范围");
    ((Button)choices["site-热播"].Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -152,6 +166,7 @@ partial class TV {
   try{
    var control=ScopeActions();EditScope(json=>{text=json;return true;});await control;
    scopeLevels=ParseScope(text);
+   if(hasSeed&&cloudSites.Length>0&&!IncludeSeed)throw new IOException("未保存聚剧频道选项");
    if(hasCz||Providers("",true).Count()!=2||Providers("",false).Single().Name!="热播"||ScopeFile(DefaultAddress)==ScopeFile("https://example.org"))
     throw new IOException("范围隔离错误");
    sub=new Source{Name="心诉",Url="心诉",Category="all"};parent=null;list=new List<Entry>();

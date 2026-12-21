@@ -209,10 +209,11 @@ partial class TV {
     strip.Children.Add(choice);continue;
    }
    if(mode==SeedSection){
-    choice.ToolTip="手动将片名发送至 www.seedhub.cc，站点可能要求验证。";
+    choice.ToolTip="手动将片名发送至 sidhub.cc，站点可能要求验证。";
     choice.Click+=async(s,e)=>{if(sub!=null&&hasSeed)await OpenSeed(sub.Url);};
     strip.Children.Add(choice);continue;
    }
+   if(mode=="cloud"&&IncludeSeed)choice.ToolTip="包含聚剧频道，会将片名发送到 t.me。可在「搜索范围」关闭。";
    if(mode==SeedPosts)choice.ToolTip="将片名发送到 t.me，检索 SeedHub 公开频道的网盘分享。";
    if(ManualMode(mode))choice.ToolTip="手动通过明文 HTTP 向 "+ManualSite(mode).Name+" 发送片名。仅查看和复制分享链接。";
    if(mode==CzSection)choice.ToolTip=CzHint;
