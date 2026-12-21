@@ -280,7 +280,7 @@ partial class TV {
   async Task PlayPd(Entry ep){
    await LoadTrack(ep);
    var page=preview;
-   if(closed||page==null||page.closed)return;
+   if(closed||page==null||page.closed||!HasMpv)return;
    if(testingDeck&&testPdFailure){await VerifyPdFailure(page,ep);return;}
    var url=await PdCurrent(page,ep);
    if(closed||preview!=page||page.closed)return;

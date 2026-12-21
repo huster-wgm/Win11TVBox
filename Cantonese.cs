@@ -70,8 +70,38 @@ partial class TV {
   if(result.Count==0)throw new IOException("官网暂未列出可选分集");
   return result;
  }
+ const string SystemOrigin="about:blank";
  partial class Deck {
   SiteParser preview;
+  async Task StartSystemVideo(Entry ep,string url,int run){
+   if(!Media(url))throw new IOException("系统视频地址无效");
+   Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+   var player=preview=new SiteParser(tv,Get<Grid>("mediaHost"));
+   await player.Start(SystemOrigin);
+   if(closed||generation!=run)return;
+   var core=player.web.CoreWebView2;
+   core.Settings.AreDefaultContextMenusEnabled=false;
+   core.Settings.AreBrowserAcceleratorKeysEnabled=false;
+   core.Settings.AreDevToolsEnabled=false;
+   var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+   core.NavigationCompleted+=(s,e)=>loaded.TrySetResult(e.IsSuccess);
+   core.Navigate("about:blank");
+   if(await Task.WhenAny(loaded.Task,Task.Delay(5000))!=loaded.Task||!await loaded.Task)throw new IOException("系统视频组件未加载");
+   if(closed||generation!=run)return;
+   await player.web.ExecuteScriptAsync(@"document.body.style='margin:0;background:black';
+    const holder=document.createElement('div');holder.id='direct';document.body.appendChild(holder);
+    const video=document.createElement('video');video.style='width:100%;height:100%;object-fit:contain';
+    video.muted=true;video.autoplay=true;holder.appendChild(video);
+    video.src="+new JavaScriptSerializer().Serialize(url)+";void 0");
+   if(closed||generation!=run)return;
+   Get<TextBlock>("sourceName").Text=Origin(ep)+" · 系统视频";
+   var ready=opened.Task;
+   var monitor=ReadPreview(player,run,ep,true);
+   await Task.WhenAny(ready,monitor,Task.Delay(15000));
+   if(closed||generation!=run)return;
+   if(!ready.IsCompleted)throw new IOException("系统视频加载超时，可尝试完整版");
+   await ready;
+  }
   readonly List<object[]> previewCommands=new List<object[]>();
   async Task StartPreview(Entry ep,int run){
    bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
@@ -119,7 +149,7 @@ partial class TV {
   bool simulatePreviewStall;
   TaskCompletionSource<string> blockedPreview;
   int missingSamples,blockedSamples;
-  async Task ReadPreview(SiteParser player,int run,Entry ep){
+  async Task ReadPreview(SiteParser player,int run,Entry ep,bool direct=false){
    watch.Reset();
    var timer=System.Diagnostics.Stopwatch.StartNew();
    Task pendingRecovery=null;
@@ -144,9 +174,10 @@ partial class TV {
        if(!selected)return null;
        if(Number(selected.textContent)!==Number(path.split('=')[1]))return {moved:true};
       }
-      const v=document.querySelector(pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
+      const direct="+(direct?"true":"false")+@";
+      const v=document.querySelector(direct?'#direct video':pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
       if(!v)return;
-      const panel=pd?v.closest('.art-video-player'):gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
+      const panel=direct?v.parentElement:pd?v.closest('.art-video-player'):gz||wc?v.closest('.xgplayer'):path?v.parentElement.parentElement.parentElement:v.closest('.player-left');
       if(!panel)return;
       if(!panel.dataset.fitted){
        Object.assign(panel.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',zIndex:100});
@@ -214,9 +245,10 @@ partial class TV {
       if((wc||pd)&&!started&&Convert.ToInt32(state["width"])==0){
        await Task.Delay(180);continue;
       }
-      if((bool)state["error"])throw new IOException("官网未能播放该集");
+      if((bool)state["error"])throw new IOException(direct?"系统视频无法播放此格式或地址，可尝试完整版":"官网未能播放该集");
+      if(direct&&!started&&Convert.ToDouble(state["pos"])<=0){await Task.Delay(150);continue;}
       bool differentVideo=wasu&&Math.Abs(Convert.ToDouble(state["length"])-ep.OfficialSeconds)>5;
-      if(differentVideo||started&&Convert.ToDouble(state["length"])<=0&&!(bool)state["end"]){
+      if(differentVideo||started&&!live&&Convert.ToDouble(state["length"])<=0&&!(bool)state["end"]){
        // Keep the last usable position for same-episode recovery while the media element reloads.
        if(differentVideo){player.web.CoreWebView2.IsMuted=true;waitingForVideo=true;}
        pendingRecovery=CheckStallSample(pendingRecovery,run,timer.ElapsedMilliseconds,testingDeck&&simulatePreviewStall);
@@ -234,16 +266,17 @@ partial class TV {
       play.Content=paused?"\uE768":"\uE769";mute.Content=muted?"\uE74F":"\uE767";
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
-       if((gz||wasu||wc||pd)&&!changing&&current+1<queue.Length){current++;await Next();}
-       else{clock.Text=gz||wasu||wc||pd?"播放结束":"试看结束";if(gz||wasu||wc||pd)player.Close();}
+       if((direct||gz||wasu||wc||pd)&&!changing&&current+1<queue.Length){current++;await Next();}
+       else{clock.Text=direct||gz||wasu||wc||pd?"播放结束":"试看结束";if(direct||gz||wasu||wc||pd)player.Close();}
        return;
       }
+      if(direct&&live&&pos>.5&&width>0&&!paused)opened.TrySetResult(true);
       if(length>0){
        seek.Maximum=length;if(!drag)seek.Value=pos;
        clock.Text=Stamp(pos)+" / "+Stamp(length);
        resolution.Text=width+" × "+height;
-       if(width>0&&!paused&&!firstPosition.HasValue)firstPosition=pos;
-       if(pos>firstPosition+.5&&width>0&&!paused&&(bool)state["fit"])opened.TrySetResult(true);
+       if((audioOnly||width>0)&&!paused&&!firstPosition.HasValue)firstPosition=pos;
+       if(pos>firstPosition+.5&&(audioOnly||width>0)&&!paused&&(bool)state["fit"])opened.TrySetResult(true);
       }
      }
      pendingRecovery=CheckStallSample(pendingRecovery,run,timer.ElapsedMilliseconds,testingDeck&&simulatePreviewStall);
@@ -254,7 +287,7 @@ partial class TV {
     if(opened.TrySetException(ex))return;
     player.Close();clock.Text="播放中断";
    }
-   if((gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover(testingDeck&&simulatePreviewStall);
+   if((direct||gz||wasu||wc||pd)&&!changing&&!closed&&generation==run)await Recover(testingDeck&&simulatePreviewStall);
   }
   public async Task VerifyWebStall(bool missing,bool moved){
    if(!testingDeck||preview==null||!CanRecover()||pos<20||paused)throw new IOException("官网停滞测试起点错误");

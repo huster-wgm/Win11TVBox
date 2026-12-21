@@ -1,10 +1,15 @@
-param([switch]$NoPlugins,[switch]$Diagnostics)
+param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$dest = if ($NoPlugins) {"out/standalone"} elseif ($env:WINTVBOX_TEST) {"out/test"} else {"out/native"}
+$dest = if ($SystemMedia) {"out/system-media"} elseif ($NoPlugins) {"out/standalone"} elseif ($env:WINTVBOX_TEST) {"out/test"} else {"out/native"}
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
-Copy-Item WinTVBox.ico,deps\Microsoft.Web.WebView2.Core.dll,deps\Microsoft.Web.WebView2.Wpf.dll,deps\WebView2Loader.dll,deps\libmpv-2.dll -Destination $dest -Force
+Copy-Item WinTVBox.ico,deps\Microsoft.Web.WebView2.Core.dll,deps\Microsoft.Web.WebView2.Wpf.dll,deps\WebView2Loader.dll -Destination $dest -Force
+if ($SystemMedia) {
+    if (Test-Path "$dest/libmpv-2.dll") { throw "SystemMedia output directory already contains libmpv" }
+} else {
+    Copy-Item deps\libmpv-2.dll -Destination $dest -Force
+}
 if ($Diagnostics) {
     New-Item -ItemType Directory -Path "out/diagnostics/plugins" -Force | Out-Null
     Copy-Item PluginCheck.cjs -Destination out/diagnostics -Force

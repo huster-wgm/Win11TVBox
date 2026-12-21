@@ -6,8 +6,86 @@ using System.Text;
 using System.Threading.Tasks;
 
 partial class TV {
+ interface IPlayerEngine:IDisposable {
+  void Send(params object[] command);
+  string Poll(out object value,double timeout=0);
+  string ReadProperty(string name);
+ }
+ static bool HasMpv{get{return System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"libmpv-2.dll"));}}
+ // MediaElement owns its rendering surface. All events run on the WPF dispatcher.
+ sealed class SystemPlayer:IPlayerEngine {
+  readonly System.Windows.Controls.Grid host;
+  readonly System.Windows.Controls.MediaElement video;
+  bool ready,failed,ended,paused,disposed;
+  double last=-1,speed=1;
+  bool? lastPause,lastMute;
+  int width,height;
+  double duration;
+  public SystemPlayer(System.Windows.Controls.Grid host,double volume,bool mute){
+   this.host=host;
+   video=new System.Windows.Controls.MediaElement{
+    LoadedBehavior=System.Windows.Controls.MediaState.Manual,UnloadedBehavior=System.Windows.Controls.MediaState.Close,
+    Stretch=System.Windows.Media.Stretch.Uniform,IsMuted=mute,Volume=volume/100.0,ScrubbingEnabled=true
+   };
+   video.MediaOpened+=(s,e)=>{if(!disposed){ready=true;video.SpeedRatio=speed;}};
+   video.MediaFailed+=(s,e)=>{failed=true;};
+   video.MediaEnded+=(s,e)=>{ended=true;};
+   host.Children.Add(video);
+  }
+  public void Send(params object[] cmd){
+   if(disposed)return;
+   var action=(string)cmd[0];
+   if(action=="loadfile"){
+    var file=new Uri((string)cmd[1],UriKind.Absolute);
+    if(!file.IsFile||file.IsUnc)throw new InvalidOperationException("系统播放模式仅支持本机文件");
+    Action open=()=>{
+     if(disposed)return;
+     try{video.Source=file;video.Play();}catch(Exception){failed=true;}
+    };
+    if(video.IsLoaded)open();else video.Loaded+=(s,e)=>open();
+    return;
+   }
+   if(action=="seek"){
+    if(!ready||duration<=0)return;
+    double t=Convert.ToDouble(cmd[1]);
+    if(Equals(cmd[2],"relative"))t+=video.Position.TotalSeconds;
+    video.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,t)));return;
+   }
+   var key=(string)cmd[1];
+   bool toggle=action=="cycle";
+   if(key=="pause"){
+    paused=toggle?!paused:Convert.ToBoolean(cmd[2]);
+    if(paused)video.Pause();else video.Play();
+   }else if(key=="mute")video.IsMuted=toggle?!video.IsMuted:Convert.ToBoolean(cmd[2]);
+   else if(key=="volume")video.Volume=Math.Max(0,Math.Min(1,Convert.ToDouble(cmd[2])/100));
+   else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(ready)video.SpeedRatio=speed;}
+  }
+  public string ReadProperty(string name){return "";}
+  public string Poll(out object value,double timeout=0){
+   value=null;
+   if(disposed)return null;
+   if(failed)return "error";
+   if(ended)return "eof";
+   if(!ready)return null;
+   if(lastPause!=paused){lastPause=paused;value=paused;return "pause";}
+   if(lastMute!=video.IsMuted){lastMute=video.IsMuted;value=video.IsMuted;return "mute";}
+   if(width!=video.NaturalVideoWidth){value=width=video.NaturalVideoWidth;return "width";}
+   if(height!=video.NaturalVideoHeight){value=height=video.NaturalVideoHeight;return "height";}
+   var length=video.NaturalDuration;
+   if(length.HasTimeSpan&&duration!=length.TimeSpan.TotalSeconds){
+    value=duration=length.TimeSpan.TotalSeconds;return "duration";
+   }
+   double pos=video.Position.TotalSeconds;
+   if(Math.Abs(last-pos)<.02)return null;
+   value=last=pos;return "time-pos";
+  }
+  public void Dispose(){
+   if(disposed)return;
+   disposed=true;video.Close();host.Children.Remove(video);
+  }
+ }
  // libmpv client.h, x64. The deck owns the handle on the dispatcher thread.
- sealed class MediaEngine : IDisposable {
+ sealed class MediaEngine : IPlayerEngine {
   const string dll="libmpv-2.dll";
   const int Flag=3,Integer=4,Number=5;
   [StructLayout(LayoutKind.Sequential)]
@@ -46,6 +124,7 @@ partial class TV {
   }
   void Option(string key,object value){Check(mpv_set_option_string(handle,key,Bytes(value)),key);}
   public MediaEngine(IntPtr window,string ua,string referer,int volume,bool mute,bool audio){
+   if(!HasMpv)throw new InvalidOperationException("此功能需要完整版播放组件");
    handle=mpv_create();
    if(handle==IntPtr.Zero)throw new InvalidOperationException("无法创建 libmpv");
    try{

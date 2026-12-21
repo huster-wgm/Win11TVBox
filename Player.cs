@@ -30,7 +30,9 @@ partial class TV {
   bool audioOnly;
   string streamError; bool live,changing; Slider seek,volume; StackPanel bar;
   TextBlock clock,resolution;
-  MediaEngine engine;
+  IPlayerEngine engine;
+  bool systemVideo;
+  bool DecoderActive{get{return engine!=null||systemVideo&&preview!=null&&!preview.closed&&preview.web.IsVisible&&Window.GetWindow(preview.web)==win;}}
   System.Windows.Forms.Panel panel;
   DispatcherTimer motion=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(150)};
   DispatcherTimer hide=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
@@ -158,7 +160,7 @@ partial class TV {
    }
   }
   void Stop(){
-   CancelPdTrial();
+   CancelPdTrial();systemVideo=false;
    ClearComments();
    if(opened!=null)opened.TrySetCanceled();
    if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
@@ -199,7 +201,7 @@ partial class TV {
    clock.Text="播放停滞，正在换源…";
    return Recover(simulate,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
   }
-  async Task ReadEvents(MediaEngine player,int run){
+  async Task ReadEvents(IPlayerEngine player,int run){
    watch.Reset();
    var time=Stopwatch.StartNew();
    Task pendingRecovery=null;
@@ -270,7 +272,7 @@ partial class TV {
    }
    if(!CheckProgress(sample,115000,before))throw new Exception("点播停滞未触发");
    await Recover(true,()=>true);
-   if(recoveries!=0||queue[current]!=first||engine==null)throw new Exception("原线路已恢复，仍在切换");
+   if(recoveries!=0||queue[current]!=first||!DecoderActive)throw new Exception("原线路已恢复，仍在切换");
    await Recover(true);
    if(queue[current]==first||!MatchEpisode(first,queue[current]))throw new Exception("切换失败 "+clock.Text);
    await WaitFor(()=>pos>=before-2&&pos<before+6,15000,"恢复进度");
@@ -369,7 +371,7 @@ partial class TV {
    if(!testingDeck||!live||match.Room!=BallLabel||lastRoomStream==null)throw new Exception("未播放赛事");
    var host=new Uri(lastRoomStream).Host;
    await Recover(true);
-   if(current<0||queue[current]!=match||engine==null||width<=0||new Uri(lastRoomStream).Host==host)
+   if(current<0||queue[current]!=match||!DecoderActive||width<=0||new Uri(lastRoomStream).Host==host)
     throw new Exception("未切换到同场的不同信号站点");
    double start=pos;
    await WaitFor(()=>pos>start+4,13000,"换线后继续播放");
@@ -479,7 +481,19 @@ partial class TV {
      agent=ep.Room==Douyu?dyMobile:desktop;
     }
    }
-   engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
+   if(HasMpv)engine=new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,test||muted,audioOnly);
+   else if(ep.LocalFile==null){
+    systemVideo=true;
+    await StartSystemVideo(ep,url,run);
+    if(closed||generation!=run)return;
+    if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
+    return;
+   }else{
+    Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
+    engine=new SystemPlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+    streamError="Windows 未能播放此格式或地址，可尝试完整版";
+    Get<TextBlock>("sourceName").Text+=" · Windows";
+   }
    var reading=ReadEvents(engine,run);
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
@@ -490,8 +504,8 @@ partial class TV {
    if(closed||run!=generation)return;
    // The event reader and its completion source can finish on the same dispatcher turn.
    if(!playback.IsCompleted)throw new Exception(streamError??(finished==reading?"媒体在播放前已结束":audioOnly?"音频加载超时，请重试":"视频加载超时，请尝试其他线路"));
-   await playback;if(test)Log("libmpv 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
-   EnableComments(ep);
+   await playback;if(test)Log((engine is SystemPlayer?"Windows 媒体":"libmpv")+" 就绪 "+elapsed.ElapsedMilliseconds+"ms");if(closed||run!=generation)return;
+   if(engine is MediaEngine)EnableComments(ep);
   }
   async Task VerifyControls(Entry ep){
    if(live){
@@ -516,7 +530,17 @@ partial class TV {
      throw new Exception("目录筛选结果与播放队列不一致");
     if(!drawer.IsVisible||episodes.SelectedItem!=ep)throw new Exception("播放列表选择不一致");
     Capture(win,"controls.png");ShowQueue();
-    Log((preview!=null?(Pd(ep.Site)?"片帝官网 ":Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:"mpv "+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    Log((preview!=null?(systemVideo?"系统视频 ":Pd(ep.Site)?"片帝官网 ":Wencai(ep.Site)?"文采官网 ":Gz(ep.Site)?"瓜子官网 ":Wasu(ep.Site)?"华数官网 ":"官网试看 ")+width+"x"+height:bookPlayer!=null?"音频 "+ep.Label:(engine is SystemPlayer?"Windows ":"mpv ")+ep.Label+" "+width+"x"+height)+" "+Stamp(length)+" position="+pos);
+    if(systemVideo||engine is SystemPlayer){
+     if(!DecoderActive||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("系统视频未绑定到主窗口");
+     Send("set","mute",true);await WaitFor(()=>muted,3500,"mute");
+     Send("set","speed",1.5);Send("set","volume",25);
+     await Task.Delay(500);
+     if(systemVideo&&await preview.web.ExecuteScriptAsync("document.querySelector('video').playbackRate===1.5&&document.querySelector('video').volume===.25")!="true")
+      throw new Exception("系统视频倍速或音量未同步");
+     Send("set","speed",1.0);Send("set","volume",volume.Value);
+     if(systemVideo)Log("PASS 系统视频静音、音量和倍速");
+    }
     if(bookPlayer!=null){
      Send("set","mute",true);await WaitFor(()=>muted,3000,"mute");
      Send("set","mute",false);await WaitFor(()=>!muted,3000,"unmute");
@@ -589,7 +613,7 @@ partial class TV {
    await VerifySecondEpisode(before,"B 站");
   }
   async Task VerifySecondEpisode(int before,string kind){
-   if(current!=1||generation!=before+1||engine==null||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
+   if(current!=1||generation!=before+1||!DecoderActive||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
    double start=pos;
    await WaitFor(()=>pos>start+.8,8000,"第二集播放");
    AssertEmbedded();

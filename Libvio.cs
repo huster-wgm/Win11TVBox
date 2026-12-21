@@ -42,22 +42,23 @@ partial class TV {
    host.Children.Remove(web);web.Dispose();
   }
   public async Task Start(string origin=lib){
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",origin==PdRoot?"PianDi":origin==WcRoot?"Wencai":origin==GzRoot?"Gz360":origin==MusicRoot?"Music":origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":origin==YyOrigin?"YY":"Douyu"));
+   bool system=origin==SystemOrigin;
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox",system?"SystemVideo":origin==PdRoot?"PianDi":origin==WcRoot?"Wencai":origin==GzRoot?"Gz360":origin==MusicRoot?"Music":origin==WasuRoot?"Wasu":origin==MddRoot?"Mdd":origin==ListenRoot?"Listen":origin==lib?"Libvio":origin==BtRoot?"Bttwoo":origin==DmRoot?"Dm84":origin==YyOrigin?"YY":"Douyu"));
    if(closed)throw new OperationCanceledException();
-   if(origin==GzRoot||origin==WcRoot||origin==PdRoot){
+   if(system||origin==GzRoot||origin==WcRoot||origin==PdRoot){
     var options=env.CreateCoreWebView2ControllerOptions();
     options.IsInPrivateModeEnabled=true;await web.EnsureCoreWebView2Async(env,options);
    }else await web.EnsureCoreWebView2Async(env);
    if(closed)throw new OperationCanceledException();
    var core=web.CoreWebView2;
    core.IsMuted=true;
-   if(origin==GzRoot||origin==WcRoot||origin==PdRoot)core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
+   if(system||origin==GzRoot||origin==WcRoot||origin==PdRoot)core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
    core.Settings.AreDefaultScriptDialogsEnabled=false;
    core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=false;
    core.NewWindowRequested+=(s,e)=>e.Handled=true;
    core.DownloadStarting+=(s,e)=>e.Cancel=true;
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
-   core.NavigationStarting+=(s,e)=>{if(!e.Uri.StartsWith(origin+"/",StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
+   core.NavigationStarting+=(s,e)=>{if(system?e.Uri!="about:blank":!e.Uri.StartsWith(origin+"/",StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
   }
  }
  const string collect=@"(()=>{
