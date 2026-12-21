@@ -101,6 +101,10 @@ partial class TV {
   return cards.FirstOrDefault(x=>x==pick||x.Versions!=null&&x.Versions.Contains(pick));
  }
  Entry PickSearchResult(Entry film){
+  if(InIndex&&sub.IndexVideos!=null){
+   sub.SearchPick=film.Versions==null?film:film.Versions[0];
+   return FindCard(sub.IndexVideos,sub.SearchPick)??film;
+  }
   if(!OnResults)return film;
   sub.SearchPick=film.Versions==null?film:film.Versions[0];
   return FindCard(list,sub.SearchPick)??film;
@@ -153,7 +157,7 @@ partial class TV {
    else completed.Add(provider.Name);
    if(!cloud)scopeTiming[ScopeKey(provider)]=films==null?"未响应":(cached!=null&&cached.Partial.ContainsKey(provider.Name)?"缓存":elapsed.ElapsedMilliseconds+" 毫秒")+" · "+films.Count+" 项";
    src.SearchSummary=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
-   if(parent==null)status.Text=src.SearchSummary;
+   if(parent==null&&src.Section!=CzSection)status.Text=src.SearchSummary;
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
@@ -169,6 +173,7 @@ partial class TV {
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
    found=cloud?allRows:GroupFilms(allRows,src.Url);
+   if(src.Section==CzSection){RefreshIndexMatches(src,found);return;}
    if(parent!=null){
     // Refresh only the hidden results and source selector. Do not replace an active queue.
     parent=found;
@@ -206,7 +211,7 @@ partial class TV {
   if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)))scopeTiming[ScopeKey(item)]="超时";
   bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
    (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
-  Find<Button>("next").IsEnabled=more;
+  if(src.Section!=CzSection)Find<Button>("next").IsEnabled=more;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
   if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
@@ -216,7 +221,7 @@ partial class TV {
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
     Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results};
   }
-  if(parent==null){loading=false;status.Text=src.SearchSummary;Filter(true);}
+  if(parent==null&&src.Section!=CzSection){loading=false;status.Text=src.SearchSummary;Filter(true);}
  }
  async Task<List<Entry>> ReadFilm(Entry film,CancellationToken stop=default(CancellationToken)){
   var data=film.Site!=null?await NativeEpisodes(film,stop):await LibPage(film.LibPath,film,stop);
@@ -431,7 +436,7 @@ partial class TV {
     {"vod_play_url","01$https://example.org/1.m3u8#02$https://example.org/2.m3u8"}}};
   try{
    sources=new List<Source>{new Source{Site=a,Category="catalog"},new Source{Site=b,Category="catalog"}};
-   for(int pass=0;pass<3;pass++){
+   for(int pass=0;pass<5;pass++){
     recent.Remove(key);parent=null;versions=null;query.Clear();
     var first=item(a);var later=item(b);
     var gate=new TaskCompletionSource<List<Entry>>();
@@ -442,6 +447,34 @@ partial class TV {
      return Task.FromResult(s.Site==a?new List<Entry>{first}:new List<Entry>());
     });
     if(list.Single()!=first||pending.IsCompleted)throw new Exception("首个来源被慢源阻塞");
+    if(pass>=3){
+     page=1;ResetIndex();indexedTerm=term;indexExpires=DateTime.UtcNow.AddMinutes(1);
+     indexRequest=Task.FromResult(CzTitles("1|"+term+"|||"));
+     try{
+      var batch=subscriptionSearch;
+      await SwitchIndexTab(CzSection);
+      await SwitchIndexTab(null);
+      if(list.Single()!=first||subscriptionSearch!=batch||token.IsCancellationRequested)throw new Exception("切换片目打断原检索");
+      await SwitchIndexTab(CzSection);
+      var title=list.Single();rows.SelectedItem=title;
+      if(title.IndexMatch!=first)throw new Exception("缺少首批同名匹配");
+      if(pass==4){
+       Play(title);
+       for(int n=0;n<50&&parent==null;n++)await Task.Delay(20);
+       if(parent==null||list.Count!=2)throw new Exception("未进入片目选集");
+      }
+      var prior=list;
+      gate.SetResult(new List<Entry>{later});await pending;
+      if(list!=prior||title.IndexMatch.Versions==null||!title.IndexMatch.Versions.Contains(later)||
+        pass==4&&(versions==null||!versions.Contains(later)))throw new Exception("片目后到线路覆盖选集或未合并");
+      if(pass==4)Back();
+      if(!InIndex||rows.SelectedItem!=title||Find<Button>("next").IsEnabled)throw new Exception("片目选择或翻页状态丢失");
+      await SwitchIndexTab(null);
+      if(list.Count!=1||list[0]!=title.IndexMatch||loading)throw new Exception("未复用后台影视结果");
+      Log("PASS 厂长标签往返复用同一批次，"+(pass==3?"片目补齐后到源":"选集时补齐后到源并保留返回焦点"));
+     }finally{ResetIndex();gate.TrySetResult(new List<Entry>());}
+     continue;
+    }
     if(pass==2){
      ++version;subscriptionSearch.Cancel();
      var replacement=list=new List<Entry>{new Entry{Title="新查询"}};

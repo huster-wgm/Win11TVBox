@@ -23,7 +23,8 @@ public class Entry {
  internal string ChannelSource,ChannelInfo,CategoryParent;
  internal D[] FeedFilters;
  internal Entry IndexMatch;
- public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
+ internal Entry[] IndexOptions;
+ public string ShelfAction{get{return IndexMatch==null&&IndexOptions==null?"\uE721":"\uE8FD";}}
  internal string RelayUrl,SharePath,Referer;
  internal int LastPage; // Zero means this provider did not report a page count.
  public string ChannelCaption{get{return ChannelInfo!=null?ChannelInfo:ChannelSource!=null?ChannelSource+" · "+ChannelGroup:RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
@@ -319,11 +320,8 @@ partial class TV {
    return;
   }
   if(InDrive&&e.FolderPath!=null){driveFolder=e.FolderPath;ShowList(1);return;}
-  if(e.IndexMatch!=null&&InIndex){
-   var scroll=ResultsScroll(rows);
-   sub.IndexSelected=e;sub.IndexOffset=scroll==null?0:scroll.VerticalOffset;
-   rows.SelectedItem=e;e=e.IndexMatch;
-  }
+  if(InIndex&&e.IndexOptions!=null){IndexMenu(e).IsOpen=true;return;}
+  if(InIndex&&e.IndexMatch!=null){RememberIndexSelection(e);e=e.IndexMatch;}
   if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}
   if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}
@@ -462,6 +460,7 @@ partial class TV {
  void ChangeTab(bool vod){
   if(sources.Count==0)return;
   if(!vod&&!sources.Any(x=>x.Category==null)){status.Text="当前配置没有可用直播列表，请在设置中更换配置地址。";return;}
+  nav.SelectedIndex=-1;
   nav.ItemsSource=vod?VodNavigation():sources.Where(x=>x.Category==null).ToList();nav.SelectedIndex=0;
   Find<TextBlock>("info").Text=ConfigName(configUrl)+"    /    "+(vod?"点播源":"直播源")+"   "+nav.Items.Count;
   Find<Button>("vod").Background=vod?selected:clear;Find<Button>("live").Background=vod?clear:selected;

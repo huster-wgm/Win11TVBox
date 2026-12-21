@@ -70,7 +70,7 @@ partial class TV {
   if(InDrive){DriveUp();return;}
   if(parent==null){if(RestoreShelf())return;sub=null;ShowList(sectionPage);return;}
   ++playing;
-  if(!OnResults||!sub.Searching)++version;
+  if(sub==null||!sub.Searching||!OnResults&&sub.Section!=CzSection)++version;
   list=parent;parent=null;loading=OnResults&&sub.Searching;query.Text=oldFilter;Filter();Adjust();
   if(OnResults){
    RestoreSearchPick(sub.SearchPick);
