@@ -6,7 +6,7 @@ const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinT
 const sites=config.sites.filter(s=>!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
 const groups={
  '点播':'jpys jpj newcz jumitv dm84 bttwoo appgz fy',
- '直播或音频':'alllive doubao livegz yueting',
+ '直播或音频':'doubao livegz yueting',
  '网盘或资源':'seedhub szps ypanso bpanso kkss uuss'
 };
 function decode(p,audio=false){
@@ -56,15 +56,18 @@ async function checkSports(host,categories){
 async function probe(s){
  const repo='https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/';
  const direct=url=>String(url).replace('https://ghproxy.net/https://','https://');
- if(Number(s.type)===3&&direct(s.api)===repo+'drpy2.min.js'){
-  const platform=new Map([[repo+'虎牙.js','虎牙'],[repo+'斗鱼直播.js','斗鱼']]).get(direct(s.ext));
+ if(Number(s.type)===3){
+  const platform=s.api==='csp_AllliveGuard'?'一直播':direct(s.api)===repo+'drpy2.min.js'?
+   new Map([[repo+'虎牙.js','虎牙'],[repo+'斗鱼直播.js','斗鱼']]).get(direct(s.ext)):null;
   if(platform)return new Promise(resolve=>{
+   const aggregate=platform==='一直播';
    const child=spawn(path.join(__dirname,'WinTVBox.exe'),['--probe-room',platform],{windowsHide:true,stdio:'ignore'});
-   const limit=setTimeout(()=>child.kill(),120000);
+   const limit=setTimeout(()=>child.kill(),aggregate?220000:120000);
    child.on('error',()=>resolve('直播间检查未启动'));
    child.on('close',code=>{
     clearTimeout(limit);
-    resolve(code===0?'原生直播间 · 推荐、分类翻页、搜索和主窗口实播通过':'直播间检查失败或超时，查看 check.log');
+    const ok=aggregate?'原生一直播 · 虎牙、斗鱼、哔哩主窗口实播、翻页筛选和返回通过':'原生直播间 · 推荐、分类翻页、搜索和主窗口实播通过';
+    resolve(code===0?ok:'直播间检查失败或超时，查看 check.log');
    });
   });
  }
@@ -166,6 +169,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。虎牙和斗鱼抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。其他直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(__dirname,'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内的场次。其他直播及音频抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

@@ -23,6 +23,7 @@ partial class TV {
  }
  static string RoomRule(D site){
   if(Read(site,"type")!="3")return null;
+  if(Read(site,"api")=="csp_AllliveGuard")return AllLive;
   const string repo="https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/";
   string path=Direct(Read(site,"ext"));
   if(Direct(Read(site,"api"))!=repo+"drpy2.min.js")return null;
@@ -32,6 +33,7 @@ partial class TV {
   return Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(value,"<[^>]*>","")),@"\s+"," ").Trim();
  }
  async Task<List<Entry>> RoomPage(Source src,int page){
+  if(src.Room==AllLive)return await PlatformPage(src,page);
   int request=version;bool more;
   bool hu=src.Room==Huya,search=!String.IsNullOrEmpty(src.RoomQuery);
   var group=src.RoomGroup;
@@ -135,7 +137,7 @@ partial class TV {
  }
  bool InRooms{get{return IsLive&&section!=null&&section.Room!=null;}}
  void RoomTabs(StackPanel strip){
-  var tabs=section.Room==Huya?huGroups:dyGroups;
+  var tabs=section.Room==AllLive?platforms:section.Room==Huya?huGroups:dyGroups;
   int current=section.RoomGroup;
   Action<int> select=n=>{
    section.RoomGroup=n;section.RoomQuery=null;ShowList(1);
@@ -199,6 +201,7 @@ partial class TV {
   }
  }
  async Task CheckRooms(string platform){
+  if(platform==AllLive){await CheckAllLive();return;}
   var original=sources.Single(s=>s.Room==platform);
   var src=new Source{Room=platform,RoomSearch=original.RoomSearch};
   var homeRows=await RoomPage(src,1);
@@ -208,6 +211,9 @@ partial class TV {
   var hits=await RoomPage(src,1);
   Log(platform+" 推荐 "+homeRows.Count+" 网游第2页 "+next.Count+" 搜索 "+hits.Count);
   if(homeRows.Count==0||next.Count==0||hits.Count==0)throw new Exception("直播列表不完整");
+  await WatchRooms(platform,hits);
+ }
+ async Task WatchRooms(string platform,List<Entry> hits){
   var prior=list;var queue=liveQueue;
   try{
   list=hits;liveQueue=hits;

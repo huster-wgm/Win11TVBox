@@ -203,7 +203,7 @@ partial class TV {
    Get<TextBlock>("nowPlaying").Text=room.Title;
    Get<TextBlock>("trackTitle").Text=room.Title;
    Get<TextBlock>("trackInfo").Text=room.Detail;
-   var links=room.Room==Huya?await HuyaStreams(room):await tv.DouyuStreams(room,()=>closed,testingDeck);
+   var links=room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.DouyuStreams(room,()=>closed,testingDeck);
    if(closed)throw new OperationCanceledException();
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;

@@ -56,7 +56,9 @@ partial class TV {
  static HttpClient http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}){Timeout=TimeSpan.FromSeconds(16),MaxResponseContentBufferSize=8000000};
  static async Task<byte[]> Get(string url,string ua=mobile,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
   using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
-   req.Headers.Add("User-Agent",ua);if(url.StartsWith(api+"x/web-interface/search/"))req.Headers.Referrer=new Uri("https://search.bilibili.com/");
+   req.Headers.Add("User-Agent",ua);
+   if(url.StartsWith(LiveApi))req.Headers.Referrer=new Uri("https://live.bilibili.com/");
+   if(url.StartsWith(api+"x/web-interface/search/"))req.Headers.Referrer=new Uri("https://search.bilibili.com/");
    using(var res=await http.SendAsync(req,stop)){res.EnsureSuccessStatusCode();return await res.Content.ReadAsByteArrayAsync();}
   }
  }
@@ -84,7 +86,7 @@ partial class TV {
   }
   foreach(var item in sites.Where(x=>RoomRule(x)!=null).GroupBy(RoomRule).Select(g=>g.First())){
    string name=RoomRule(item);
-   sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=Read(item,"searchable","1")!="0"});
+   sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=name!=AllLive&&Read(item,"searchable","1")!="0"});
   }
   var rabbit=sites.FirstOrDefault(IsRabbit);
   if(rabbit!=null){
@@ -182,7 +184,7 @@ partial class TV {
   bypassHome=false;
   status.Text=OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage){ReadSections(src);RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=data.Count>0;
-   status.Text=InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;if(src.Category=="search"){Find<Button>("official").Visibility=Visibility.Visible;status.Text="B 站暂未返回搜索结果，可点击「官网搜索」。";}Filter();}}
  }
  async void Play(Entry e){
@@ -290,6 +292,8 @@ partial class TV {
  static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
  [STAThread]static void Main(string[] args){
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
+  bool probeRoom=args.Length==2&&args[0]=="--probe-room";
+  if(probeRoom)Environment.ExitCode=1;
   try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==1&&args[0]=="--probe-phone"){
     try{CheckPhone().GetAwaiter().GetResult();}catch(Exception){Environment.ExitCode=1;}
@@ -297,8 +301,6 @@ partial class TV {
    }
    if(args.Length==1&&args[0]=="--probe-six"){Environment.ExitCode=ProbeSix().GetAwaiter().GetResult();return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};var tv=new TV();tv.Init();
-   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
-   if(probeRoom)Environment.ExitCode=1;
    tv.w.Loaded+=async(s,e)=>{
     if(probeRoom){
      try{await tv.Config();await tv.CheckRooms(args[1]);Environment.ExitCode=0;}
