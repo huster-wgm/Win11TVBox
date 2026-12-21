@@ -20,6 +20,8 @@ public class Entry {
  internal Entry CopyWebRow(){return (Entry)MemberwiseClone();}
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  internal Source PlaylistSource;
+ internal Entry IndexMatch;
+ public string ShelfAction{get{return IndexMatch==null?"\uE721":"\uE8FD";}}
  internal string RelayUrl;
  public string ChannelCaption{get{return RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
@@ -59,6 +61,9 @@ public class Catalog {
 }
 class Source {
  internal D[] BiliFilters;
+ internal List<Entry> IndexVideos;
+ internal Entry IndexSelected;
+ internal double IndexOffset;
  internal bool MoreBili;
  internal readonly Dictionary<string,string> BiliChoice=new Dictionary<string,string>();
  public bool ListenMore,MoreLessons,MoreMdd,MoreShares,MoreWasu;
@@ -181,7 +186,7 @@ partial class TV {
 
  async Task Refresh(bool force=false){
   w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;
-  recent.Clear();bypassHome=force;
+  ResetIndex();recent.Clear();bypassHome=force;
   ++version;loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
   try{await Config(force);ChangeTab(true);}
   catch(Exception ex){loading=false;status.Text="配置加载失败，请重试。"+ex.Message;Filter();}
@@ -195,8 +200,10 @@ partial class TV {
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
+  if(InIndex){await SearchIndex(src,id);return;}
+  if(hasCz&&src.Category=="all"&&src.Section==null)StartIndex(src.Url);
+  else if(indexCancel!=null)ResetIndex();
   if(InDrive){await ShowDrive(id);return;}
-  if(InIndex){await SearchIndex(src.Url,id);return;}
   if(src.Category=="all"&&ManualMode(src.Section)){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
   if(src.Category=="search"){await ShowBiliVideos(src,p,id);return;}
@@ -219,6 +226,11 @@ partial class TV {
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
   if(InDrive&&e.FolderPath!=null){driveFolder=e.FolderPath;ShowList(1);return;}
+  if(e.IndexMatch!=null&&InIndex){
+   var scroll=ResultsScroll(rows);
+   sub.IndexSelected=e;sub.IndexOffset=scroll==null?0:scroll.VerticalOffset;
+   rows.SelectedItem=e;e=e.IndexMatch;
+  }
   if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}
   if(e.Site!=null&&e.Site.Cloud){await OpenShare(e,id,v);return;}
   if(e.TypeId!=null){SelectSection(sections.First(x=>x.Url==e.TypeId));return;}

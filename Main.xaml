@@ -55,7 +55,7 @@
      <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
      <TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#D9BD83" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
-    <TextBlock Grid.Column="2" Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#92A9BF" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+    <TextBlock Grid.Column="2" Text="{Binding ShelfAction}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#92A9BF" VerticalAlignment="Center" HorizontalAlignment="Right"/>
    </Grid>
   </Border>
  </DataTemplate>

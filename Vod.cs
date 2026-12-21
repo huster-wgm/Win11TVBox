@@ -71,6 +71,10 @@ partial class TV {
   if(InDrive){DriveUp();return;}
   if(parent==null){if(RestoreShelf())return;sub=null;ShowList(sectionPage);return;}
   ++version;list=parent;parent=null;query.Text=oldFilter;Filter();Adjust();
-  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
+  if(InIndex&&sub.IndexSelected!=null&&list.Contains(sub.IndexSelected)){
+   rows.SelectedItem=sub.IndexSelected;rows.UpdateLayout();
+   var scroll=ResultsScroll(rows);if(scroll!=null)scroll.ScrollToVerticalOffset(sub.IndexOffset);
+  }
+  Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=InIndex?CzHint:InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
  }
 }
