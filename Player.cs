@@ -34,7 +34,7 @@ partial class TV {
   public Deck(TV owner,Entry ep,bool test){
    tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&x.Label==ep.Label&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
    live=ep.Label=="LIVE";
-   if(live)queue=owner.list.Where(x=>x.Label=="LIVE").ToArray();
+   if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
    win.Resources=owner.w.Resources;DarkTitle(win);

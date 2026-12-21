@@ -96,6 +96,48 @@ partial class TV {
   return url;
  }
 
+ Process mirror;
+ bool opening,closeAfterAndroid;
+ int activeAndroid;
+ async Task AndroidWatch(Entry ep,bool test=false){
+  if(opening)return;
+  string session=null;Exception failure=null;
+  opening=true;activeAndroid++;
+  bool pending=true;
+  try{
+   string directory=Path.Combine(root,"scrcpy-win64-v5.1");
+   string exe=Path.Combine(directory,"scrcpy.exe");
+   if(!File.Exists(exe))throw new Exception("尚未安装 Android 显示组件，请运行 android-display.ps1 后重新构建。");
+   status.Text="Android 系统播放器正在加载 "+ep.Title;
+   var result=await AndroidCall(ep.Site,test?"nativeWindowTest":"native",ep.PlayId,1,ep.Label);
+   session=Read(result,"session");
+   if(closeAfterAndroid)throw new OperationCanceledException();
+   if(mirror!=null&&!mirror.HasExited)mirror.CloseMainWindow();
+   var start=new ProcessStartInfo(exe,"-s emulator-5584 --force-adb-forward --no-clipboard-autosync --window-title=WinTVBox-Android --window-width=1024"+(test?" --time-limit=5":"")){
+    WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+   start.EnvironmentVariables["ADB"]=Path.Combine(directory,"adb.exe");
+   using(var proc=Process.Start(start)){
+    mirror=proc;
+    var output=proc.StandardOutput.ReadToEndAsync();var errors=proc.StandardError.ReadToEndAsync();
+    status.Text="Android 系统播放   "+ep.Detail+"   "+ep.Title+"    ·    点击画面显示控制栏";
+    opening=false;pending=false;
+    await Task.Run(()=>proc.WaitForExit());
+    string messages=(await output)+(await errors);
+    if(mirror==proc)mirror=null;
+    if(proc.ExitCode!=0||test&&!messages.Contains("Texture"))throw new Exception("Android 显示连接失败，请检查 WSL 的 ADB 连接。");
+    if(test)Log("PASS Android MediaPlayer "+ep.Site.Name+" "+Read(result,"video")+" Windows display");
+    if(mirror==null)status.Text="已关闭 Android 播放窗口。";
+   }
+  }catch(Exception ex){
+   failure=ex;
+   status.Text=ep.Site.Name+" · "+(ex.Message.Contains("-1004")?"Android 读取媒体失败，片源可能拒绝了请求。":ex.Message);
+  }
+  if(session!=null)try{await AndroidCall(ep.Site,"endNative",session);}catch(Exception){}
+  if(pending)opening=false;
+  activeAndroid--;
+  if(closeAfterAndroid&&activeAndroid==0)w.Close();
+  if(test&&failure!=null)throw failure;
+ }
  async Task VerifyAndroid(string[] names){
   await Config();
   if(names.Length==0)names=new[]{"光影","糯米","瓜子","韩迷","文采","厂长"};
@@ -105,7 +147,9 @@ partial class TV {
      list=await Load(sources.First(x=>x.Category==null),1);
      await Watch(list.First(),true);continue;
     }
-    var src=sources.First(x=>x.Site!=null&&x.Site.Name==name);
+    bool native=name.StartsWith("Android-");
+    string provider=native?name.Substring(8):name;
+    var src=sources.First(x=>x.Site!=null&&x.Site.Name==provider);
     var init=await AndroidCall(src.Site,"init");
     Log(name+" "+Read(init,"className")+" "+Read(init,"arch"));
     var home=await PluginLoad(src,1);
@@ -117,7 +161,7 @@ partial class TV {
     list=await PluginEpisodes(film);
     Log(name+" "+film.Title+" items="+list.Count);
     var ep=list.First();
-    await Watch(ep,true);
+    if(native)await AndroidWatch(ep,true);else await Watch(ep,true);
     Log("PASS "+name+" "+film.Title+" "+ep.Title);
    }catch(Exception ex){Log("FAIL "+name+" "+ex.Message);}
   }

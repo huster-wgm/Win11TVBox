@@ -69,6 +69,25 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <Style x:Key="ChannelItem" TargetType="ListBoxItem" BasedOn="{StaticResource EpisodeItem}">
+  <Setter Property="Width" Value="{DynamicResource ChannelWidth}"/>
+ </Style>
+ <DataTemplate x:Key="Channel">
+  <Grid Height="103" ToolTip="{Binding Detail}">
+   <DockPanel VerticalAlignment="Top">
+    <TextBlock Text="{Binding Number}" Foreground="#9EABBF" FontFamily="Consolas" FontSize="12"/>
+    <TextBlock Text="●  LIVE" HorizontalAlignment="Right" FontSize="10" Foreground="#FD909C"/>
+   </DockPanel>
+   <Grid Height="34" Margin="0,0,0,14">
+    <TextBlock Text="{Binding Mark}" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" FontWeight="Bold" Foreground="{Binding Tint}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="22">
+     <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Image}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+    </TextBlock>
+    <Image Source="{Binding Image}" Stretch="Uniform"/>
+   </Grid>
+   <StackPanel VerticalAlignment="Bottom"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    <TextBlock Text="{Binding ChannelGroup}" TextAlignment="Center" FontSize="11" Foreground="#9FAEC3" TextTrimming="CharacterEllipsis"/></StackPanel>
+  </Grid>
+ </DataTemplate>
  <DataTemplate x:Key="Line">
   <Grid Height="48"><Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
    <Grid><Border CornerRadius="5" Background="#262D38"><TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#92CEFF" Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="12"/></Border>
@@ -109,6 +128,7 @@
   </Border>
   <DockPanel DockPanel.Dock="Top" Margin="26,22,26,10">
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Name="engine" Content="mpv ⇄" Visibility="Collapsed" Background="#253546" ToolTip="点击切换 mpv / Android 系统播放器" Margin="0,0,10,0"/>
     <Border CornerRadius="6" Padding="10,0,2,0" Background="#22262D" Height="36" BorderBrush="#393E47" BorderThickness="1">
      <DockPanel>
       <Button Name="search" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE721;"/>

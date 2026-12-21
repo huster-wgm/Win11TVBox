@@ -70,11 +70,65 @@ public final class Host extends Activity {
   if(previous!=null)previous.destroy();
   return instance;
  }
+ private volatile android.widget.VideoView video;
+ private volatile String session="";
+ private void closeVideo(){
+  android.widget.VideoView old=video;
+  video=null;session="";
+  if(old!=null){old.stopPlayback();setContentView(new android.view.View(this));}
+ }
+ private String nativePlay(JSONObject job,Spider target)throws Exception{
+  preparePlayback();
+  JSONObject result=new JSONObject(target.playerContent(job.getString("flag"),job.getString("id"),new ArrayList<>()));
+  android.net.Uri uri=android.net.Uri.parse(result.getString("url"));
+  if(result.optInt("parse",0)!=0||result.optInt("jx",0)!=0)throw new IOException("该线路需要额外解析");
+  boolean proxy="127.0.0.1".equals(uri.getHost())&&uri.getPort()==9978&&"/proxy".equals(uri.getPath());
+  if(proxy&&job.optString("op").equals("directTest")&&"m3u8".equals(uri.getQueryParameter("do")))
+   uri=android.net.Uri.parse(uri.getQueryParameter("url"));
+  final android.net.Uri link=uri;
+  if(!"https".equals(link.getScheme())&&!"http".equals(link.getScheme()))throw new IOException("不支持的地址");
+  Map<String,String> headers=new HashMap<>();
+  JSONObject h=result.optJSONObject("header");
+  if(h==null&&result.optString("header").startsWith("{"))h=new JSONObject(result.getString("header"));
+  if(h!=null)for(Iterator<String> it=h.keys();it.hasNext();){
+   String k=it.next(),v=h.optString(k);
+   if(k.matches("(?i)User-Agent|Referer|Accept|Icy-MetaData")&&!v.contains("\n")&&!v.contains("\r"))headers.put(k,v);
+  }
+  final String token=job.getString("token");
+  java.util.concurrent.ArrayBlockingQueue<String> answer=new java.util.concurrent.ArrayBlockingQueue<>(1);
+  runOnUiThread(()->{
+   closeVideo();
+   android.widget.VideoView view=new android.widget.VideoView(this);
+   session=token;video=view;
+   android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+   frame.addView(view,new android.widget.FrameLayout.LayoutParams(-1,-1,17));setContentView(frame);
+   android.widget.MediaController controls=new android.widget.MediaController(this);
+   view.setMediaController(controls);
+   view.setOnErrorListener((mp,what,extra)->{answer.offer("MediaPlayer "+what+" / "+extra);if(video==view)closeVideo();return true;});
+   view.setOnCompletionListener(mp->{if(video==view)closeVideo();});
+   view.setOnPreparedListener(mp->{if(!job.optString("op").equals("native"))mp.setVolume(0,0);});
+   view.setOnInfoListener((mp,what,extra)->{
+    if(what==android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
+     answer.offer("OK "+mp.getVideoWidth()+"x"+mp.getVideoHeight());
+    return false;
+   });
+   view.setVideoURI(link,headers);view.start();
+  });
+  String state=answer.poll(19,java.util.concurrent.TimeUnit.SECONDS);
+  boolean success=state!=null&&state.startsWith("OK ");
+  if(!success||!job.optString("op").startsWith("nativeWindow")&&!job.optString("op").equals("native"))runOnUiThread(()->{if(session.equals(token))closeVideo();});
+  if(!success)throw new IOException(state==null?"Android 播放超时":state);
+  return new JSONObject().put("session",token).put("video",state).toString();
+ }
  private String call(JSONObject job)throws Exception{
+  if("endNative".equals(job.optString("op"))){
+   runOnUiThread(()->{if(session.equals(job.optString("id")))closeVideo();});return "{}";
+  }
   Spider target=select(job);
   String id=job.optString("id"),pg=job.optString("page","1");
   switch(job.getString("op")){
    case "status":{JSONObject status=new JSONObject();for(String host:new String[]{"www.4kcz.com","www.cz4k.com","czzy.top"}){java.net.HttpURLConnection c=(java.net.HttpURLConnection)new java.net.URL("https://"+host+"/movie/3825.html").openConnection();c.setConnectTimeout(4500);c.setReadTimeout(4500);try{status.put(host,c.getResponseCode());}catch(Exception ex){status.put(host,ex.getClass().getSimpleName());}finally{c.disconnect();}}return status.toString();}
+   case "native":case "nativeWindowTest":case "nativeTest":case "directTest":return nativePlay(job,target);
    case "init":return new JSONObject().put("className",target.getClass().getName()).put("arch",System.getProperty("os.arch")).toString();
    case "home":return target.homeContent(true);
    case "recommend":return target.homeVideoContent();
@@ -107,5 +161,5 @@ public final class Host extends Activity {
    }
   },"WinTVBox").start();
  }
- protected void onDestroy(){done=true;if(proxy!=null)proxy.stop();super.onDestroy();}
+ protected void onDestroy(){done=true;closeVideo();if(proxy!=null)proxy.stop();super.onDestroy();}
 }

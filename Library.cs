@@ -33,7 +33,7 @@ partial class TV {
   w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width);
   w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height);
   rows.SizeChanged+=(s,e)=>{SizeArt();Shortcuts();};
-  Find<Button>("view").Click+=(s,e)=>{compact=!compact;Filter();};
+  Find<Button>("view").Click+=(s,e)=>{if(IsLive)compactLive=!compactLive;else compact=!compact;Filter();};
   Find<Button>("retry").Click+=(s,e)=>{if(nav.SelectedItem==null)Find<Button>("reload").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else ShowList(page);};
   w.PreviewKeyDown+=(s,e)=>{
    if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){query.Focus();query.SelectAll();e.Handled=true;}
@@ -44,7 +44,20 @@ partial class TV {
    }
   };
  }
+ bool nativeMode;
+ string channelGroup;
+ int livePage;
+ bool compactLive;
+ List<Entry> liveQueue;
+ const int batch=48;
+ bool IsLive{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category==null;}}
+ void TurnPage(int delta){
+  if(!IsLive){ShowList(page+delta);return;}
+  livePage=Math.Max(0,livePage+delta);Filter();
+ }
  void SizeArt(){
+  double widthLive=Math.Max(300,rows.ActualWidth-30);
+  rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
   double width=Math.Floor(available/Math.Max(3,Math.Round(available/180)));
@@ -53,6 +66,27 @@ partial class TV {
  }
  void Shortcuts(){
   var strip=Find<StackPanel>("shortcuts");strip.Children.Clear();
+  if(IsLive){
+   var groups=list.Select(x=>x.ChannelGroup).Distinct().ToList();
+   var select=new Button{Content=(channelGroup??"全部频道")+"  ▾",Background=selected,MaxWidth=210};
+   select.Click+=(s,e)=>{
+    var menu=new ContextMenu{PlacementTarget=select,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+    foreach(var name in new string[]{null}.Concat(groups)){
+     var item=new MenuItem{Header=name??"全部频道",IsChecked=name==channelGroup};
+     item.Click+=(sender,ev)=>{channelGroup=name;livePage=0;Filter();};menu.Items.Add(item);
+    }
+    menu.IsOpen=true;
+   };
+   strip.Children.Add(select);
+   double free=rows.ActualWidth-380;
+   foreach(var group in groups.Where(g=>g!=channelGroup)){
+    var b=new Button{Content=group,FontSize=13};
+    b.Measure(new Size(double.PositiveInfinity,36));free-=b.DesiredSize.Width;
+    if(free<0)break;
+    b.Click+=(s,e)=>{channelGroup=group;livePage=0;Filter();};strip.Children.Add(b);
+   }
+   return;
+  }
   if(EpisodeGrid){
    var lines=list.Select(x=>x.Label).Distinct().ToList();
    var route=new Button{Content="播放线路    "+line+"  ▾",Background=selected,ToolTip="切换线路"};
@@ -82,7 +116,8 @@ partial class TV {
  void Filter(){
   var src=nav.SelectedItem as Source;
   var term=query.Text.Trim();
-  var candidates=list;
+  Find<Button>("engine").Visibility=OnPlugin?Visibility.Visible:Visibility.Collapsed;
+  var candidates=IsLive&&channelGroup!=null?list.Where(x=>x.ChannelGroup==channelGroup).ToList():list;
   if(EpisodeGrid){
    if(line==null||!list.Any(x=>x.Label==line))line=list.First().Label;
    candidates=list.Where(x=>x.Label==line).ToList();
@@ -94,20 +129,30 @@ partial class TV {
   Shortcuts();
   var filtered=candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
   bool canSearch=src!=null&&src.Category!=null&&parent==null&&!Char.IsDigit(src.Category[0]);
-  string hint = canSearch?"搜索"+(OnPlugin?src.Site.Name:OnLib?"立播":"B 站"):parent!=null?"筛选分集":"筛选当前列表";
+  string hint = IsLive?"筛选频道或分组":canSearch?"搜索"+(OnPlugin?src.Site.Name:OnLib?"立播":"B 站"):parent!=null?"筛选分集":"筛选当前列表";
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
   bool hasArt=parent==null&&candidates.Any(x=>x.Image!=null&&(x.FilmId!=null||x.LibPath!=null));
-  var view=Find<Button>("view");view.Visibility=hasArt?Visibility.Visible:Visibility.Collapsed;
-  wall=hasArt&&!compact;
-  view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":"切换到海报";
+  var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
+  wall=IsLive?!compactLive:hasArt&&!compact;
+  bool channels=IsLive&&wall;
+  view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":IsLive?"切换到频道卡片":"切换到海报";
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
-  rows.ItemContainerStyle=(Style)w.Resources[EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[EpisodeGrid?"Episode":wall?"Poster":"Line"];
-  rows.ItemsSource=filtered;
-  if(filtered.Count>0)rows.ScrollIntoView(filtered[0]);
+  rows.ItemContainerStyle=(Style)w.Resources[channels?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
+  rows.ItemTemplate=(DataTemplate)w.Resources[channels?"Channel":EpisodeGrid?"Episode":wall?"Poster":"Line"];
+  if(IsLive){
+   liveQueue=filtered;
+   int pages=Math.Max(1,(filtered.Count+batch-1)/batch);
+   livePage=Math.Min(livePage,pages-1);
+   Find<StackPanel>("pager").Visibility=pages>1?Visibility.Visible:Visibility.Collapsed;
+   Find<Button>("prev").IsEnabled=livePage>0;
+   Find<Button>("next").IsEnabled=livePage+1<pages;
+   Find<TextBlock>("page").Text=(livePage+1)+" / "+pages;
+   rows.ItemsSource=filtered.Skip(livePage*batch).Take(batch).ToList();
+  }else rows.ItemsSource=filtered;
+  if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
   rows.SelectedIndex=-1;
   Find<TextBlock>("count").Text=loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
@@ -121,6 +166,21 @@ partial class TV {
   bmp.Render(visual);
   var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
   using(var stream=File.Create(Path.Combine(root,file)))encoder.Save(stream);
+ }
+ async Task PreviewLive(){
+  await Config();ChangeTab(false);
+  for(int i=0;i<200&&loading;i++)await Task.Delay(150);
+  await Task.Delay(2500);Capture(w,"channels.png");
+  if(!IsLive||list.Count<=batch)throw new Exception("频道数量不足");
+  TurnPage(1);
+  if(rows.Items[0]!=list[batch])throw new Exception("直播翻页失败");
+  channelGroup=list[0].ChannelGroup;livePage=0;Filter();
+  if(liveQueue.Count==0||liveQueue.Any(x=>x.ChannelGroup!=channelGroup))throw new Exception("频道分组错误");
+  query.Text=list[0].Title;
+  if(rows.Items[0]!=list[0]||liveQueue.Any(x=>!(x.Title+" "+x.Detail).Contains(query.Text)))throw new Exception("频道搜索失败");
+  Find<Button>("view").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(wall)throw new Exception("列表切换失败");
+  Log("PASS 直播界面 "+list.Count+" 路，翻页、分组、筛选、切换列表");
  }
  async Task Preview(){
   await Refresh();

@@ -3,6 +3,6 @@
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <application android:label="WinTVBox Bridge" android:debuggable="true" android:allowBackup="false" android:usesCleartextTraffic="true" android:extractNativeLibs="true">
-  <activity android:name=".Host" android:launchMode="singleTask" android:exported="true"/>
+  <activity android:name=".Host" android:screenOrientation="landscape" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:launchMode="singleTask" android:exported="true"/>
  </application>
 </manifest>
