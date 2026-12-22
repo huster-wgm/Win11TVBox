@@ -139,7 +139,7 @@ partial class TV {
  void Adjust(){
   Find<Button>("back").Visibility=(sub!=null||parent!=null||InDrive&&driveFolder!=driveRoot)?Visibility.Visible:Visibility.Collapsed;
   var current=sub??section;
-  bool paged=!InMusic&&!InDrive&&!InDriveSearch&&!InIndex&&current!=null&&current.Url!=GuideRoot&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Pd(current.Site)||Listening(current.Site)||IsMdd(current.Site)||Wasu(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
+  bool paged=(!InMusic||InMusicQuery)&&!InDrive&&!InDriveSearch&&!InIndex&&current!=null&&current.Url!=GuideRoot&&current.Category!=null&&current.Category!="bv"&&(current.Category!="catalog"||Pd(current.Site)||Listening(current.Site)||IsMdd(current.Site)||Wasu(current.Site))&&!(current.Category=="lib"&&current.Url=="0");
   Find<StackPanel>("pager").Visibility=parent==null&&paged?Visibility.Visible:Visibility.Collapsed;
  }
  void Back(){

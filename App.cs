@@ -279,10 +279,10 @@ partial class TV {
   return sorted;
  }
  async Task<List<Entry>> Load(Source src,int p){
-  if(src.Category=="catalogReplay"){
+  if(src.Category=="catalogReplay"||src.Category==MusicQuery){
    using(var batch=new System.Threading.CancellationTokenSource(12000)){
     subscriptionSearch=batch;
-    try{return await ReplayPage(src,p,batch.Token);}
+    try{return src.Category==MusicQuery?await SongPage(src,p,batch.Token):await ReplayPage(src,p,batch.Token);}
     finally{if(subscriptionSearch==batch)subscriptionSearch=null;}
    }
   }
@@ -339,7 +339,7 @@ partial class TV {
   var src=sub??section;if(src==null)return;
   if(sub==null)sectionPage=p;
   channelGroup=null;livePage=0;loading=true;page=p;list=new List<Entry>();query.Clear();Filter();
-  Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
+  Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:InMusicQuery?"歌曲  ·  "+src.Url:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
   if(InIndex){
@@ -372,7 +372,7 @@ partial class TV {
   bypassHome=false;
   status.Text=Music(src.Site)?"正在读取一听音乐网…":IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage&&p==1){ReadSections(src);if(!Pd(src.Site)&&!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:HasNextPage(data,p);
-   status.Text=src.Site!=null&&src.Site.LineGroup!=null?src.Site.Name+"   ·   "+(src.Site.LineGroup==FyLabel?"风云替代线路，按片名和年份匹配换源":"多线片库"):Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==LiveGzLabel?GzHint(src,data.Count):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，点「立播官网」查看网盘入口。"):InRabbit?"兔小贝   ·   单击播放，按当前列表连播。可在搜索范围中设置是否参与全源搜索。":src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=InMusicQuery?(data.Count==0?"一听音乐网没有找到匹配的歌曲":"一听音乐网   ·   单击歌曲试听，输入关键词筛选本页，回车重新搜索"):src.Site!=null&&src.Site.LineGroup!=null?src.Site.Name+"   ·   "+(src.Site.LineGroup==FyLabel?"风云替代线路，按片名和年份匹配换源":"多线片库"):Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==LiveGzLabel?GzHint(src,data.Count):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，点「立播官网」查看网盘入口。"):InRabbit?"兔小贝   ·   单击播放，按当前列表连播。可在搜索范围中设置是否参与全源搜索。":src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;Filter();}}
  }
  async void Play(Entry e){
@@ -710,7 +710,7 @@ partial class TV {
    if(InRooms&&section.Room==LiveGzLabel)Shortcuts();
   };
   Find<Button>("vod").ToolTip="点播片库";
-  Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(CanSearchReplay){StartReplaySearch(sub??section,term);return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=InSeedShelf?SeedPosts:CloudResults?(sub!=null&&(ManualMode(sub.Section)||sub.Section==SeedPosts)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
+  Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=InMusic?"请输入 1 到 100 字的歌名或歌手名":IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(InMusic){SearchSongs(term);return;}if(CanSearchReplay){StartReplaySearch(sub??section,term);return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=InSeedShelf?SeedPosts:CloudResults?(sub!=null&&(ManualMode(sub.Section)||sub.Section==SeedPosts)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   Find<Button>("categories").Click+=(s,e)=>{
    var menu=new ContextMenu();menu.PlacementTarget=(Button)s;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;

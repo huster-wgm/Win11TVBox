@@ -31,7 +31,7 @@ partial class TV {
   return String.Equals(Regex.Replace(a.Groups["teams"].Value,@"\s",""),Regex.Replace(b.Groups["teams"].Value,@"\s",""),StringComparison.OrdinalIgnoreCase);
  }
  static bool CanRetryReplay(Entry first){
-  return first.ReplayProvider==null&&(first.Site.PlaybackUrl==null?first.ReplayDate!=null:
+  return Replay(first.Site)&&first.ReplayProvider==null&&(first.Site.PlaybackUrl==null?first.ReplayDate!=null:
    first.Site.Changeable&&first.ReplayAlternate!=null);
  }
  async Task<Entry> ReplayBackup(Entry first,Func<bool> cancel){

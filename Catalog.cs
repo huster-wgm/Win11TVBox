@@ -107,6 +107,7 @@ partial class TV {
     if(name=="荐片原生"){await CheckJpNative();continue;}
     if(name=="华数换源"){await CheckWasuRoute();continue;}
     if(name=="音乐"){await CheckMusic();continue;}
+    if(name=="歌曲搜索"){await CheckSongSearch();continue;}
     if(name=="华数"){await CheckWasu();continue;}
     if(name=="粤迷"){await CheckMdd();continue;}
     if(name=="厂长保护"){await CheckCzWeb(true);continue;}

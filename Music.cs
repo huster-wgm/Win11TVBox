@@ -9,9 +9,46 @@ using System.Threading.Tasks;
 
 partial class TV {
  const string MusicRoot="https://www.1ting.com";
- const string MusicHint="易听 · 一听音乐网公开试听   ·   选择专辑或曲风，输入歌名或歌手筛选当前列表";
+ const string MusicHint="一听音乐网公开试听   ·   输入歌名或歌手筛选本页，按回车搜索曲库";
+ const string MusicQuery="catalogMusicQuery";
  static bool Music(Catalog site){return site!=null&&site.Key=="1ting";}
- bool InMusic{get{return sub==null&&section!=null&&Music(section.Site);}}
+ bool InMusic{get{return (sub??section)!=null&&Music((sub??section).Site);}}
+ bool InMusicQuery{get{return sub!=null&&sub.Category==MusicQuery;}}
+ void SearchSongs(string term){
+  if(!InMusic||parent!=null)return;
+  sub=new Source{Category=MusicQuery,Site=section.Site,Name=section.Site.Name,Url=term};
+  ShowList(1);
+ }
+ static List<Entry> SongResults(Catalog site,string html,int page){
+  var meta=Regex.Match(html,@"<script>\s*var page\s*=\s*(\{[^{}]{1,2048}\})\s*;");
+  if(!meta.Success)throw new IOException("一听音乐网未返回搜索分页");
+  var data=Json(meta.Groups[1].Value);
+  int pages;
+  if(Read(data,"page")!=page.ToString()||!Int32.TryParse(Read(data,"pages"),out pages)||pages<0)
+   throw new IOException("一听音乐网未返回所选页");
+  var tracks=new List<Entry>();var seen=new HashSet<string>();
+  foreach(Match row in Regex.Matches(html,@"(?s)<tr\b[^>]*>(.{1,10000}?)</tr>")){
+   var body=row.Groups[1].Value;
+   var song=Regex.Match(body,@"<td class=""song"">\s*<a href=""(?:https:)?//www\.1ting\.com(/player/[a-f0-9]{2}/player_\d{1,10}\.html)""[^>]*>(.{1,500}?)</a>",RegexOptions.Singleline);
+   if(!song.Success)continue;
+   string path=song.Groups[1].Value,title=RoomText(song.Groups[2].Value);
+   if(title==""||!seen.Add(path))continue;
+   string artist=RoomText(Regex.Match(body,@"(?s)<td class=""singer"">(.{0,1600}?)</td>").Groups[1].Value);
+   string album=RoomText(Regex.Match(body,@"(?s)<td class=""album"">(.{0,1600}?)</td>").Groups[1].Value);
+   tracks.Add(new Entry{Site=site,PlayId=path,Title=title,ListenCredit=artist,Label="歌曲",Series=album,
+    Detail=String.Join("   ·   ",new[]{artist,album}.Where(x=>x!="")),LastPage=Math.Max(page,pages)});
+  }
+  if(tracks.Count==0&&pages>=page)throw new IOException("一听音乐网未返回可识别的歌曲");
+  return tracks;
+ }
+ static async Task<List<Entry>> SongPage(Source src,int page,System.Threading.CancellationToken stop){
+  string url="https://so.1ting.com/all.do?q="+Uri.EscapeDataString(src.Url)+"&page="+page;
+  var cached=RecallWeb(src.Site,url);
+  if(cached!=null)return cached;
+  var bytes=await Get(url,desktop,stop).ConfigureAwait(false);
+  stop.ThrowIfCancellationRequested();
+  return SaveWeb(src.Site,url,SongResults(src.Site,Encoding.UTF8.GetString(bytes),page));
+ }
  static readonly string[] charts={"新歌推荐","编辑推荐","经典老歌"};
  static async Task<string> MusicHtml(string path){
   return Encoding.UTF8.GetString(await Get(MusicRoot+path,desktop).ConfigureAwait(false));
@@ -107,6 +144,37 @@ partial class TV {
     throw new IOException("切歌失败");
    AssertEmbedded();Log("PASS 下一曲 "+queue[1].Title+"，已释放上首播放页");
   }
+ }
+ async Task CheckSongSearch(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>Music(x.Site));await WaitShelf();
+  var home=section;
+  var button=Find<Button>("search");
+  Action<string> search=term=>{
+   query.Text=term;
+   if(!button.IsEnabled)throw new IOException("音乐搜索未启用");
+   button.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+  };
+  search("雪");await WaitShelf();
+  if(!InMusicQuery||!Find<Button>("next").IsEnabled||!Find<StackPanel>("pager").IsVisible||
+     list.Any(x=>!Music(x.Site)||x.PlayId==null)||Providers("雪",true).Any(x=>Music(x.Site)))
+   throw new IOException("歌曲搜索分页或范围错误 "+status.Text);
+  var first=list.First().PlayId;
+  TurnPage(1);await WaitShelf();
+  if(page!=2||sub.Url!="雪"||list.First().PlayId==first)throw new IOException("歌曲搜索翻页失败");
+  TurnPage(-1);await WaitShelf();
+  if(page!=1||list.First().PlayId!=first)throw new IOException("歌曲搜索返回第一页失败");
+  Log("PASS 歌名检索、翻页、缓存返回及影视搜索隔离");
+  search("爱");search("周深");await WaitShelf();
+  var song=list.First(x=>x.ListenCredit.Contains("周深")&&x.Title.Contains("七夜雪"));
+  query.Text="七夜雪";Filter();rows.SelectedItem=song;
+  int count=rows.Items.Count;
+  if(!InMusicQuery||sub.Url!="周深"||count==0||count>=list.Count||rows.SelectedItem!=song)throw new IOException("歌曲筛选错误");
+  await Watch(song,true);
+  if(rows.SelectedItem!=song||query.Text!="七夜雪"||rows.Items.Count!=count||sub.Url!="周深")throw new IOException("试听返回错误");
+  Back();await WaitShelf();
+  if(sub!=null||section!=home||!InMusic||Find<StackPanel>("pager").IsVisible)throw new IOException("未恢复音乐专辑页");
+  Log("PASS 快速重搜歌手、筛选队列、主窗口试听及返回 "+song.Title);
  }
  async Task CheckMusic(){
   ChangeTab(true);
