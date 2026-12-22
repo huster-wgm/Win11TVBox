@@ -138,7 +138,8 @@ partial class TV {
   if(provider.Site!=null&&provider.Site.PanRoot!=null)return PanPage(provider,page,stop);
   return NativePage(provider,page,stop);
  }
- async Task SearchAll(Source src,int p,int id,Func<Source,int,CancellationToken,Task<List<Entry>>> fetch=null){
+ async Task SearchAll(Source src,int p,int id,Func<Source,int,CancellationToken,Task<List<Entry>>> fetch=null,
+  Func<Source,Action<List<Entry>>,Task<List<Entry>>> stream=null){
   src.SearchPick=null;src.Searching=false;src.SearchSummary=null;
   bool incremental=fetch==null;
   if(fetch==null)fetch=SearchProvider;
@@ -183,15 +184,21 @@ partial class TV {
   Func<bool> stale=()=>ended||id!=version;
   status.Text=src.SearchSummary="正在检索 "+providers.Count+" 个来源…";
   string searchNotice=null;
-  var previewing=new HashSet<string>();
+  var previewing=new Dictionary<string,long>();
   Action<Source,List<Entry>,bool> render=(provider,films,partial)=>{
    if(stale()||completed.Contains(provider.Name))return;
-   if(partial)previewing.Add(provider.Name);
-   else completed.Add(provider.Name);
-   if(!cloud)scopeTiming[ScopeKey(provider)]=films==null?"未响应":(cached!=null&&cached.Partial.ContainsKey(provider.Name)?"缓存":elapsed.ElapsedMilliseconds+" 毫秒")+" · "+films.Count+" 项";
-   src.SearchSummary=(cloud? "资源搜索  ":"全源搜索  ")+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
+   long first;
+   bool hadPreview=previewing.TryGetValue(provider.Name,out first);
+   if(partial){
+    if(films==null||films.Count==0)return;
+    if(!hadPreview)previewing[provider.Name]=first=elapsed.ElapsedMilliseconds;
+   }else completed.Add(provider.Name);
+   src.SearchSummary=(cloud? "资源搜索  ": "全源搜索  ")+"已结束 "+completed.Count+" / "+providers.Count+"    ·    已返回的节目可直接打开";
    if(parent==null&&src.Section!=CzSection)status.Text=src.SearchSummary;
-   if(films==null)return;
+   if(films==null){
+    if(!cloud&&!hadPreview)scopeTiming[ScopeKey(provider)]="未响应";
+    return;
+   }
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.RabbitVideo?f.Id:f.FilmId??f.LibPath??f.BV??f.Season??f.Title)).ToList();
    if(cloud)PrepareShareTitles(rows,src.Url);
@@ -201,15 +208,20 @@ partial class TV {
     foreach(var f in rows)if(prior==null||!prior.Contains(f))f.Detail=provider.Name+"  ·  "+f.Detail.Trim();
    }
    results[provider.Name]=rows;
+   if(!cloud){
+    string time=cached!=null&&cached.Partial.ContainsKey(provider.Name)?"缓存":elapsed.ElapsedMilliseconds+" 毫秒";
+    if(partial||hadPreview)time="首批 "+first+" 毫秒 · "+(partial?"部分结果":"完成 "+time);
+    scopeTiming[ScopeKey(provider)]=time+" · "+rows.Count+" 项";
+   }
    if(!partial){
-    if(rows.Count>0)previewing.Remove(provider.Name);
+    previewing.Remove(provider.Name);
     if(!cloud&&!checkpoint.Partial.ContainsKey(provider.Name)){
      checkpoint.Partial[provider.Name]=rows;
      if(rows.Count>0)RememberSearch(key,checkpoint);
     }
    }
-   if(rows.Count==0)return;
-   if(!partial&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
+   if(rows.Count==0&&!hadPreview)return;
+   if(!partial&&rows.Count>0&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
    found=cloud?allRows:GroupFilms(allRows,src.Url);
@@ -234,7 +246,8 @@ partial class TV {
      if(cached!=null&&cached.Partial.TryGetValue(provider.Name,out prior)){
       publish(provider,prior);return;
      }
-     if(provider.Site==seedCatalog){
+     if(stream!=null)publish(provider,await stream(provider,rows=>render(provider,rows,true)));
+     else if(provider.Site==seedCatalog){
       // Rendering adds the source name. Keep the standalone channel rows untouched.
       var posts=await SeedPage(src,p,batch.Token);
       publish(provider,posts.Select(x=>x.CopyWebRow()).ToList());
@@ -256,7 +269,8 @@ partial class TV {
   }
   if(stale())return;
   ended=true;src.Searching=false;
-  if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)))scopeTiming[ScopeKey(item)]="超时";
+  if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)&&!results.ContainsKey(x.Name)))scopeTiming[ScopeKey(item)]="超时";
+  checkpoint.Exhausted=exhausted;
   if(includeSeed&&src.SeedCache!=null&&p>=src.SeedCache.Rows.Count&&src.SeedCache.Before==null)exhausted.Add(SeedPostsLabel);
   bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
    (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
@@ -266,6 +280,7 @@ partial class TV {
   if(searchNotice!=null)src.SearchSummary=searchNotice+"    ·    已响应 "+results.Count+" / "+providers.Count+
    "    ·    "+(found.Count==0?"其他来源暂无结果":found.Count+" 条其他结果");
   else if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
+  if(previewing.Count>0)src.SearchSummary+="    ·    部分结果  "+String.Join("、",previewing.Keys);
   if(previewing.Count==0&&found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    RememberSearch(key,new SearchPage{Expires=checkpoint.Expires,
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
@@ -976,6 +991,24 @@ partial class TV {
     Log(pass==0?"PASS 选集时补齐同名来源并保留分集，返回复用结果":"PASS 提前返回继续接收结果，重新分组保留选中项");
    }
    recent.Remove(key);parent=null;versions=null;
+   sub=new Source{Url=term,Name=term,Category="all"};
+   await SearchAll(sub,1,++version,null,(s,preview)=>{
+    if(s.Site!=b)return Task.FromResult(s.Site==a?new List<Entry>{item(a)}:new List<Entry>());
+    preview(new List<Entry>{item(b)});
+    throw new TimeoutException();
+   });
+   if(list.Single().Versions.Length!=2||!sub.SearchSummary.Contains("部分结果  "+b.Name)||
+      !scopeTiming[ScopeKey(sources[1])].Contains("部分结果")||recent[key].Partial.ContainsKey(b.Name))
+    throw new Exception("部分结果被误报为失败或写入完整缓存");
+   int previewRetries=0;
+   await SearchAll(sub,1,++version,null,(s,preview)=>{
+    previewRetries++;preview(new List<Entry>{item(b)});
+    return Task.FromResult(new List<Entry>());
+   });
+   if(previewRetries!=1||list.Single().Site!=a||list.Single().Versions!=null||sub.SearchSummary.Contains("部分结果"))
+    throw new Exception("重试未撤回空结果的预览");
+   Log("PASS 部分结果保留、状态提示、仅重试未完成来源和撤回空预览");
+   recent.Remove(key);
    sources.Add(new Source{Category="catalog",Site=new Catalog{Name="丙",Key="test-c"}});
    sources.Add(new Source{Category="catalog",Site=new Catalog{Name="丁",Key="test-d"}});
    sub=new Source{Url=term,Name=term,Category="all"};
@@ -1315,6 +1348,28 @@ partial class TV {
   },()=>false,true,pool=>{});
   if(winner!=alternate||!called.SequenceEqual(new[]{show,alternate}))throw new Exception("换源尝试了错误类型");
   Log("PASS 同名同年片剧分组、01 分集、详情冲突、更新进度和中断换源隔离");
+ }
+ async Task CheckSearchTiming(){
+  ChangeTab(true);
+  foreach(var term in new[]{"仙逆","吞噬星空"}){
+   var providers=Providers(term,true).ToList();
+   var src=new Source{Category="all",Name=term,Url=term};
+   parent=null;sub=src;page=1;loading=true;list=new List<Entry>();
+   var clock=System.Diagnostics.Stopwatch.StartNew();
+   var pending=SearchAll(src,1,++version);
+   while(!pending.IsCompleted&&list.Count==0)await Task.WhenAny(pending,Task.Delay(25));
+   var first=clock.ElapsedMilliseconds;
+   await pending;
+   var matches=list.SelectMany(x=>x.Versions??new[]{x}).Where(x=>x.Title==term).ToList();
+   Log("全源耗时 "+term+" 首批 "+first+"ms 总计 "+clock.ElapsedMilliseconds+"ms "+src.SearchSummary);
+   foreach(var provider in providers){
+    string timing;
+    if(!scopeTiming.TryGetValue(ScopeKey(provider),out timing))throw new Exception("缺少来源耗时");
+    Log("检索计时 "+provider.Name+" "+timing);
+   }
+   if(matches.Count==0)throw new Exception("未命中目标片名");
+   Log("PASS 全源同名 "+term+" "+String.Join("、",matches.Select(Origin).Distinct()));
+  }
  }
  async Task CheckRoutes(){
   if(EpisodeKey("01")!=EpisodeKey("第1集")||EpisodeKey("02")==EpisodeKey("1")||MatchEpisode(new Entry{Series="信号",Year="2016",Title="1"},new Entry{Series="信号",Year="2026",Title="1"}))throw new Exception("分集匹配错误");

@@ -134,6 +134,7 @@ partial class TV {
     deck.AssertFrames();
     await deck.VerifyResumeGuard();
     await deck.VerifyLocalOverlay();
+    await deck.VerifyPlayingSeek();
    }finally{deck.Close();}
    DelayFrames(ep.PlayId);
    if(TryFrames(ep,ep.PlayId,null,null))throw new Exception("原生失败冷却未生效");
@@ -142,6 +143,22 @@ partial class TV {
   }finally{list=original;}
  }
  partial class Deck {
+  public async Task VerifyPlayingSeek(){
+   var native=engine as FramePlayer;
+   if(!testingDeck||native==null||live)throw new InvalidOperationException();
+   Send("set","pause",false);
+   await WaitFor(()=>!paused&&length>0,8000,"resume for click seek");
+   seek.UpdateLayout();
+   var track=(System.Windows.Controls.Primitives.Track)seek.Template.FindName("PART_Track",seek);
+   double thumb=track.Thumb.ActualWidth;
+   var point=new System.Windows.Point(thumb/2+(track.ActualWidth-thumb)*.25,track.ActualHeight/2);
+   if(seek.InputHitTest(track.TranslatePoint(point,seek))==null)throw new IOException("进度条未命中");
+   double target=length*.25;
+   int frames=native.Frames;
+   SetTimelinePoint(seek,track,point,SeekTo);
+   await WaitFor(()=>!paused&&pos>target+.5&&pos<target+10&&native.Frames>frames+2,22000,"playing click seek");
+   Log("PASS 播放中单击进度条 25% 后继续出画 "+pos+" 秒");
+  }
   public async Task VerifyResumeGuard(){
    var native=engine as FramePlayer;
    if(!testingDeck||native==null||live)throw new InvalidOperationException();

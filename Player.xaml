@@ -12,7 +12,7 @@
  <StackPanel Name="bar" Background="#181B21" DockPanel.Dock="Bottom">
   <DockPanel Margin="20,10,20,4">
    <TextBlock Name="clock" FontFamily="Consolas" FontSize="13" DockPanel.Dock="Right" VerticalAlignment="Center" Text="加载中…" Margin="14,0,0,0" Foreground="#CFD6E2"/>
-   <Slider Name="position" Minimum="0" Maximum="1" IsMoveToPointEnabled="False"/>
+   <Slider Name="position" Minimum="0" Maximum="1" IsMoveToPointEnabled="False" ToolTip="左键单击跳转，拖动滑块调整进度"/>
   </DockPanel>
   <Grid Margin="20,1,16,14">
    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="242"/><ColumnDefinition/></Grid.ColumnDefinitions>

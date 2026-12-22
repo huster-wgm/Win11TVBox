@@ -251,6 +251,7 @@ partial class TV {
     if(name=="电影换源"){await CheckMovieSwitch();continue;}
     if(name=="片剧隔离"){await CheckWorkTypes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
+    if(name=="全源耗时"){await CheckSearchTiming();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="立播原生"){await CheckLibPlayer(true);continue;}
     if(name=="立播缓存"){await CheckLibCache();continue;}
