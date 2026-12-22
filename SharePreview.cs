@@ -21,6 +21,7 @@ partial class TV {
  Entry originEntry;
  string originMessage;
  void HoldShareOrigin(){
+  ResetShareControls();
   var menu=Find<Button>("seedShares");
   if(menu.ContextMenu!=null)menu.ContextMenu.IsOpen=false;
   menu.ContextMenu=null;
@@ -36,6 +37,7 @@ partial class TV {
   shareOrigin=null;originEntry=null;
   sharePage.Visibility=Visibility.Visible;
   ShareToolbar(previewEntry);
+  if(previewEntry.LibWebsitePath!=null)shareTimer.Start();
   Find<Button>("sharePrev").IsEnabled=sharePage.CoreWebView2.CanGoBack;
   Find<TextBlock>("shareStatus").Text=originMessage;originMessage=null;
  }
@@ -318,7 +320,7 @@ partial class TV {
      SearchFromShare(card,card.SeedTitle);
     return;
    }
-   if(button==null||!Equals(button.Tag,"sharePreview")&&!Equals(button.Tag,"czWebsite"))return;
+   if(button==null||!Equals(button.Tag,"sharePreview")&&!Equals(button.Tag,"czWebsite")&&!Equals(button.Tag,"libWebsite"))return;
    e.Handled=true;
    if(Equals(button.Tag,"czWebsite")&&Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)){ChooseCzWebsite(button);return;}
    await OpenSharePreview(button.DataContext as Entry);
@@ -338,7 +340,7 @@ partial class TV {
   };
   Find<Button>("shareRefresh").Click+=async(s,e)=>{
    if(sharePage==null)return;
-   if(previewEntry.DriveHome!=null||previewEntry.SeedQuery!=null||previewEntry.IndexId!=null&&sharePage.CoreWebView2!=null){
+   if(previewEntry.DriveHome!=null||previewEntry.LibWebsitePath!=null||previewEntry.SeedQuery!=null||previewEntry.IndexId!=null&&sharePage.CoreWebView2!=null){
     if(sharePage.CoreWebView2!=null)sharePage.CoreWebView2.Reload();
     return;
    }
@@ -376,7 +378,7 @@ partial class TV {
  static Button ShareButton(DependencyObject root){
   if(root==null)return null;
   var button=root as Button;
-  if(button!=null&&(Equals(button.Tag,"sharePreview")||Equals(button.Tag,"czWebsite")||Equals(button.Tag,"seedFind"))&&button.IsVisible)return button;
+  if(button!=null&&(Equals(button.Tag,"sharePreview")||Equals(button.Tag,"czWebsite")||Equals(button.Tag,"seedFind")||Equals(button.Tag,"libWebsite"))&&button.IsVisible)return button;
   for(int n=0;n<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);n++){
    var child=ShareButton(System.Windows.Media.VisualTreeHelper.GetChild(root,n));if(child!=null)return child;
   }
@@ -569,17 +571,19 @@ partial class TV {
   drive.IsEnabled=false;
   string provider=entry.WoggWeb?"玩偶":"聚剧";
   var back=Find<Button>("shareReturn");
-  back.Content=shareOrigin==null?"‹  返回列表":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
+  back.Content=shareOrigin==null?"‹  返回列表":originEntry.LibWebsitePath!=null?"‹  返回立播":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
   back.ToolTip=shareOrigin==null?"返回列表 (Esc)":"返回影片详情，选择其他分享 (Esc)";
   bool cz=entry.IndexId!=null;
+  bool libPage=entry.LibWebsitePath!=null;
   Find<TextBlock>("shareProvider").Text=entry.DriveHome!=null?entry.DriveHome+"   ·   "+new Uri(driveHomes[entry.DriveHome]).IdnHost:
+   libPage?"立播官网   ·   "+(entry.LibDiskPage==null?entry.Title:entry.Series):
    cz?"厂长官网   ·   "+entry.Title:(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
   Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
   var find=Find<Button>("shareFind");
   var term=ShareSearchTerm(entry);
   find.Visibility=!cz&&term==null?Visibility.Collapsed:Visibility.Visible;
   find.ToolTip=cz?"在其他点播来源搜索「"+entry.Title+"」":term==null?null:"用片名「"+term+"」搜索已启用的点播源，不发送分享链接";
-  Find<Button>("shareCopy").Visibility=cz||seed||entry.DriveHome!=null?Visibility.Collapsed:Visibility.Visible;
+  Find<Button>("shareCopy").Visibility=cz||libPage||seed||entry.DriveHome!=null?Visibility.Collapsed:Visibility.Visible;
   back.Focus();
  }
  void CzFailure(WebView2 page,Entry card,int code){
@@ -613,6 +617,18 @@ partial class TV {
   Find<TextBlock>("heading").Text=original.Caption+"   ·   "+name+" "+reason+"，已切到影视";
   if(Environment.GetCommandLineArgs().Contains("--test"))Log(name+"首次打开失败 "+reason+"，切到同名影视");
  }
+ bool OpenLibShare(WebView2 page,string url,bool user,Action<CoreWebView2> fixture=null){
+  if(!user||page!=sharePage||shareOrigin!=null||previewEntry.LibWebsitePath==null||!CanPreviewShare(url))return false;
+  var card=previewEntry;
+  w.Dispatcher.BeginInvoke(new Action(async ()=>{
+   if(page!=sharePage||previewEntry!=card||shareOrigin!=null)return;
+   var target=AddressEntry(url,false);
+   if(target==null||target.ShareLink==null)return;
+   HoldShareOrigin();
+   await OpenSharePreview(target,fixture);
+  }));
+  return true;
+ }
  async Task OpenSharePreview(Entry entry,Action<CoreWebView2> fixture=null,bool stayOnSite=false,int czSite=0){
   if(sharePage!=null||activeDeck!=null||entry==null)return;
   bool seed=entry.SeedQuery!=null;
@@ -620,18 +636,24 @@ partial class TV {
   string provider=entry.WoggWeb?"玩偶":"聚剧";
   bool cz=entry.IndexId!=null;
   bool drive=entry.DriveHome!=null;
+  bool libPage=entry.LibWebsitePath!=null;
   string pageUrl=cz?CzWebsite(entry,czSite):entry.ShareLink;
-  if(drive){
+  if(libPage){
+   if(cz||seed||drive||entry.DirectInput||entry.ShareLink!=null||!list.Contains(entry)||
+    !Regex.IsMatch(entry.LibWebsitePath,@"\A/detail/[0-9]+\.html\z"))return;
+   pageUrl=lib+entry.LibWebsitePath;
+   ++playing;
+  }else if(drive){
    if(!InDrive||cz||seed||entry.DirectInput||entry.ShareLink!=null||!driveHomes.TryGetValue(entry.DriveHome,out pageUrl))return;
   }else if(cz){
    if(pageUrl==null)return;
    ++playing;rows.SelectedItem=entry;
   }else if(seed?(!(entry.WoggWeb?hasWoggWeb:hasSeed)||entry.ShareLink!=SeedUrl(entry.SeedQuery,entry.WoggWeb)||entry.ShareLink==null):!CanPreviewShare(entry.ShareLink))return;
-  if(!drive&&!cz&&!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
+  if(!libPage&&!drive&&!cz&&!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
   var address=new Uri(pageUrl);
   var message=Find<TextBlock>("shareStatus");
   var prev=Find<Button>("sharePrev");
-  if(!drive&&!entry.DirectInput)rows.SelectedItem=entry;
+  if(!drive&&!entry.DirectInput&&(!libPage||entry.LibDiskPage==null))rows.SelectedItem=entry;
   previewEntry=entry;
   var page=sharePage=new WebView2{AllowExternalDrop=false};
   Find<Grid>("libraryView").Visibility=Visibility.Collapsed;
@@ -639,7 +661,7 @@ partial class TV {
   Find<Grid>("shareBrowser").Children.Add(page);
   ShareToolbar(entry);
   prev.IsEnabled=false;
-  message.Text=cz?"正在打开厂长官网…":seed?"正在打开"+provider+"…":"正在打开网盘官网…";
+  message.Text=libPage?"正在打开立播官网…":cz?"正在打开厂长官网…":seed?"正在打开"+provider+"…":"正在打开网盘官网…";
   try{
    var env=await CoreWebView2Environment.CreateAsync(null,ShareFolder);
    if(sharePage!=page)return;
@@ -664,15 +686,21 @@ partial class TV {
    core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="已阻止打开外部应用。";};
    core.NavigationStarting+=(s,e)=>{
     if(page!=sharePage){e.Cancel=true;return;}
+    if(libPage&&!ShareNavigation(address,e.Uri)){
+     e.Cancel=true;
+     if(!OpenLibShare(page,e.Uri,e.IsUserInitiated))message.Text="已阻止离开立播。仅支持手动选择的公开网盘分享。";
+     return;
+    }
     if(seed){var button=Find<Button>("seedShares");if(button.ContextMenu!=null)button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
     if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=cz?"已阻止离开厂长官网。":seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
     else{
      ResetShareControls();
-     message.Text=drive?"正在加载网盘官网…":cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
+     message.Text=libPage?"正在加载立播详情…":drive?"正在加载网盘官网…":cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
     }
    };
    core.NewWindowRequested+=(s,e)=>{
     e.Handled=true;if(page!=sharePage)return;
+    if(libPage&&OpenLibShare(page,e.Uri,e.IsUserInitiated))return;
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
     else message.Text=cz?"已阻止弹窗。":seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
@@ -686,6 +714,10 @@ partial class TV {
      return;
     }
     if(!seed&&e.IsSuccess&&e.HttpStatusCode<400)shareTimer.Start();
+    if(libPage){
+     message.Text=e.IsSuccess&&e.HttpStatusCode<400?"立播官网   ·   请自行选择网盘。登录、转存和播放由网盘提供。":"立播详情加载失败，可刷新或返回列表。";
+     return;
+    }
     if(cz){
      if(firstPage&&autoSwitch&&(e.HttpStatusCode>=400||!e.IsSuccess)&&
         e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled){

@@ -84,6 +84,8 @@
    <Grid Height="{DynamicResource ArtHeight}">
     <Border Background="#242B36" CornerRadius="7"><TextBlock Text="&#xE8B2;" FontFamily="Segoe Fluent Icons" FontSize="34" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#677384"/></Border>
     <Border CornerRadius="7"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border>
+    <Button Tag="libWebsite" Visibility="{Binding LibWebsiteVisibility}" Content="立播官网" Background="#DF233547" Foreground="#BCE3FF"
+     FontSize="12" Padding="8,4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="7" ToolTip="在主窗口查看立播详情和网盘入口"/>
    </Grid>
    <TextBlock Margin="1,9,0,0" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/>
    <TextBlock Margin="1,4,0,0" Foreground="#9AA6B6" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding PosterDetail}"/>
@@ -188,6 +190,7 @@
     <Border CornerRadius="5"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border></Grid>
    <StackPanel VerticalAlignment="Center" Grid.Column="1" Margin="16,0"><TextBlock FontSize="15" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/><TextBlock FontSize="12" Margin="0,4,0,0" Foreground="#9EAABA" TextTrimming="CharacterEllipsis" Text="{Binding LineDetail}"/></StackPanel>
    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+    <Button Tag="libWebsite" Content="立播官网" Visibility="{Binding LibWebsiteVisibility}" Background="#264966" Margin="0,0,14,0" ToolTip="在主窗口查看立播详情和网盘入口"/>
     <Button Tag="seedFind" Content="搜点播" Visibility="{Binding SeedFindVisibility}" Background="#264966" Margin="0,0,14,0" ToolTip="{Binding SeedFindTip}"/>
     <Button Tag="sharePreview" Content="官网预览" Visibility="{Binding PreviewVisibility}" Background="#264966" Margin="0,0,14,0" ToolTip="在主窗口查看网盘分享页，由网盘决定是否支持在线播放"/>
     <TextBlock MinWidth="74" TextAlignment="Right" VerticalAlignment="Center" Foreground="#87C7FF" Text="{Binding ActionText}"/>

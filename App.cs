@@ -65,6 +65,16 @@ public class Entry {
  internal string ReplayDate,ReplayProvider;
  internal int DirectTitleIndex;
  public string ShareLink,IndexId;
+ internal string LibDiskPage;
+ public string LibWebsitePath{
+  get{
+   if(LibDiskPage!=null)return LibDiskPage;
+   if(LibPath!=null&&LibPath.StartsWith("/detail/"))return LibPath;
+   var item=Versions==null?null:Versions.FirstOrDefault(e=>e.LibPath!=null&&e.LibPath.StartsWith("/detail/"));
+   return item==null?null:item.LibPath;
+  }
+ }
+ public Visibility LibWebsiteVisibility{get{return LibDiskPage==null&&LibWebsitePath!=null?Visibility.Visible:Visibility.Collapsed;}}
  internal string DriveHome;
  public bool IsIndexCard{get{return IndexId!=null;}}
  public bool IsBiliCollection{get;set;}
@@ -356,7 +366,7 @@ partial class TV {
   bypassHome=false;
   status.Text=Music(src.Site)?"正在读取一听音乐网…":IsDiscovery(src.Site)?"正在读取豆瓣片单…":Listening(src.Site)?"正在读取听友 FM 专辑…":OnCatalog?"正在读取"+src.Site.Name+"，可直接搜索片名…":"正在获取列表…";
   try{var data=await Load(src,p);if(version!=id)return;loading=false;list=data;if(homePage&&p==1){ReadSections(src);if(!Pd(src.Site)&&!Music(src.Site)&&!Listening(src.Site)&&!IsMdd(src.Site)&&!Wasu(src.Site))RememberHome(src.Site,data);}Find<Button>("next").IsEnabled=Wasu(src.Site)?src.MoreWasu:IsMdd(src.Site)?src.MoreMdd:Lessons(src.Site)?src.MoreLessons:Listening(src.Site)?src.ListenMore:IsDiscovery(src.Site)?data.Count>=PosterCount:HasNextPage(data,p);
-   status.Text=src.Site!=null&&src.Site.LineGroup!=null?src.Site.Name+"   ·   "+(src.Site.LineGroup==FyLabel?"风云替代线路，按片名和年份匹配换源":"多线片库"):Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==LiveGzLabel?GzHint(src,data.Count):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，只有网盘链接的节目暂不支持播放。"):InRabbit?"兔小贝   ·   单击播放，按当前列表连播。可在搜索范围中设置是否参与全源搜索。":src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
+   status.Text=src.Site!=null&&src.Site.LineGroup!=null?src.Site.Name+"   ·   "+(src.Site.LineGroup==FyLabel?"风云替代线路，按片名和年份匹配换源":"多线片库"):Clips(src.Site)?"B 站热门短视频   ·   爱刷替代   ·   三分钟以内，点击直接播放":Replay(src.Site)?ReplayHint(src,data.Count):Lessons(src.Site)?(src.Url==GuideRoot?GuideHint:LessonHint):IsDiscovery(src.Site)?(data.Count==0?"此分类没有更多影片":ShelfHint):src.Room==LiveGzLabel?GzHint(src,data.Count):src.Room==BallLabel?BallHint(src.RoomGroup,data.Count):InRooms?(data.Count==0?"未找到直播间，试试其他分类或关键词。":src.RoomSearch?"单击进入直播间   ·   右上角搜索主播   ·   Esc 返回":"单击进入直播间   ·   右上角筛选本页主播或标题"):OnCatalog?(data.Count==0?sub!=null?"当前没有更多结果，请更换关键词或返回。":src.Site.Name+" 暂无推荐，可在右上角搜索片名。":CatalogHint(src.Site)):OnLib?(data.Count==0?"立播没有找到更多内容。":"立播   ·   点击片名选集，点「立播官网」查看网盘入口。"):InRabbit?"兔小贝   ·   单击播放，按当前列表连播。可在搜索范围中设置是否参与全源搜索。":src.Category=="pg"?"哔哩哔哩官方片库   ·   点击选集，部分节目需要会员或有地区限制。":src.Category=="bv"?"B 站分类   ·   点击查看对应的 B 站视频。":data.Count==0?"暂无内容，请换一个来源或返回上一页。":"单击播放   ·   空格暂停   ·   F 全屏   ·   Esc 返回";Filter();
   }catch(Exception ex){if(version==id){loading=false;status.Text="列表加载失败。"+ex.Message;Filter();}}
  }
  async void Play(Entry e){

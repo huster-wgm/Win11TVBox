@@ -182,7 +182,14 @@ partial class TV {
     }
     menu.IsOpen=true;
    };
-   strip.Children.Add(route);return;
+   strip.Children.Add(route);
+   var libEntry=list.FirstOrDefault(x=>x.LibDiskPage!=null);
+   if(libEntry!=null){
+    var disks=new Button{Content="立播网盘",ToolTip="在主窗口查看立播官网的网盘选项",Margin=new Thickness(8,0,0,0)};
+    disks.Click+=async(s,e)=>await OpenSharePreview(libEntry);
+    strip.Children.Add(disks);
+   }
+   return;
   }
   if(parent==null&&sub!=null&&sub.Category=="all"&&(hasSeed||hasWoggWeb||cloudSites.Length>0||manualSites.Length>0||hasCz||CanSearchDrive)){
    SearchTabs(strip);return;

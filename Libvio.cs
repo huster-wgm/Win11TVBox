@@ -145,7 +145,10 @@ partial class TV {
      if(!Regex.IsMatch(url,film==null?@"^/detail/\d+\.html$":@"^/w/\d+-\d+-\d+\.html$")||!seen.Add(url))continue;
      entries.Add(new Entry{LastPage=lastPage,Title=name,Label=film==null?"立播":line,Detail=film==null?line:film.Title+"   ·   "+line,LibPath=url,Image=film==null&&pic.StartsWith("https://img.meituan.net/")?pic:null});
     }
-    if(entries.Count==0&&film!=null&&Read(obj,"disks")=="True")throw new Exception("此片目前只有网盘资源，暂无站内播放线路。");
+    if(film!=null&&Read(obj,"disks")=="True"){
+     if(entries.Count==0)throw new Exception("此片只有网盘资源，可点海报上的「立播官网」查看。");
+     foreach(var ep in entries)ep.LibDiskPage=path;
+    }
     if(entries.Count>0||i>9){
      // Prefer the direct BD line while retaining other lines for manual and automatic retries.
      return film==null?entries:entries.OrderBy(x=>x.Label=="BD播放"?0:1).ToList();
@@ -185,6 +188,53 @@ partial class TV {
    }
    throw new Exception("立播没有返回可播放的视频地址，请切换线路。");
   }finally{if(!win.closed)win.Close();}
+ }
+ async Task CheckLibShares(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().First(x=>x.Category=="lib");await WaitShelf();
+  var film=(await Load(new Source{Category="libquery",Url="信号"},1)).First(x=>x.Title=="第二个信号");
+  var tracks=await ReadFilm(film);
+  if(tracks.Any(x=>x.LibDiskPage!=film.LibPath)||tracks.First().Label!="BD播放")throw new IOException("立播详情链接或站内优先级错误");
+  var grouped=new Entry{Title=film.Title,Versions=new[]{new Entry{Title=film.Title},film}};
+  if(grouped.LibWebsitePath!=film.LibPath)throw new IOException("聚合片目丢失立播");
+  var original=list;var oldParent=parent;
+  try{
+   list=new List<Entry>{film};Filter();Adjust();rows.UpdateLayout();await Task.Delay(200);
+   var open=ShareButton(rows.ItemContainerGenerator.ContainerFromIndex(0));
+   if(open==null||!Equals(open.Tag,"libWebsite"))throw new IOException("海报缺少立播入口");
+   open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   for(int i=0;i<120;i++){
+    await Task.Delay(150);
+    if(sharePage!=null&&sharePage.CoreWebView2!=null&&await sharePage.ExecuteScriptAsync("!!document.querySelector('.netdisk-cta')")=="true")break;
+    if(i==119)throw new IOException("立播官网未显示网盘入口 "+Find<TextBlock>("shareStatus").Text);
+   }
+   var page=sharePage;
+   if(Window.GetWindow(page)!=w||!page.CoreWebView2.Profile.IsInPrivateModeEnabled||Find<Button>("shareCopy").IsVisible)
+    throw new IOException("立播详情未在主窗口隐私会话内");
+   const string url="https://pan.quark.cn/s/example";
+   if(OpenLibShare(page,url,false)||OpenLibShare(page,"https://pan.quark.cn.invalid/s/example",true))
+    throw new IOException("误接受自动跨站或非网盘地址");
+   if(!OpenLibShare(page,url,true,core=>{
+    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+    core.WebResourceRequested+=(s,e)=>e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(),200,"OK","Content-Type: text/html");
+   }))throw new IOException("未接受网盘样例");
+   for(int i=0;i<80&&(sharePage==page||sharePage==null||sharePage.CoreWebView2==null);i++)await Task.Delay(100);
+   if(shareOrigin!=page||sharePage==null||sharePage==page||Window.GetWindow(sharePage)!=w||
+     previewEntry.ShareLink!=url||!Equals(Find<Button>("shareReturn").Content,"‹  返回立播"))throw new IOException("网盘预览或返回入口错误");
+   ReturnFromShare();
+   if(sharePage!=page||shareOrigin!=null)throw new IOException("未恢复立播官网");
+   ReturnFromShare();
+   if(rows.SelectedItem!=film||sharePage!=null)throw new IOException("未恢复立播海报选择");
+   parent=list;list=tracks;Filter();Adjust();rows.SelectedIndex=rows.Items.Count-1;
+   var selected=rows.SelectedItem;
+   if(selected==null)throw new IOException("未选中立播分集");
+   var button=Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Content,"立播网盘"));
+   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(sharePage==null)throw new IOException("立播网盘按钮未打开预览");
+   CloseSharePreview();
+   if(rows.SelectedItem!=selected||list!=tracks)throw new IOException("打开网盘丢失选集位置");
+   Log("PASS 立播真实详情网盘入口、聚合片目、站内优先、模拟分享双层返回和跨站限制，未转存文件");
+  }finally{CloseSharePreview();list=original;parent=oldParent;Filter();}
  }
  async Task CheckLibCache(){
   if(LibShelfKey("/search/-------------.html?wd=测试")!=null||LibShelfKey("/detail/1.html")!=null||
