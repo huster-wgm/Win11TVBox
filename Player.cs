@@ -377,7 +377,7 @@ partial class TV {
     if(plugin){
      clock.Text="正在获取吃瓜信号…";
      room.Url=null;
-     try{room.Url=await GzSignal(room.Id,()=>closed);}
+     try{room.Url=await GzSignal(room,()=>closed);}
      catch(Exception){if(closed||!tv.autoSwitch)throw;}
      if(closed)throw new OperationCanceledException();
      if(room.Url==null&&!tv.autoSwitch)throw new System.IO.IOException("吃瓜暂未提供本场信号");
@@ -391,7 +391,7 @@ partial class TV {
     Tuple<Entry,List<string>> match;
     using(var stop=new System.Threading.CancellationTokenSource(6000)){
      try{
-      match=await ResolveLiveGz(room.Id,()=>closed||!tv.autoSwitch,stop.Token);
+      match=await tv.ResolveLiveGz(room.Id,()=>closed||!tv.autoSwitch,stop.Token);
      }catch(OperationCanceledException){
       if(closed)throw;
       throw new System.IO.IOException(tv.autoSwitch?"同场信号查询超时":"已关闭自动换源");

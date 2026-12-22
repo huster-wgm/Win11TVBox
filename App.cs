@@ -32,9 +32,9 @@ public class Entry {
  public string ChannelCaption{get{return ChannelInfo!=null?ChannelInfo:ChannelSource!=null?ChannelSource+" · "+ChannelGroup:RelayUrl==null?ChannelGroup:ChannelGroup+" · "+Room+" "+Id;}}
  internal D[] BiliFilters;
  internal DateTime MatchStart;
- internal bool Upcoming;
+ internal bool Upcoming,GzTeams;
  public string MatchState{get{return Upcoming?"待开赛":Room=="吃瓜"?"已开赛":"直播中";}}
- public string MatchSeparator{get{return Room=="吃瓜"?"北京时间":"VS";}}
+ public string MatchSeparator{get{return Room=="吃瓜"&&!GzTeams?"北京时间":"VS";}}
  public string HomeTeam{get;set;} public string AwayTeam{get;set;}
  public string ChannelGroup{get;set;} public string Number{get;set;}
  public string Mark{get{

@@ -158,34 +158,99 @@ partial class TV {
   // The public feed wraps its base64 JSON in a six-character prefix and a two-character suffix.
   return BallLinks(Json(Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(6,payload.Length-8)))));
  }
- static async Task<Tuple<Entry,List<string>>> ResolveLiveGz(string id,Func<bool> cancelled,CancellationToken stop){
-  var events=await BallPage(id[0]=='1'?2:3,stop);
-  return await FindLiveGzMatch(id,events,e=>BallStreams(e,stop),()=>stop.IsCancellationRequested||cancelled());
+ // Keep match metadata only. Signal URLs can expire or change between clicks.
+ sealed class GzMatchIndex {
+  public DateTime Until;
+  public readonly Dictionary<string,Entry> Matches=new Dictionary<string,Entry>();
+  public Entry Get(string id){
+   Entry match;
+   return DateTime.UtcNow<Until&&Matches.TryGetValue(id,out match)?match:null;
+  }
+  public int Decorate(IEnumerable<Entry> rows){
+   int changed=0;
+   foreach(var row in rows.Where(x=>x.Room==LiveGzLabel&&!x.Upcoming&&!x.GzTeams&&x.MatchStart!=default(DateTime))){
+    var match=Get(row.Id);
+    if(match==null||String.IsNullOrWhiteSpace(match.HomeTeam)||String.IsNullOrWhiteSpace(match.AwayTeam)||
+       Math.Abs((match.MatchStart-row.MatchStart.AddHours(8)).TotalMinutes)>15)continue;
+    row.ChannelGroup=row.HomeTeam;
+    row.HomeTeam=match.HomeTeam;row.AwayTeam=match.AwayTeam;
+    row.Title=match.HomeTeam+" VS "+match.AwayTeam;
+    row.Detail+="   ·   88 看球同场   "+row.Title;
+    row.GzTeams=true;changed++;
+   }
+   return changed;
+  }
+ }
+ readonly GzMatchIndex[] gzIndex={new GzMatchIndex(),new GzMatchIndex()};
+ async Task<Tuple<Entry,List<string>>> ResolveLiveGz(string id,Func<bool> cancelled,CancellationToken stop){
+  var index=gzIndex[id[0]-'1'];
+  var prior=index.Until;
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  var result=await LookupGz(index,id,()=>BallPage(id[0]=='1'?2:3,stop),e=>BallStreams(e,stop),
+   ()=>stop.IsCancellationRequested||cancelled());
+  if(Environment.GetCommandLineArgs().Contains("--test"))
+   Log("吃瓜同场"+(prior==index.Until?"复用赛程":"更新赛程")+" "+timer.ElapsedMilliseconds+"ms");
+  if(InRooms&&section.Room==LiveGzLabel&&index.Decorate(list)>0)Filter(true);
+  return result;
+ }
+ static async Task<Tuple<Entry,List<string>>> LookupGz(GzMatchIndex index,string id,Func<Task<List<Entry>>> schedule,
+   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled){
+  if(cancelled())throw new OperationCanceledException();
+  var cached=index.Get(id);
+  if(cached!=null){
+   // Recheck the original public marker, including the sport and the entire match number.
+   var refreshed=await FindLiveGzMatch(id,new[]{cached},lookup,cancelled);
+   if(refreshed!=null)return refreshed;
+   index.Matches.Remove(id);
+  }
+  var events=await schedule();
+  return await FindLiveGzMatch(id,events,lookup,cancelled,index);
+ }
+ static string GzMarker(List<string> lines){
+  string found=null;
+  foreach(string line in lines){
+   var uri=new Uri(line);
+   if(uri.IdnHost!="hello.ooo0ooo.top"||uri.Scheme!="https"||!uri.IsDefaultPort)continue;
+   var m=Regex.Match(uri.AbsolutePath,@"\A/live/([1-9][0-9]{5,11})\.m3u8\z");
+   if(!m.Success)continue;
+   if(found!=null&&found!=m.Groups[1].Value)return null;
+   found=m.Groups[1].Value;
+  }
+  return found;
  }
  static async Task<Tuple<Entry,List<string>>> FindLiveGzMatch(string id,IEnumerable<Entry> schedule,
-   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled){
+   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled,GzMatchIndex index=null){
   if(!Regex.IsMatch(id??"",@"\A[12]-[1-9][0-9]{5,11}\z"))return null;
   int sport=id[0]=='1'?2:3;
-  string path="/live/"+id.Substring(2)+".m3u8";
   var candidates=schedule.Where(e=>e.Room==BallLabel&&!e.Upcoming&&MatchSport(e.ChannelGroup)==sport)
    .GroupBy(e=>e.Id).Select(g=>g.First()).Take(40).ToList();
-  var hits=new List<Tuple<Entry,List<string>>>();
+  var found=new Dictionary<string,Entry>();
+  Tuple<Entry,List<string>> hit=null;
   for(int n=0;n<candidates.Count;n+=4){
    if(cancelled())throw new OperationCanceledException();
    var batch=await Task.WhenAll(candidates.Skip(n).Take(4).Select(async match=>{
     try{
      var lines=await lookup(match);
-     if(lines.Any(line=>new Uri(line).IdnHost=="hello.ooo0ooo.top"&&new Uri(line).AbsolutePath==path))
-      return Tuple.Create(match,lines);
+     var number=GzMarker(lines);
+     if(number!=null)return Tuple.Create(id.Substring(0,2)+number,match,lines);
     }catch(OperationCanceledException){throw;}
     catch(Exception){/* No public signal for this match. */}
     return null;
    }));
-   hits.AddRange(batch.Where(x=>x!=null));
-   if(hits.Count>1)return null;
+   foreach(var item in batch.Where(x=>x!=null)){
+    string key=item.Item1;
+    if(found.ContainsKey(key)){found[key]=null;continue;}
+    found.Add(key,item.Item2);
+    if(key==id)hit=Tuple.Create(item.Item2,item.Item3);
+   }
   }
   if(cancelled())throw new OperationCanceledException();
-  return hits.SingleOrDefault();
+  if(index!=null){
+   index.Matches.Clear();
+   foreach(var item in found)if(item.Value!=null)index.Matches.Add(item.Key,item.Value);
+   index.Until=DateTime.UtcNow.AddSeconds(90);
+  }
+  return hit!=null&&found[id]!=null?hit:null;
  }
  static async Task CheckLiveGz(){
   const string input="https://pullgz721.qmuiw.com/live/sd-2-3951446?auth_key=sample";
@@ -230,6 +295,31 @@ partial class TV {
    throw new IOException("同场编号识别错误");
   try{await FindLiveGzMatch(room.Id,events,e=>Task.FromResult(links),()=>true);throw new IOException("取消失败");}
   catch(OperationCanceledException){}
+  var index=new GzMatchIndex();
+  int scans=0;calls=0;
+  Func<Task<List<Entry>>> schedule=()=>{scans++;return Task.FromResult(events.ToList());};
+  Func<Entry,Task<List<string>>> get=e=>{
+   calls++;
+   string url=e==events[0]?marker:marker.Replace("446","447");
+   return Task.FromResult(new List<string>{url+"?v="+calls});
+  };
+  var first=await LookupGz(index,room.Id,schedule,get,()=>false);
+  var next=await LookupGz(index,"2-3951447",schedule,get,()=>false);
+  if(first==null||next==null||next.Item1!=events[1]||!next.Item2.Single().EndsWith("?v=3")||scans!=1||calls!=3)
+   throw new IOException("同场索引未复用或未刷新地址");
+  var now=DateTime.UtcNow;
+  events[0].MatchStart=now.AddHours(8);events[0].HomeTeam="甲";events[0].AwayTeam="乙";
+  var card=new Entry{Room=LiveGzLabel,Id=room.Id,HomeTeam="篮球 · NCAA",MatchStart=now};
+  var other=new Entry{Room=LiveGzLabel,Id=room.Id,MatchStart=now.AddHours(-1)};
+  if(index.Decorate(new[]{card,other})!=1||card.Title!="甲 VS 乙"||card.MatchSeparator!="VS"||other.GzTeams||
+     index.Decorate(new[]{card})!=0)throw new IOException("同场队名或时间过滤异常");
+  var stale=await LookupGz(index,room.Id,schedule,e=>Task.FromResult(new List<string>{marker,marker.Replace("446","447")}),()=>false);
+  if(stale!=null||scans!=2||index.Matches.Count!=0)throw new IOException("冲突信号没有重新查询");
+  await LookupGz(index,room.Id,schedule,get,()=>false);
+  index.Until=DateTime.UtcNow.AddSeconds(-1);
+  await LookupGz(index,room.Id,schedule,get,()=>false);
+  if(scans!=4)throw new IOException("过期同场索引没有刷新");
+  Log("PASS 两场一次赛程查询，第二场单请求刷新信号；过期、冲突、队名及时差过滤");
   Log("PASS 吃瓜同场样本：直播识别、公开 HTTPS、完整编号、项目、待开赛、重复与取消");
  }
  async Task CheckSchedule(){

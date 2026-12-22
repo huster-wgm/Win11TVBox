@@ -137,6 +137,7 @@ partial class TV {
     if(name=="哔哩直播换线"){await CheckNativeRoom(BiliLive,true);continue;}
     if(name=="哔哩直播原生"||name=="赛事原生"||name=="斗鱼原生"){await CheckNativeRoom(name=="赛事原生"?BallLabel:name=="斗鱼原生"?Douyu:BiliLive);continue;}
     if(name=="赛事开播"){await CheckBall(false,true);continue;}
+    if(name=="吃瓜换场"){await CheckGzSwitch();continue;}
     if(name=="吃瓜播放"){await CheckGzPage(true);continue;}
     if(name=="吃瓜赛程"){await CheckGzPage();continue;}
     if(name=="吃瓜同场"){await CheckLiveGz();continue;}

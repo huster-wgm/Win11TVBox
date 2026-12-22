@@ -33,7 +33,7 @@ async function read(key){
      const u=new URL(p.url);
      if(Number(p.parse||0)===0&&Number(p.jx||0)===0&&!u.username&&!u.password&&!u.hash&&
         u.origin==='https://pullgz721.qmuiw.com'&&u.pathname==='/live/sd-'+key&&u.href.length<=4096)
-      return {url:u.href};
+      return {url:u.href,ua:typeof p.header?.['User-Agent']==='string'?p.header['User-Agent'].slice(0,512):''};
     }catch{}
    }
   }

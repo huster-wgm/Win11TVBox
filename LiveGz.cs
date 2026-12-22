@@ -66,11 +66,42 @@ partial class TV {
    rows.Add(new Entry{Room=LiveGzLabel,Id=id,Label="LIVE",MatchStart=start,Upcoming=start>now,Number=time,
     Title=title+"   "+number,HomeTeam=title,AwayTeam=number,ChannelGroup="吃瓜",Detail=time+"   "+title+"   "+number});
   }
+  if(autoSwitch)foreach(var index in gzIndex)index.Decorate(rows);
   return rows.OrderBy(x=>x.Upcoming).ThenBy(x=>Math.Abs((x.MatchStart-now).TotalSeconds)).ToList();
  }
- static async Task<string> GzSignal(string id,Func<bool> cancelled){
-  var url=Read(await GzRequest(id,cancelled),"url");
-  return LiveGzId(url)==id?url:null;
+ static async Task<string> GzSignal(Entry entry,Func<bool> cancelled){
+  var result=await GzRequest(entry.Id,cancelled);
+  string url=Read(result,"url");
+  var headers=new PlaybackHeaders();
+  headers.Set("User-Agent",Read(result,"ua"));
+  entry.UA=headers.Agent;
+  return LiveGzId(url)==entry.Id?url:null;
+ }
+ async Task CheckGzSwitch(){
+  ChangeTab(false);
+  var src=sources.Single(x=>x.Room==LiveGzLabel);
+  nav.SelectedItem=src;
+  Find<System.Windows.Controls.StackPanel>("shortcuts").Children.OfType<System.Windows.Controls.Button>()
+   .Single(x=>Equals(x.Content,gzTabs[1])).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+  await WaitShelf();
+  var index=gzIndex[1];
+  index.Until=DateTime.MinValue;
+  var games=list.Where(e=>!e.Upcoming&&e.Detail.Contains("· NBA")).ToList();
+  if(games.Count<2)throw new IOException("需要两场同期 NBA 赛事进行换场验证");
+  var saved=autoSwitch;
+  try{
+   autoSwitch=true;
+   await Watch(games[0],true);
+   var next=games.Skip(1).First(e=>e.GzTeams&&index.Get(e.Id)!=null);
+   var until=index.Until;
+   query.Text=next.HomeTeam;
+   Filter();
+   if(!rows.Items.Contains(next)||!liveQueue.Contains(next)||activeDeck!=null)throw new IOException("按队名筛选失败");
+   var timer=Stopwatch.StartNew();
+   await Watch(next,true);
+   if(index.Until!=until||activeDeck!=null||!rows.Items.Contains(next))throw new IOException("换场重查赛程或返回异常");
+   Log("PASS 按队名筛选后换场主窗口实播、返回并复用赛程。含连续画面检查 "+timer.ElapsedMilliseconds+"ms");
+  }finally{autoSwitch=saved;query.Clear();}
  }
  async Task CheckGzPage(bool playback=false){
   ChangeTab(false);
@@ -91,13 +122,13 @@ partial class TV {
    }
    if(i==2)continue;
    if(playback){
-    var live=list.Where(e=>!e.Upcoming).OrderByDescending(e=>e.HomeTeam.EndsWith("· NBA")).ThenByDescending(e=>e.HomeTeam.EndsWith("· NCAA")).FirstOrDefault();
+    var live=list.Where(e=>!e.Upcoming).OrderByDescending(e=>e.Detail.Contains("· NBA")).ThenByDescending(e=>e.Detail.Contains("· NCAA")).FirstOrDefault();
     if(live==null)continue;
     try{
      var deck=new Deck(this,live,true);
      try{
       await deck.Start(true);
-      Log("PASS 吃瓜赛事入口主窗口出画，实际来源 "+deck.Actual);
+      Log("PASS 吃瓜赛事入口主窗口出画，实际来源 "+deck.Actual+"，已核对队名 "+list.Count(x=>x.GzTeams)+" 场");
      }finally{deck.Close();}
      return;
     }catch(Exception ex){
@@ -107,11 +138,11 @@ partial class TV {
     continue;
    }
    foreach(var entry in list.Where(e=>!e.Upcoming).Take(3)){
-    string link=await GzSignal(entry.Id,()=>false);
+    string link=await GzSignal(entry,()=>false);
     if(link==null)continue;
     Log("PASS 吃瓜原插件返回同项目、同编号的直播地址");
     try{
-     var manifest=await Get(link,desktop);
+     var manifest=await Get(link,entry.UA??desktop);
      if(HlsManifest(manifest))await Watch(entry,true);
      else Log("吃瓜原站未返回 HLS 清单");
     }catch(Exception ex){Log("吃瓜原站试播失败 "+ex.GetType().Name);}
