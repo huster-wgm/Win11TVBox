@@ -82,7 +82,7 @@ partial class TV {
      !child.IsDefaultPort||child.Fragment!=""||!Hls(child.AbsoluteUri))return url;
   return child.AbsoluteUri;
  }
- sealed class GimyTrack {public string Url;public byte[] Playlist;}
+ sealed class VodTrack {public string Url;public byte[] Playlist;}
  static async Task<byte[]> ReadVodPlaylist(string url,string referer,CancellationToken stop,string agent=desktop){
   using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
    if(agent!=null&&!req.Headers.UserAgent.TryParseAdd(agent))return null;
@@ -100,7 +100,7 @@ partial class TV {
    !text.Contains("#EXT-X-STREAM-INF:")&&!text.Contains("#EXT-X-KEY:")&&!text.Contains("#EXT-X-SESSION-KEY:");
  }
  // Only follow the site's numeric player frames and publicly declared HTTPS playlists.
- static async Task<GimyTrack> GimyLine(string frame,CancellationToken stop,bool test){
+ static async Task<VodTrack> GimyLine(string frame,CancellationToken stop,bool test){
   string host="gimytw.cc";
   for(int attempt=0;attempt<2&&!stop.IsCancellationRequested;attempt++){
    using(var timer=CancellationTokenSource.CreateLinkedTokenSource(stop)){
@@ -120,7 +120,7 @@ partial class TV {
       catch(System.Net.Http.HttpRequestException){bytes=null;}
       catch(OperationCanceledException){if(stop.IsCancellationRequested)return null;bytes=null;}
      }
-     return new GimyTrack{Url=resolved,Playlist=bytes!=null&&CompleteVodPlaylist(bytes)?bytes:null};
+     return new VodTrack{Url=resolved,Playlist=bytes!=null&&CompleteVodPlaylist(bytes)?bytes:null};
     }catch(IOException){return null;}
     catch(System.Net.Http.HttpRequestException ex){
      var status=Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;
@@ -140,7 +140,7 @@ partial class TV {
    try{
     var html=await GimyText(ep.PlayId,limit.Token);
     var frames=new Queue<string>(Regex.Matches(html,@"(?:src|href)=""(/_watch/[0-9]{1,12})""").Cast<Match>().Select(x=>x.Groups[1].Value).Distinct().Take(12));
-    var running=new List<Task<GimyTrack>>();
+    var running=new List<Task<VodTrack>>();
     var tried=new HashSet<string>();
     while(frames.Count>0||running.Count>0){
      if(cancelled())throw new OperationCanceledException();

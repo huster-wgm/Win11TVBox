@@ -144,7 +144,7 @@ partial class TV {
      using(var deadline=new CancellationTokenSource(4000))
       await PrimeRoute(start,list.ToArray(),standby,deadline.Token,async (entry,token)=>{
        byte[] data;
-       try{data=await ReadManifest(entry,token);}
+       try{data=await standby.Probe(entry,token);}
        catch(Exception ex){Log("清单失败 "+entry.Site.Name+" "+ex.GetType().Name+" "+timer.ElapsedMilliseconds+"ms");throw;}
        Log("预检响应 "+entry.Site.Name+" "+data.Length+" 字节 "+HlsManifest(data));
        return data;
@@ -155,7 +155,7 @@ partial class TV {
      Log("PASS 标准片库 "+start.Site.Name+" -> "+choice.Site.Name+" 同集预检 "+timer.ElapsedMilliseconds+"ms 完整队列 "+standby.Pool.Length);
      var deck=new Deck(this,start,true);
      try{
-      await deck.Start(true,true,true);
+      await deck.Start(true,true,true,prepared:standby);
       if(deck.Actual!=choice.Site.Name)throw new IOException("没有切换到备用源");
       Log("PASS 模拟首线中断，"+film.Versions[0].Site.Name+" -> "+deck.Actual+" 第 2 集主窗口实播");
      }finally{deck.Close();}

@@ -444,6 +444,28 @@ partial class TV {
  sealed class WarmRoute {
   public Entry Selected;
   public Entry[] Pool;
+  // Owned by one playback attempt. Never store signed playlists on catalogue rows.
+  readonly Dictionary<string,Tuple<DateTime,VodTrack>> playlists=new Dictionary<string,Tuple<DateTime,VodTrack>>();
+  public Task<byte[]> Probe(Entry ep,CancellationToken stop){return ReadManifest(ep,stop,this);}
+  public void Remember(string key,string url,Uri response,byte[] bytes){
+   if(response==null||response.AbsoluteUri!=new Uri(url).AbsoluteUri||!ExtraEndpoint(url))return;
+   bool complete=CompleteVodPlaylist(bytes);
+   var child=complete?url:SingleHlsVariant(url,bytes);
+   if(!complete&&(child==null||child==url||!ExtraEndpoint(child)))return;
+   lock(playlists){
+    if(playlists.Count>=4)playlists.Remove(playlists.OrderBy(p=>p.Value.Item1).First().Key);
+    playlists[key]=Tuple.Create(DateTime.UtcNow.AddSeconds(12),new VodTrack{Url=child,Playlist=complete?bytes:null});
+   }
+  }
+  public VodTrack Take(string url,string agent,string referer){
+   string key=HlsKey(url,agent,referer);
+   lock(playlists){
+    Tuple<DateTime,VodTrack> item;
+    if(!playlists.TryGetValue(key,out item))return null;
+    playlists.Remove(key);
+    return item.Item1>DateTime.UtcNow?item.Item2:null;
+   }
+  }
  }
  static bool NativeHls(Entry ep){
   return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
@@ -468,17 +490,22 @@ partial class TV {
  static readonly System.Net.Http.HttpClient feedProbe=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{
   AllowAutoRedirect=false,UseProxy=false,UseCookies=false,AutomaticDecompression=System.Net.DecompressionMethods.GZip|System.Net.DecompressionMethods.Deflate
  }){MaxResponseContentBufferSize=1024*1024};
- static async Task<byte[]> ReadManifest(Entry ep,CancellationToken stop){
-  if(NativeHls(ep))return await Get(ep.PlayId,ep.UA??mobile,stop,ep.Referer);
+ static async Task<byte[]> ReadManifest(Entry ep,CancellationToken stop,WarmRoute batch){
+  bool native=NativeHls(ep);
+  if(native&&(ep.UA!=null||ep.Referer!=null))return await Get(ep.PlayId,ep.UA??mobile,stop,ep.Referer);
   var headers=new PlaybackHeaders();
-  var path=FeedHls(ep,headers);
-  if(path==null||!ExtraEndpoint(path))return new byte[0];
+  var path=native?ep.PlayId:FeedHls(ep,headers);
+  if(path==null||!native&&!ExtraEndpoint(path))return new byte[0];
+  string key=HlsKey(path,headers.Agent,headers.Referer);
   using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,path)){
    if(!req.Headers.UserAgent.TryParseAdd(headers.Agent??mobile))return new byte[0];
    if(headers.Referer!=null)req.Headers.Referrer=new Uri(headers.Referer);
-   using(var response=await feedProbe.SendAsync(req,stop)){
+   using(var response=await (native?http:feedProbe).SendAsync(req,stop)){
     if(!response.IsSuccessStatusCode)return new byte[0];
-    return await response.Content.ReadAsByteArrayAsync();
+    var bytes=await response.Content.ReadAsByteArrayAsync();
+    if(!stop.IsCancellationRequested&&(int)response.StatusCode==200)
+     batch.Remember(key,path,response.RequestMessage.RequestUri,bytes);
+    return bytes;
    }
   }
  }
@@ -619,7 +646,7 @@ partial class TV {
    var minimum=Task.Delay(4500,stop);
    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
     limit.CancelAfter(4000);
-    await PrimeRoute(ep,pool,ready,limit.Token,ReadManifest);
+    await PrimeRoute(ep,pool,ready,limit.Token,ready.Probe);
    }
    if(ready.Selected!=null){await minimum;return;}
   }catch(Exception){}
@@ -708,9 +735,10 @@ partial class TV {
    var alternate=await AlternateStation(first,choose,cancel);
    if(alternate!=null)return alternate;
   }else{
+   var batch=ready??new WarmRoute();
    var nearby=local.Where(e=>e!=first&&MatchEpisode(first,e)).ToArray();
    if(nearby.Length>4&&nearby.All(ProbeHls)){
-    var pick=await FindManifest(first,nearby,new HashSet<string>(tried),ReadManifest,CancellationToken.None,cancel);
+    var pick=await FindManifest(first,nearby,new HashSet<string>(tried),batch.Probe,CancellationToken.None,cancel);
     if(pick!=null&&await attempt(pick)){changeQueue(local);return pick;}
    }
    foreach(var alt in nearby.Take(4)){
@@ -718,7 +746,7 @@ partial class TV {
    }
    status.Text="正在并行查找同名分集…";
    var jobs=AlternativeJobs(first,first.Series,parent!=null?versions:null,cancel);
-   var winner=await ProbeEpisodes(first,jobs,ReadManifest,attempt,cancel,tried);
+   var winner=await ProbeEpisodes(first,jobs,batch.Probe,attempt,cancel,tried);
    if(winner!=null){changeQueue(winner.Pool);return winner.Selected;}
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
@@ -1139,6 +1167,22 @@ partial class TV {
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}
  }
  async Task CheckWarmPlayback(){
+  const string path="https://media.example.org/main.m3u8?id=1",referrer="https://example.org/";
+  var direct=new Uri(path);
+  var fixture=new WarmRoute();
+  var bytes=System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\npart.ts\n#EXT-X-ENDLIST\n");
+  var key=HlsKey(path,desktop,referrer);
+  fixture.Remember(key,path,direct,bytes);
+  if(fixture.Take(path,mobile,referrer)!=null||fixture.Take(path,desktop,null)!=null||
+     fixture.Take(path+"2",desktop,referrer)!=null||fixture.Take(path,desktop,referrer).Playlist!=bytes||
+     fixture.Take(path,desktop,referrer)!=null)throw new Exception("预检清单未按请求隔离或重复复用");
+  fixture.Remember(key,path,new Uri(direct,"redirect.m3u8"),bytes);
+  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:4,\npart.ts\n"));
+  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nhttps://other.example.org/v.m3u8\n"));
+  if(fixture.Take(path,desktop,referrer)!=null)throw new Exception("误用跳转、滚动或跨站预检清单");
+  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nv.m3u8\n"));
+  if(fixture.Take(path,desktop,referrer).Url!="https://media.example.org/v.m3u8")throw new Exception("预检子清单定位错误");
+  Log("PASS 预检清单一次性复用、查询参数和请求头隔离、滚动清单、跳转及跨站限制");
   var saved=list;var oldParent=parent;var oldVersions=versions;
   try{
    var from=Providers("仙逆",false).First(s=>s.Name=="热播");
@@ -1173,7 +1217,7 @@ partial class TV {
      if(e!=standby.Selected||!MatchEpisode(first,e)||!standby.Pool.Contains(e))throw new Exception("未选择已预检的同集");
      list=standby.Pool.ToList();
      var deck=new Deck(this,e,true);
-     try{await deck.Start(true);}finally{deck.Close();}
+     try{await deck.Start(true,prepared:standby);if(!HasMpv)deck.AssertFrames();}finally{deck.Close();}
     },()=>failedCheck,true,q=>pool=q,standby);
     if(active!=standby.Selected||pool!=standby.Pool||timer.ElapsedMilliseconds<7950)throw new Exception("预检队列发生变化");
     Log("PASS 模拟首选超时，热播真实同集主窗口实播 "+active.Label);

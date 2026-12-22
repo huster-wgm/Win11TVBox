@@ -314,7 +314,7 @@ partial class TV {
   async Task ProbeStall(ProgressWatch state,Entry first){
    state.Standby=new WarmRoute();
    state.Probe=new System.Threading.CancellationTokenSource(4000);
-   try{await tv.PrimeRoute(first,pool,state.Standby,state.Probe.Token,ReadManifest);}
+   try{await tv.PrimeRoute(first,pool,state.Standby,state.Probe.Token,state.Standby.Probe);}
    catch(Exception){/* A failed preflight leaves the regular recovery path available. */}
   }
   WarmRoute SampleStandby(ProgressWatch state,long elapsed,double position,out bool due){
@@ -488,6 +488,7 @@ partial class TV {
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
     var standby=recovering?prepared:tv.autoSwitch&&(!test||verifySwitch)&&ProbeHls(initial)?new WarmRoute():null;
+    var batch=standby??prepared??new WarmRoute();
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
      var previousGimy=recovering&&e==initial&&Gimy(e.Site)?lastGimy:null;
@@ -502,14 +503,14 @@ partial class TV {
       },previousGimy);
       else if(Pd(e.Site))await PlayPd(e);
       else if(t4)await PlayT4(e,recovering&&e==initial,restored,e==initial&&!recovering?(bool?)null:initial.FeedSound);
-      else if(e.Room==null)await LoadTrack(e,null,null,e==initial?standby:null);
+      else if(e.Room==null)await LoadTrack(e,null,null,e==initial?standby:null,batch:batch);
       else await PlayRoom(e,recovering);
      }catch(Exception err){
       if(restored!=null&&restored())throw new OperationCanceledException();
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,batch,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
     if(closed)return;
     Actual=active.Room==LiveGzLabel&&lastRoomStream!=active.Url?BallLabel+" · 吃瓜同场":Origin(active);
     if(active!=initial){
@@ -703,7 +704,7 @@ partial class TV {
     throw;
    }
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] vodPlaylist=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] vodPlaylist=null,WarmRoute batch=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;
    var album=Listening(ep.Site)&&playingAlbum!=null&&playingAlbum==ep.PlayId&&playingChapter!=ep.ListenNumber?bookPlayer:null;
    Stop(album!=null);
@@ -787,7 +788,12 @@ partial class TV {
    }
    var target=url;
    var fallbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
-   if(NativeHls(ep)&&String.IsNullOrEmpty(agent)&&String.IsNullOrEmpty(referer)&&
+   var checkedTrack=batch!=null&&!HasMpv&&ProbeHls(ep)&&Hls(url)?batch.Take(url,agent,referer):null;
+   if(checkedTrack!=null){
+    target=checkedTrack.Url;vodPlaylist=checkedTrack.Playlist;
+    if(test)Log("复用同集预检 "+Origin(ep)+(vodPlaylist==null?" 单画质地址":" 完整清单"));
+   }
+   else if(NativeHls(ep)&&String.IsNullOrEmpty(agent)&&String.IsNullOrEmpty(referer)&&
       (ep.Site.Key=="糯米"||ep.Site.Key=="热播"&&ep.Label=="lz")){
     target=await PlaylistTarget(url);
     if(closed||generation!=run)return;
@@ -829,11 +835,11 @@ partial class TV {
       bool directMp4=DirectMp4(ep,option,target,agent,referer);
       bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
       bool replayHls=ReplayHls(ep,target,agent,referer);
-      bool feedHls=!verifiedGateway&&HeaderFeed(ep,option,target,agent,referer);
+      bool feedHls=!verifiedGateway&&HeaderFeed(ep,option,checkedTrack==null?target:url,agent,referer);
       bool readPlaylist=replayHls||feedHls&&option!=null&&ExtraEndpoint(target);
       bool customHls=verifiedGateway&&CanShareHlsHeaders(target,agent,referer)||HeaderStation(ep,target,agent,referer)||feedHls||replayHls||
        Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
-      bool adaptive=customHls||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
+      bool adaptive=customHls||vodPlaylist!=null&&TryFrames(ep,target,agent,referer)||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
        new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
       var audioUri=audioOnly&&!live&&(ep.DirectInput&&target==ep.Url&&agent==null&&referer==null||
        ep.FeedSound&&AudioUrl(target)&&FeedRequest(ep,option,target,agent,referer))?new Uri(target):null;
