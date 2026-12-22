@@ -44,7 +44,7 @@ partial class TV {
   if(provider.Category=="mounted")driveFolder=driveRoot;
   if(provider.Site!=null&&provider.Site.LineGroup!=null)sections.Add(provider);
   else if(provider.Category!=null)sections=sources.Where(x=>x.Category!=null&&x.Name==provider.Name).ToList();
-  ShowList(1);
+  ShowList(1,ballLanding:provider.Room==BallLabel);
  }
  void SelectSection(Source choice){
   if(!sections.Contains(choice))return;

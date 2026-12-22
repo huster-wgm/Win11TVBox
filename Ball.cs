@@ -71,6 +71,13 @@ partial class TV {
    throw;
   }
  }
+ static List<Entry> UpcomingOnEntry(Source src,string html,DateTime now){
+  var week=BallSchedule(html,5,now);
+  if(week.Count==0)return week;
+  var day=week.TakeWhile(x=>x.MatchStart<=now.AddDays(1)).ToList();
+  src.RoomGroup=day.Count>0?4:5;
+  return day.Count>0?day:week;
+ }
  static List<Entry> BallSchedule(string html,int group,DateTime now){
   var rows=new List<Entry>();var seen=new HashSet<string>();
   string day="";
@@ -401,8 +408,15 @@ partial class TV {
   await BrowseBall(src,read);
   if(calls!=3||src.RefreshSchedule)throw new IOException("手动刷新或异常重试失败");
   Log("PASS 七日赛程边界、并行分类共用请求、手动刷新、过期和错误恢复");
+  var landing=new Source{Room=BallLabel};
+  if(UpcomingOnEntry(landing,sample,now.AddDays(-8)).Any()||landing.RoomGroup!=0||
+     UpcomingOnEntry(landing,sample,now.AddDays(-6)).Count!=2||landing.RoomGroup!=5||
+     UpcomingOnEntry(landing,sample,now.AddDays(-1)).Single().Id!="101"||landing.RoomGroup!=4)
+   throw new IOException("赛程首页时间范围错误");
   ChangeTab(false);nav.SelectedItem=sources.Single(x=>x.Room==BallLabel);
   for(int i=0;i<160&&loading;i++)await Task.Delay(100);
+  if(loading||list.Count==0||list.Any(x=>x.Upcoming!=(section.RoomGroup>=4)))throw new IOException("赛程首页分类不匹配");
+  Log("PASS 赛事首页 "+ballTabs[section.RoomGroup]+" "+list.Count+" 场");
   foreach(int group in new[]{4,5,2,3}){
    Find<System.Windows.Controls.StackPanel>("shortcuts").Children.OfType<System.Windows.Controls.Button>()
     .Single(x=>Equals(x.Content,ballTabs[group])).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -442,6 +456,7 @@ partial class TV {
   ChangeTab(false);
   nav.SelectedItem=sources.Single(x=>x.Room==BallLabel);
   await WaitRoomList();
+  if(list.All(e=>e.Upcoming))throw new IOException("当前暂无直播，已显示待开赛场次，未验证实播");
   Log("赛事 "+list.Count+" "+String.Join(",",list.Take(6).Select(x=>x.Title)));
   query.Text=list[0].HomeTeam;
   Filter();

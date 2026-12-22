@@ -95,8 +95,11 @@ async function probe(s){
  if(Number(s.type)===3){
   if(s.key==='爱刷'&&/^csp_Sssp(Guard)?$/.test(s.api))
    return checkClient('热门短视频','公开替代 · B 站短视频','翻页、筛选、主窗口播放和连播通过，未验证爱刷原站');
-  if(s.key==='九五'&&/^csp_K9580(Guard)?$/.test(s.api))
-   return checkClient('体育直播','公开替代 · 88 看球','赛程、筛选及主窗口实播通过，未验证九五原站');
+  if(s.key==='九五'&&/^csp_K9580(Guard)?$/.test(s.api)){
+   const schedule=await checkClient('赛事日程','公开替代 · 88 看球','赛程分类、时间范围及待开赛保护通过');
+   const playback=await checkClient('体育直播','当前赛事','筛选及主窗口实播通过');
+   return schedule+' · '+playback+' · 未验证九五原站';
+  }
   if(s.key==='玩偶'&&/^csp_WoGG(Guard)?$/.test(s.api)){
    if(!Number(s.searchable))return '已关闭搜索';
    if(!only.length)return '手动网页入口 · 单独指定玩偶时检查公开网页';

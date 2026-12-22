@@ -329,7 +329,7 @@ partial class TV {
     (live||length>position+3)&&CanRecover(),live);
   }
   async Task ProbeStall(ProgressWatch state,Entry first){
-   state.Standby=new WarmRoute();
+   state.Standby=new WarmRoute{Trace=testingDeck};
    state.Probe=new System.Threading.CancellationTokenSource(4000);
    try{await tv.PrimeRoute(first,pool,state.Standby,state.Probe.Token,state.Standby.Probe);}
    catch(Exception){/* A failed preflight leaves the regular recovery path available. */}
@@ -500,7 +500,7 @@ partial class TV {
    if(closed||changing)return;
    changing=true;
    try{
-    if(!recovering){recoveries=0;lastGimy=null;biliHost=null;biliHosts.Clear();t4Owner=null;t4Tracks=null;}
+    if(!recovering){recoveries=0;lastGimy=null;biliHost=null;biliHosts.Clear();biliLinks=null;biliPart=null;t4Owner=null;t4Tracks=null;}
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
@@ -933,7 +933,7 @@ partial class TV {
       if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(flv||mp4||adaptive||TryFrames(ep,target,agent,referer)))){
        int nativeLimit=adaptive&&(live||Gimy(ep.Site)||readPlaylist)?8500:5500;
-       bool nativeVod=!live&&!audioOnly&&!customHls&&NativeHls(ep)&&Hls(target);
+       bool nativeVod=!live&&!audioOnly&&!customHls&&Hls(target)&&(NativeHls(ep)||StandardFeed(ep.Site)&&ProbeHls(ep));
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
@@ -1234,6 +1234,7 @@ partial class TV {
    ToggleComments();
    var previousRequest=pendingComments;
    await Switch(1);
+   if(biliPart!=queue[1]||HasBiliBackup(queue[0]))throw new Exception("切集后仍保留上一集备线");
    if(commentId!=queue[1].Cid||previousRequest!=null&&previousRequest==pendingComments)throw new Exception("切集后仍使用上一集弹幕");
    Log("PASS 切集后绑定新弹幕 ID");
    await VerifySecondEpisode(before,"B 站");
@@ -1256,6 +1257,7 @@ partial class TV {
   public void Close(bool exiting=false){
    if(closed)return;
    closed=true;generation++;
+   biliLinks=null;biliPart=null;
    if(gzStandby!=null)gzStandby.Dispose();
    if(fullscreen&&!exiting)Toggle();
    motion.Stop();hide.Stop();Stop();
