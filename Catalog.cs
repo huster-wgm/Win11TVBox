@@ -112,6 +112,7 @@ partial class TV {
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="分享直搜"){await CheckSeedPosts(true);continue;}
     if(name=="聚剧联搜"){await CheckSeedCombined();continue;}
+    if(name=="聚剧片名"){await CheckSeedTitle();continue;}
     if(name=="聚剧浏览"){await CheckSeedShelf();continue;}
     if(name=="网盘找片"||name=="聚剧频道"){await CheckSeedPosts();continue;}
     if(name=="玩偶换源"||name=="聚剧换源"||name=="玩偶在线换源"||name=="聚剧在线换源"){

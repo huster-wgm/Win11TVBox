@@ -64,6 +64,9 @@ public class Entry {
  internal string SeedQuery;
  internal bool WoggWeb;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
+ internal string SeedTitle;
+ public Visibility SeedFindVisibility{get{return SeedTitle==null?Visibility.Collapsed:Visibility.Visible;}}
+ public string SeedFindTip{get{return "使用「"+SeedTitle+"」检索点播源，不打开网盘";}}
  internal string LocalFile,FolderPath;
  public bool Single;
  public Catalog Site; public string FilmId,TypeId,PlayId,LibPath,Url,Id,UA,Keyword,Season,BV,EP,Cid,Part; public string ActionText{get{return Site!=null&&Site.Key=="1ting"?(FilmId!=null?"查看曲目  ›":"▶  试听"):Site!=null&&Site.Key=="mdd-preview"?(FilmId!=null?"试看选集  ›":"▶  试看"):FolderPath!=null?"打开  ›":Site!=null&&Site.Key==TV.DiscoveryKey?"全源搜索  ›":ShareLink!=null?"复制链接":Site!=null&&Site.Cloud&&FilmId!=null?"查看资源":FilmId!=null?"选集  ›":TypeId!=null||Keyword!=null?"浏览  ›":(LibPath!=null&&LibPath.StartsWith("/detail/"))||Season!=null||(BV!=null&&Cid==null)?"选集  ›":"▶  播放";}}

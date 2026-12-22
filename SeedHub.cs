@@ -43,7 +43,8 @@ partial class TV {
     List<Entry> links;
     if(!groups.TryGetValue(title,out links)){
      groups.Add(title,links=new List<Entry>());
-     result.Add(new Entry{Site=seedCatalog,Title=title,FilmId=title,Label="聚剧",Year=YearOf(title)});
+     result.Add(new Entry{Site=seedCatalog,Title=title,FilmId=title,Label="聚剧",Year=YearOf(title),
+      SeedTitle=SeedVodTitle(title,browse?null:keyword)});
     }
     var host=new Uri(link).Host;
     string label=host=="pan.xunlei.com"?"迅雷":host=="pan.baidu.com"?"百度":host=="pan.quark.cn"?"夸克":host.EndsWith(".uc.cn")?"UC":"阿里";
@@ -150,6 +151,43 @@ partial class TV {
   Back();await WaitShelf();
   if(!InSeedShelf||list!=before)throw new IOException("检索返回未恢复分类");
   Log("PASS 聚剧五个分类、分享、同名检索切换及两级返回、频道内检索");
+ }
+ async Task CheckSeedTitle(){
+  if(SeedVodTitle("仙逆 年番3 (2026)","仙逆")!="仙逆"||SeedVodTitle("仙逆 年番3 (2026)","年番3")!="仙逆 年番3"||
+     SeedVodTitle("唐砖（2018）","唐")!="唐砖"||SeedVodTitle("唐砖 (2018)","2018")!="2018"||
+     SeedVodTitle("大唐 第三季 (2023)","唐")!="大唐 第三季"||
+     SeedVodTitle("唐砖 提取码 abcd","唐")!=null||SeedVodTitle("唐砖 https://pan.example.org/s/test","唐")!=null||
+     SeedVodTitle("唐砖","https://example.org")!=null)throw new IOException("选中片名或分享参数过滤错误");
+  ChangeTab(true);
+  var original=sub=new Source{Category="all",Section=SeedPosts,Name="唐",Url="唐"};
+  parent=null;ShowList(1);await WaitShelf();
+  var results=list;
+  var film=results.First(x=>x.Site==seedCatalog&&x.Title.StartsWith("唐砖 ")&&x.PanShares.Length>0);
+  rows.ScrollIntoView(film);rows.UpdateLayout();
+  var button=ShareButton(rows.ItemContainerGenerator.ContainerFromItem(film));
+  if(button==null||!Equals(button.Tag,"seedFind"))throw new IOException("缺少频道片目搜点播按钮");
+  bool more=Find<Button>("next").IsEnabled;
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sub.Url!="唐砖"||sub.Section!=null||parent!=null||sharePage!=null)throw new IOException("频道直搜未生效");
+  Back();
+  if(list!=results||sub!=original||rows.SelectedItem!=film||Find<Button>("next").IsEnabled!=more)
+   throw new IOException("频道直搜未恢复原列表或翻页");
+  await OpenShare(film,playing,version);
+  var links=list;
+  var entry=links.First();
+  if(ShareSearchTerm(entry)!="唐砖")throw new IOException("未使用频道选中的片名");
+  rows.SelectedItem=entry;
+  Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(b=>Equals(b.Content,"搜索同名影视"))
+   .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sub.Url!="唐砖"||sub.Section!=null||parent!=null)throw new IOException("未使用选中片名切换点播");
+  for(int n=0;n<160&&sub.Searching;n++)await Task.Delay(100);
+  if(!list.SelectMany(x=>x.Versions??new[]{x}).Any(x=>x.Title=="唐砖"&&x.Year=="2018"))
+   throw new IOException("未找到对应年份点播片目");
+  Back();
+  if(parent!=results||list!=links||sub!=original||rows.SelectedItem!=entry)throw new IOException("未恢复分享行");
+  Back();
+  if(list!=results||sub!=original||sub.Url!="唐")throw new IOException("未恢复频道短词检索");
+  Log("PASS 聚剧从「唐」选中《唐砖》匹配 2018 年点播，返回原分享行和频道关键词");
  }
  async Task CheckSeedPosts(bool direct=false){
   string config="{\"sites\":[{\"key\":\"seed\",\"api\":\"csp_SeedhubGuard\",\"type\":3,\"name\":\"聚剧\",\"searchable\":1}]}";

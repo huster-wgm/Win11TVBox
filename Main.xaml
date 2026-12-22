@@ -170,6 +170,7 @@
     <Border CornerRadius="5"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border></Grid>
    <StackPanel VerticalAlignment="Center" Grid.Column="1" Margin="16,0"><TextBlock FontSize="15" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/><TextBlock FontSize="12" Margin="0,4,0,0" Foreground="#9EAABA" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"/></StackPanel>
    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+    <Button Tag="seedFind" Content="搜点播" Visibility="{Binding SeedFindVisibility}" Background="#264966" Margin="0,0,14,0" ToolTip="{Binding SeedFindTip}"/>
     <Button Tag="sharePreview" Content="官网预览" Visibility="{Binding PreviewVisibility}" Background="#264966" Margin="0,0,14,0" ToolTip="在主窗口查看网盘分享页，由网盘决定是否支持在线播放"/>
     <TextBlock MinWidth="74" TextAlignment="Right" VerticalAlignment="Center" Foreground="#87C7FF" Text="{Binding ActionText}"/>
    </StackPanel>

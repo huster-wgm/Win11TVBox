@@ -54,20 +54,32 @@ partial class TV {
   try{Clipboard.SetText(entry.ShareLink);message.Text="已复制资源链接。";}
   catch(System.Runtime.InteropServices.ExternalException){message.Text="剪贴板正忙，请重试。";}
  }
+ static bool SafeShareTitle(string term){
+  return !String.IsNullOrWhiteSpace(term)&&term.Length<=100&&!term.Any(Char.IsControl)&&
+   !Regex.IsMatch(term,@"(?i)://|www\.|magnet:|提取码|访问码|密码|口令|(?:^|[?&])(?:pwd|passcode|token)=|(?:pan|drive)\.[a-z0-9.-]+/");
+ }
+ static string SeedVodTitle(string title,string keyword){
+  if(!SafeShareTitle(title)||keyword!=null&&!SafeShareTitle(keyword))return null;
+  string term=Regex.Replace(title,@"\s*[(（](?:19|20)\d{2}[)）]\s*$","").Trim();
+  // The channel splits some continuous shows into yearly posts.
+  string series=Regex.Replace(term,@"\s+年番\s*\d{1,3}$","").Trim();
+  if(keyword==null||Canon(series).Contains(Canon(keyword)))term=series;
+  if(keyword!=null&&!Canon(term).Contains(Canon(keyword)))return keyword;
+  return SafeShareTitle(term)?term:null;
+ }
  string ShareSearchTerm(Entry entry){
   if(entry==null||entry.ShareLink==null||sub==null&&!InSeedShelf)return null;
   if(entry==previewEntry&&shareOrigin!=null)entry=originEntry;
   if(entry.SeedQuery!=null){
    if(sub==null||(entry!=previewEntry&&entry!=originEntry)||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
   }else if(entry.DirectInput||parent==null||!list.Contains(entry)||!CloudResults)return null;
-  string term;
-  if(InSeedShelf){
+  if(entry.Site==seedCatalog&&parent!=null){
    var card=parent.FirstOrDefault(x=>x.Site==seedCatalog&&x.PanShares!=null&&x.PanShares.Contains(entry));
    if(card==null)return null;
-   term=Regex.Replace(card.Title,@"\s*[(（](?:19|20)\d{2}[)）]\s*$","").Trim();
-  }else term=(sub.Url??"").Trim();
-  if(term.Length==0||term.Length>100||Regex.IsMatch(term,@"(?i)://|www\.|magnet:|[\r\n]|提取码|访问码|\?pwd="))return null;
-  return term;
+   return SeedVodTitle(card.Title,InSeedShelf?null:sub.Url);
+  }
+  var term=sub==null?null:(sub.Url??"").Trim();
+  return SafeShareTitle(term)?term:null;
  }
  void ShareVodButton(StackPanel strip){
   var term=ShareSearchTerm(list.FirstOrDefault());
@@ -88,11 +100,14 @@ partial class TV {
   if(fromSeed){
    sub.Section=null;ShowList(1);return;
   }
+  SearchFromShare(selected,term);
+ }
+ void SearchFromShare(Entry selected,string term){
   var scroll=ResultsScroll(rows);
   shelf=new ShelfPosition{Source=section,Search=sub,Items=list,Poster=selected,ShareParent=parent,
    ShareFilter=oldFilter,ShareHeading=Find<TextBlock>("heading").Text,ShareStatus=status.Text,
    ShareNext=Find<Button>("next").IsEnabled,Page=page,Filter=query.Text,Offset=scroll==null?0:scroll.VerticalOffset,
-   Prior=shelf!=null&&shelf.ShareParent!=null?shelf.Prior:shelf};
+   Prior=shelf!=null&&shelf.ShareStatus!=null?shelf.Prior:shelf};
   parent=null;versions=null;sub=new Source{Category="all",Name=term,Url=term};
   ShowList(1);
  }
@@ -189,6 +204,13 @@ partial class TV {
   Find<Button>("shareMute").Click+=async(s,e)=>await ShareVideo(3);
   rows.AddHandler(Button.ClickEvent,new RoutedEventHandler(async (s,e)=>{
    var button=e.OriginalSource as Button;
+   if(button!=null&&Equals(button.Tag,"seedFind")){
+    e.Handled=true;
+    var card=button.DataContext as Entry;
+    if(card!=null&&card.Site==seedCatalog&&card.SeedTitle!=null&&CloudResults&&parent==null&&list.Contains(card)&&sharePage==null)
+     SearchFromShare(card,card.SeedTitle);
+    return;
+   }
    if(button==null||!Equals(button.Tag,"sharePreview")&&!Equals(button.Tag,"czWebsite"))return;
    e.Handled=true;
    await OpenSharePreview(button.DataContext as Entry);
@@ -246,7 +268,7 @@ partial class TV {
  static Button ShareButton(DependencyObject root){
   if(root==null)return null;
   var button=root as Button;
-  if(button!=null&&(Equals(button.Tag,"sharePreview")||Equals(button.Tag,"czWebsite"))&&button.IsVisible)return button;
+  if(button!=null&&(Equals(button.Tag,"sharePreview")||Equals(button.Tag,"czWebsite")||Equals(button.Tag,"seedFind"))&&button.IsVisible)return button;
   for(int n=0;n<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);n++){
    var child=ShareButton(System.Windows.Media.VisualTreeHelper.GetChild(root,n));if(child!=null)return child;
   }
