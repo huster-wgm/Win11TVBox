@@ -6,6 +6,8 @@ using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
 
 partial class TV {
  const string NmMapFile="nuomi-titles-v1.tsv";
@@ -17,7 +19,7 @@ partial class TV {
   if(!Regex.IsMatch(id,@"\A[0-9]{1,12}\z")||String.IsNullOrWhiteSpace(name)||name.Length>200||
      Regex.IsMatch(name,@"[\x00-\x1f<>]|://")||!Regex.IsMatch(genre,@"\A[\u4e00-\u9fff]{1,12}\z"))return null;
   year=YearOf(year);
-  return new Entry{Site=site,FilmId=id,Title=name.Trim(),Label=site.Name,Year=year,LastPage=1,
+  return new Entry{Site=site,FilmId=id,Title=name.Trim(),Label=site.Name,Year=year,LastPage=1,WorkType=WorkTypeOf(genre),
    Detail=genre+(year==""?"":"   "+year)};
  }
  static List<Entry> ParseNmMap(Catalog site,string html){
@@ -55,7 +57,7 @@ partial class TV {
   if(sections.Count!=NuomiTypes.Count+1)throw new Exception("糯米分类不完整");
   var fixture="<a href=\"/vod-detail-id-17.html\" >甲&amp;乙</a><span>动作片/1998</span>";
   var parsed=ParseNmMap(site,fixture+fixture+fixture.Replace("17.html","../18.html"));
-  if(parsed.Single().Title!="甲&乙"||parsed.Single().Year!="1998")throw new Exception("片目解析或去重失败");
+  if(parsed.Single().Title!="甲&乙"||parsed.Single().Year!="1998"||parsed.Single().WorkType!="电影")throw new Exception("片目解析或去重失败");
   var old=ReadNmMap(site,WriteNmMap(parsed)+"\n18\t旧片\t喜剧片\t2001\n19\t无效\t123\t2002");
   var merged=MergeNmMap(ParseNmMap(site,fixture.Replace("1998","2000")),old);
   if(merged.Count!=2||merged[0].Year!="2000"||merged[1].Title!="旧片")throw new Exception("片目更新错误");
@@ -65,13 +67,51 @@ partial class TV {
   foreach(var id in new[]{"5","14","15"}){
    SelectSection(sections.Single(x=>x.Url==id));
    await WaitShelf();
-   if(!list.Any(e=>e.FilmId!=null)||section.Url!=id)throw new Exception("分类选择错误");
+   if(!list.Any(e=>e.FilmId!=null)||section.Url!=id||list.Any(e=>e.WorkType!=(id=="5"?"电影":"剧集")))throw new Exception("分类选择错误");
    Log("糯米 "+section.Section+" "+list.Count+" 项");
   }
   var first=list.Select(x=>x.FilmId).ToArray();
   TurnPage(1);await WaitShelf();
   if(page!=2||list.All(x=>first.Contains(x.FilmId)))throw new Exception("糯米细分类翻页错误");
   Log("PASS 糯米 "+NuomiTypes.Count+" 个分类入口，实测动作、日韩、欧美及第二页");
+ }
+ async Task CheckNmFilters(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(s=>s.Name=="糯米");
+  await WaitShelf();
+  var src=sections.Single(s=>s.Url=="1");
+  SelectSection(src);await WaitShelf();
+  if(src.FeedFilters==null||src.FeedFilters.Length!=3||!Find<StackPanel>("shortcuts").Children
+     .OfType<Button>().Any(b=>b.Content.ToString().StartsWith("筛选")))throw new Exception("未加载糯米筛选");
+  var original=list.Select(x=>x.FilmId).ToArray();
+  foreach(string label in new[]{"2023","美国","评分"}){
+   var control=FilterMenu(src,()=>ShowList(1)).Items.OfType<MenuItem>()
+    .SelectMany(group=>group.Items.OfType<MenuItem>()).Single(x=>Equals(x.Header,label));
+   control.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitShelf();
+   Log("糯米筛选 "+label+" "+list.Count+" 项 "+list.First().Title);
+  }
+  var first=list;
+  if(first.Select(x=>x.FilmId).SequenceEqual(original)||!src.Site.WebCache.ContainsKey("1/1?2023|美国|score")||
+     !src.Site.WebCache["1/1"].Item2.Select(x=>x.FilmId).SequenceEqual(original))throw new Exception("糯米筛选缓存污染");
+  TurnPage(1);await WaitShelf();
+  if(page!=2||first.Any(x=>x.FilmId==list.First().FilmId)||!src.Site.WebCache.ContainsKey("1/2?2023|美国|score"))
+   throw new Exception("糯米筛选翻页异常");
+  var film=first.First();
+  if(!IndexedNuomi(src.Site,null,Canon(film.Title)).Any(e=>e.FilmId==film.FilmId&&e.WorkType=="电影"))throw new Exception("筛选结果未进入电影片目");
+  var menu=FilterMenu(src,()=>ShowList(1));
+  menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitShelf();
+  if(page!=1||src.FilterChoice.Count!=0||!list.Select(x=>x.FilmId).SequenceEqual(original))throw new Exception("糯米恢复默认筛选异常");
+  Log("PASS 糯米年份、地区、排序、翻页、缓存检索和重置");
+  var saved=list;
+  try{
+   list=await ReadFilm(film);
+   var deck=new Deck(this,list.First(),true);
+   try{
+    await deck.Start(true);
+    if(deck.Actual!="糯米")throw new Exception("糯米实际来源异常");
+    Log("PASS 糯米筛选结果主窗口实播 "+film.Title);
+   }finally{deck.Close();}
+  }finally{list=saved;}
  }
  // This is a public title list, never a cache of episode URLs or a search history.
  static async Task LoadNmMap(Catalog site,CancellationToken stop){

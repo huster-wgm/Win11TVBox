@@ -119,6 +119,28 @@ partial class TV {
  static string NmField(string html,string pattern){
   return WebUtility.HtmlDecode(Regex.Match(html,pattern,RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1)).Groups[1].Value).Trim();
  }
+ // Build the request locally. Never follow a filter's href or accept arbitrary path fields.
+ static D[] NmFilters(string html,string id){
+  var options=new Dictionary<string,List<D>>{{"year",new List<D>()},{"area",new List<D>()},{"by",new List<D>()}};
+  var seen=new HashSet<string>();
+  string pattern=@"href=""/vod-list-id-"+Regex.Escape(id)+@"-pg-1-order--by-(time|hits|score)-class-\d*-year-(\d*)-letter--area-([^""/]{0,100})-lang-\.html""[^>]*>([^<]{1,16})</a>";
+  foreach(Match m in Regex.Matches(html,pattern,RegexOptions.None,TimeSpan.FromSeconds(1))){
+   string label=m.Groups[4].Value.Trim(),sort=m.Groups[1].Value,key,value;
+   if(label==m.Groups[2].Value&&Regex.IsMatch(label,@"^(19|20)\d\d$")){key="year";value=label;}
+   else if(Regex.IsMatch(label,@"^[\u4e00-\u9fff]{1,10}$")&&label==WebUtility.UrlDecode(m.Groups[3].Value)){key="area";value=label;}
+   else if(label=="人气"&&sort=="hits"||label=="评分"&&sort=="score"||label=="时间"&&sort=="time"){
+    key="by";value=sort=="time"?"":sort;
+   }else continue;
+   if(seen.Add(key+"="+value))options[key].Add(new D{{"n",label},{"v",value}});
+  }
+  var filters=options.Where(x=>x.Value.Count>0).Select(x=>new D{{"key",x.Key},{"name",x.Key=="year"?"年份":x.Key=="area"?"地区":"排序"},{"value",x.Value}}).ToArray();
+  return filters.Length>0?filters:null;
+ }
+ static string NmChoice(Source src,string key){
+  string value;
+  if(src.FeedFilters==null||!src.FilterChoice.TryGetValue(key,out value)||value=="")return "";
+  return src.FeedFilters.Any(f=>Read(f,"key")==key&&Items(f,"value").Any(o=>Read(o,"v")==value))?value:"";
+ }
  static async Task<List<Entry>> NuomiPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   bool search=src.Category=="catalogSearch",homePage=src.Category=="catalog";
   var names=NuomiTypes;
@@ -128,11 +150,21 @@ partial class TV {
   string path=homePage?"":search?"index.php?m=vod-search":"index.php?m=vod-list-id-"+src.Url+"-pg-"+page+"-order--by-time-class--year--letter--area--lang-.html";
   if(homePage)return await NuomiList(src,path,true,null,stop);
   if(!search){
+   string year=NmChoice(src,"year"),area=NmChoice(src,"area"),sort=NmChoice(src,"by");
+   string key=src.Url+"/"+page;
+   if(year!=""||area!=""||sort!=""){
+    path="index.php?m=vod-list-id-"+src.Url+"-pg-"+page+"-order--by-"+(sort==""?"time":sort)+
+     "-class-0-year-"+(year==""?"0":year)+"-letter--area-"+Uri.EscapeDataString(area)+"-lang-.html";
+    key+="?"+year+"|"+area+"|"+sort;
+   }
    var category=await NuomiList(src,path,false,null,stop);
+   stop.ThrowIfCancellationRequested();
+   string kind=WorkTypeOf(names[src.Url]);
+   if(src.Url=="13"||src.Url=="14")kind="剧集";
+   foreach(var film in category)film.WorkType=kind;
    if(category.Count>0){
     var cache=src.Site.WebCache;
     lock(cache){
-     string key=src.Url+"/"+page;
      if(cache.Count>=32&&!cache.ContainsKey(key))
       cache.Remove(cache.Where(x=>!x.Key.EndsWith("/1")).OrderBy(x=>x.Value.Item1).First().Key);
      cache[key]=Tuple.Create(DateTime.UtcNow.AddMinutes(20),category.Select(x=>x.CopyWebRow()).ToList());
@@ -190,7 +222,10 @@ partial class TV {
   return pool.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(term)).GroupBy(e=>e.FilmId)
    .Select(g=>{
     var hit=g.First().CopyWebRow();hit.LastPage=1;
-    var info=g.FirstOrDefault(x=>x.Year!=""&&Canon(x.Title)==Canon(hit.Title));
+    var same=g.Where(x=>Canon(x.Title)==Canon(hit.Title)).ToArray();
+    var info=same.FirstOrDefault(x=>x.Year!="");
+    var types=same.Select(x=>x.WorkType).Where(x=>x!=null).Distinct().ToArray();
+    hit.WorkType=types.Length==1?types[0]:null;
     if(info!=null&&hit.Year==""){hit.Year=info.Year;hit.Detail=info.Detail+"   "+hit.Detail;}
     return hit;
    })
@@ -198,6 +233,8 @@ partial class TV {
  }
  static async Task<List<Entry>> NuomiList(Source src,string path,bool homePage,string keyword=null,CancellationToken stop=default(CancellationToken)){
   var html=await NuomiHtml(path,keyword,stop).ConfigureAwait(false);
+  if(!homePage&&keyword==null&&src.FeedFilters==null&&NuomiTypes.ContainsKey(src.Url))
+   src.FeedFilters=NmFilters(html,src.Url);
   if((homePage&&html.Contains("搜索功能升级中"))||(keyword!=null&&html.Contains("缺少文件")&&html.Contains("vod_search.html")))
    src.Site.NuomiRetry=DateTime.UtcNow.AddMinutes(10);
   int lastPage;
