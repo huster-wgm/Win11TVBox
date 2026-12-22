@@ -708,6 +708,7 @@ partial class TV {
  }
  static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
  [STAThread]static void Main(string[] args){
+  if(args.Contains("--test"))Environment.ExitCode=1;
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
   bool probeVod=args.Length==2&&args[0]=="--probe-webvod";
@@ -749,7 +750,12 @@ partial class TV {
      catch(Exception ex){Log(ex.Message);}
      app.Shutdown();return;
     }
-    if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
+    if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}
+    else if(args.Contains("--test")){
+     bool passed=false;
+     try{passed=await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}
+     Log("done");Environment.ExitCode=passed?0:1;app.Shutdown();
+    }else await tv.Refresh();};
    if (probeShelf||probeRoom||probeVod||probeAudio||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
    app.MainWindow=tv.w;try{app.Run(tv.w);}finally{PluginPackage.Release();}
   }catch(Exception ex){Log(ex.ToString());}

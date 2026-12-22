@@ -478,6 +478,7 @@ partial class TV {
       if((bool)state["end"]){
        player.web.CoreWebView2.IsMuted=true;
        if((direct||gz||wasu||wc||pd)&&!changing&&current+1<queue.Length){current++;await Next();}
+       else if(!changing&&autoClipPage&&nextClipPage>0)await AdvanceClipPage();
        else{clock.Text=direct||gz||wasu||wc||pd?"播放结束":"试看结束";if(direct||gz||wasu||wc||pd)player.Close();}
        return;
       }

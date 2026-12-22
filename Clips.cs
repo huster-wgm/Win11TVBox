@@ -35,6 +35,80 @@ partial class TV {
   }
   return SaveWeb(src.Site,key,rows);
  }
+ partial class Deck {
+  int nextClipPage;
+  bool autoClipPage;
+  void ShowClipOptions(WrapPanel strip){
+   bool more=nextClipPage>0;
+   skip.IsEnabled=current+1<queue.Length||more;
+   skip.ToolTip=more&&current+1==queue.Length?"播放下一页首条":"下一条";
+   if(!more)return;
+   var toggle=new Button{ToolTip="本次播放有效。播完末条时加载下一页，保留最近 200 条。"};
+   Action refresh=()=>{toggle.Content=autoClipPage?"跨页连播  开":"跨页连播  关";toggle.Background=autoClipPage?tv.selected:tv.clear;};
+   toggle.Click+=(s,e)=>{if(!changing){autoClipPage=!autoClipPage;refresh();}};
+   refresh();strip.Visibility=Visibility.Visible;strip.Children.Add(toggle);
+  }
+  async Task AdvanceClipPage(){
+   if(closed||changing||nextClipPage<1||current+1!=queue.Length)return;
+   changing=true;
+   skip.IsEnabled=false;
+   clock.Text="正在加载下一页…";
+   try{
+    var next=await ClipPage(tv.section,nextClipPage);
+    if(closed)return;
+    var seen=new HashSet<string>(queue.Select(x=>x.BV));
+    var added=next.Where(x=>seen.Add(x.BV)).ToArray();
+    if(added.Length==0){
+     nextClipPage=0;clock.Text="没有更多短视频";return;
+    }
+    nextClipPage=HasNextPage(next,nextClipPage)?nextClipPage+1:0;
+    var retained=queue.Skip(Math.Max(0,queue.Length+added.Length-200)).ToArray();
+    queue=pool=retained.Concat(added).ToArray();
+    current=retained.Length;
+    episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(queue[current]);
+    Get<TextBlock>("queueTitle").Text="播放列表  ·  "+queue.Length;
+   }catch(Exception){
+    if(!closed)clock.Text="加载失败，点下一条重试";
+    return;
+   }finally{
+    changing=false;
+    if(!closed)ShowDirectRoutes();
+   }
+   await Next();
+  }
+  public async Task VerifyClipPage(bool filtered){
+   if(filtered){
+    if(nextClipPage!=0||autoClipPage)throw new IOException("短视频筛选队列仍允许跨页");
+    return;
+   }
+   if(nextClipPage!=tv.page+1||autoClipPage||current!=queue.Length-1||!skip.IsEnabled||length<4)
+    throw new IOException("短视频末条或翻页状态错误");
+   int size=queue.Length;
+   var last=queue[current];
+   ShowQueue();
+   Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   ShowQueue();
+   if(!autoClipPage)throw new IOException("未开启跨页连播");
+   Send("seek",length-2,"absolute");
+   await WaitFor(()=>!changing&&current==size&&width>0&&pos>.5,42000,"跨页连播");
+   if(episodes.SelectedItem!=queue[current]||commentId!=queue[current].Cid||queue.Distinct().Count()!=queue.Length||
+     queue.Select(x=>x.BV).Distinct().Count()!=queue.Length||queue[current-1]!=last)throw new IOException("跨页队列、去重或弹幕错误");
+   AssertEmbedded();
+   Log("PASS 短视频跨页 "+size+" → "+queue.Length+" 条，首条出画 "+width+"x"+height+"，队列去重和弹幕更新");
+  }
+ }
+ async Task CheckClipPage(){
+  ChangeTab(true);nav.SelectedItem=sources.Single(x=>Clips(x.Site));await WaitShelf();
+  var first=list;var last=first.Last();
+  query.Text=last.Title;Filter();
+  var filtered=new Deck(this,last,true);
+  try{await filtered.VerifyClipPage(true);}finally{filtered.Close();}
+  query.Clear();Filter();rows.SelectedItem=last;
+  var deck=new Deck(this,last,true);
+  try{await deck.Start(true);await deck.VerifyClipPage(false);}finally{deck.Close();}
+  if(list!=first||page!=1||rows.SelectedItem!=last)throw new IOException("跨页后未保留原页和选中项");
+  Log("PASS 筛选队列禁用跨页，跨页后返回原页和原选中项");
+ }
  async Task CheckClips(){
   var sample=new D{{"key","爱刷"},{"api","csp_SsspGuard"},{"type",3}};
   var imports=Scan(DefaultAddress,new List<D>{sample,sample});

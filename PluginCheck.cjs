@@ -78,7 +78,31 @@ async function checkSports(host,categories){
  }
  return summary(matches?'未取得可播放信号':'当前无可抽查赛事');
 }
+// Only fixed client test names may be passed to the executable.
+function checkClient(test,label,success,timeout=160000){
+ return new Promise(resolve=>{
+  const child=spawn(client,['--test',test],{windowsHide:true,stdio:'ignore'});
+  let expired=false;
+  const timer=setTimeout(()=>{expired=true;child.kill();},timeout);
+  child.on('error',()=>{clearTimeout(timer);resolve(label+'未启动');});
+  child.on('close',code=>{
+   clearTimeout(timer);
+   resolve(label+' · '+(expired?'超时':code===0?success:'未通过，查看 check.log'));
+  });
+ });
+}
 async function probe(s){
+ if(Number(s.type)===3){
+  if(s.key==='爱刷'&&/^csp_Sssp(Guard)?$/.test(s.api))
+   return checkClient('热门短视频','公开替代 · B 站短视频','翻页、筛选、主窗口播放和连播通过，未验证爱刷原站');
+  if(s.key==='九五'&&/^csp_K9580(Guard)?$/.test(s.api))
+   return checkClient('体育直播','公开替代 · 88 看球','赛程、筛选及主窗口实播通过，未验证九五原站');
+  if(s.key==='玩偶'&&/^csp_WoGG(Guard)?$/.test(s.api)){
+   if(!Number(s.searchable))return '已关闭搜索';
+   if(!only.length)return '手动网页入口 · 单独指定玩偶时检查公开网页';
+   return checkClient('玩偶实测','玩偶公开网页','已显示匹配片目，未验证网盘文件',60000);
+  }
+ }
  if(Number(s.type)===3&&s.api==='csp_XPathGuard'&&s.key==='cc'&&s.name==='请勿信视频中任何广告'&&!('ext' in s))return '订阅提示 · 不参与播放';
  const wasu=['csp_Huashu','csp_HuashuGuard'].includes(s.api);
  const mdd=['csp_MaiDuiDui','csp_MaiDuiDuiGuard'].includes(s.api);
@@ -271,6 +295,12 @@ async function probe(s){
   }
  }catch(e){events.push(clean(e));}
  finally{host?.close();}
+ if(id==='fy'&&s.key==='风云'&&s.ext?.name==='Fy'&&s.ext?.type==='video')
+  events.push(await checkClient('多线片库','公开替代 · 豪华资源和虎牙资源','统一检索、同集预检和主窗口换源实播通过，未验证风云原站'));
+ if(id==='seedhub'&&s.key==='seed'&&Number(s.searchable)){
+  if(only.length)events.push(await checkClient('聚剧实测','聚剧公开网页','已显示匹配片目，未验证网盘文件',60000));
+  events.push(await checkClient('聚剧浏览','聚剧公开频道','分类、翻页、检索与分享列表通过，未验证网盘文件'));
+ }
  const official={
   appgz:['瓜子','--probe-guazi','gz360.tv'],
   jumitv:['剧迷','--probe-gimy','gimytw.cc'],

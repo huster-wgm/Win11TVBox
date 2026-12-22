@@ -70,7 +70,11 @@ partial class TV {
    pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
    if(Lessons(ep.Site)||Music(ep.Site)||Replay(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.PlayId!=null).ToArray();
    if(ep.RabbitVideo)queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.RabbitVideo).ToArray();
-   if(Clips(ep.Site))queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.Cid!=null).ToArray();
+   if(Clips(ep.Site)){
+    queue=pool=owner.rows.Items.Cast<Entry>().Where(x=>x.Site==ep.Site&&x.Cid!=null).ToArray();
+    if(owner.InClips&&owner.query.Text.Trim()==""&&queue.SequenceEqual(owner.list)&&HasNextPage(owner.list,owner.page))
+     nextClipPage=owner.page+1;
+   }
    if(ep.LocalFile!=null)queue=pool=ep.DirectParts??owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
@@ -101,7 +105,10 @@ partial class TV {
    speed.Click+=(s,e)=>{rate=(rate+1)%rates.Length;Send("set","speed",rates[rate]);speed.Content=rates[rate]+" ×";};
    comments=Get<Button>("comments");comments.Click+=(s,e)=>ToggleComments();SetupCommentSources();
    full.Click+=(s,e)=>Toggle();
-   skip.Click+=async(s,e)=>await Switch(current+1);
+   skip.Click+=async(s,e)=>{
+    if(current+1==queue.Length&&nextClipPage>0)await AdvanceClipPage();
+    else await Switch(current+1);
+   };
    BindTimeline(seek,value=>drag=value,SeekTo);
    var last=System.Windows.Forms.Cursor.Position;motion.Tick+=(s,e)=>{var point=System.Windows.Forms.Cursor.Position;if(point!=last){last=point;Wake();}};
    hide.Tick+=(s,e)=>{hide.Stop();if(fullscreen&&!drag&&!bar.IsMouseOver&&!drawer.IsVisible)bar.Visibility=Visibility.Collapsed;};
@@ -198,6 +205,7 @@ partial class TV {
    strip.Children.Clear();strip.Visibility=Visibility.Collapsed;
    if(HasT4Choices){ShowT4Choices(strip);return;}
    var item=queue[current];
+   if(Clips(item.Site)){ShowClipOptions(strip);return;}
    if(item.DirectTitles!=null)ShowDirectTitles(strip,item);
    if(live&&item.PlaylistSource!=null){ShowStationRoutes(strip,item);return;}
    if(item.DirectRoutes==null||item.DirectRoutes.Length<2)return;
@@ -341,7 +349,13 @@ partial class TV {
     }
     if(name=="error"){clock.Text=streamError??"线路不可用";if(!opened.TrySetException(new Exception(streamError??"打开媒体失败，请切换线路。")))await Recover();return;}
     if(name=="eof"&&!opened.Task.IsCompleted){opened.TrySetException(new Exception(streamError??"媒体在开始播放前已结束"));return;}
-    if(name=="eof"){if(live||length>0&&pos+10<length){await Recover();}else if(!changing&&current+1<queue.Length){current++;await Next();}else clock.Text="播放结束";return;}
+    if(name=="eof"){
+     if(live||length>0&&pos+10<length)await Recover();
+     else if(!changing&&current+1<queue.Length){current++;await Next();}
+     else if(!changing&&autoClipPage&&nextClipPage>0)await AdvanceClipPage();
+     else if(!changing)clock.Text="播放结束";
+     return;
+    }
     switch(name){
      case "duration":length=Convert.ToDouble(val);seek.Maximum=length;break;
      case "time-pos":if(Convert.ToDouble(val)>pos)streamError=null;pos=Convert.ToDouble(val);if(localLayer!=null)DrawLocalComments();if(!drag)seek.Value=pos;break;

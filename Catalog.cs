@@ -92,9 +92,10 @@ partial class TV {
   if(!Hls(ep.PlayId))throw new Exception("不是 HLS 地址");
   return new Uri(ep.PlayId).AbsoluteUri;
  }
- async Task VerifySources(string[] names){
+ async Task<bool> VerifySources(string[] names){
   await Config();
   if(names.Length==0)names=sources.Where(x=>x.Site!=null).Select(x=>x.Site.Name).Distinct().ToArray();
+  bool passed=names.Length>0;
   foreach(var request in names){
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
@@ -152,6 +153,7 @@ partial class TV {
     if(name=="短剧片库"){await CheckShortDrama();continue;}
     if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
+    if(name=="短视频跨页"){await CheckClipPage();continue;}
     if(name=="哔哩直播换线"){await CheckNativeRoom(BiliLive,true);continue;}
     if(name=="哔哩直播原生"||name=="赛事原生"||name=="斗鱼原生"){await CheckNativeRoom(name=="赛事原生"?BallLabel:name=="斗鱼原生"?Douyu:BiliLive);continue;}
     if(name=="赛事开播"){await CheckBall(false,true);continue;}
@@ -313,7 +315,8 @@ partial class TV {
     var ep=list.First();
     await Watch(ep,true);
     Log("PASS "+name+" "+film.Title+" "+ep.Title);
-   }catch(Exception ex){Log("FAIL "+name+" "+ex.Message);}
+   }catch(Exception ex){passed=false;Log("FAIL "+name+" "+ex.Message);}
   }
+  return passed;
  }
 }
