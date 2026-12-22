@@ -282,7 +282,21 @@ partial class TV {
    if(kind==null&&n>1&&g.All(e=>Regex.IsMatch(EpisodeKey(e.Title),@"^集\d+$")))kind="剧集";
    foreach(var e in g){e.WorkType=e.WorkType??kind;e.Single=n==1;if(e.Series=="")e.Series=film.Title;}
   }
+  IdentifySparseEpisodes(data);
   return data;
+ }
+ // A second line on the same detail page can contain just one replacement episode.
+ // Require corroboration from a numbered series on that page, never a search result.
+ static void IdentifySparseEpisodes(List<Entry> rows){
+  if(!rows.Any(x=>x.Single&&x.WorkType==null&&x.Site!=null))return;
+  var series=rows.Where(x=>!x.Single&&x.WorkType=="剧集"&&!x.ShortForm&&!x.FeedSound&&x.Site!=null)
+   .ToLookup(x=>EpisodeKey(x.Title));
+  foreach(var item in rows.Where(x=>x.Single&&x.WorkType==null&&!x.ShortForm&&!x.FeedSound&&x.Site!=null)){
+   string key=EpisodeKey(item.Title);
+   if(!Regex.IsMatch(key,@"\A集[1-9][0-9]{0,4}\z")||String.IsNullOrEmpty(item.Series))continue;
+   if(series[key].Any(x=>x.Site==item.Site&&x.Label!=item.Label&&x.Series==item.Series&&x.Year==item.Year))
+    item.WorkType="剧集";
+  }
  }
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken),string workType=null,Entry episode=null){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);

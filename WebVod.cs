@@ -126,6 +126,30 @@ partial class TV {
  sealed class WebMedia {
   public string Url;
   public bool Manifest;
+  public byte[] Playlist;
+ }
+ static async Task<byte[]> WebPlaylist(Microsoft.Web.WebView2.Core.CoreWebView2WebResourceResponseView response){
+  const int max=1024*1024;
+  try{
+   long size;
+   if(response.Headers.Contains("Content-Length")&&
+      (!Int64.TryParse(response.Headers.GetHeader("Content-Length"),out size)||size<=0||size>max))return null;
+   using(var input=await response.GetContentAsync())return await ReadWebPlaylist(input);
+  }catch(Exception){return null;} // Closing the page or an unavailable response body leaves URI playback intact.
+ }
+ static async Task<byte[]> ReadWebPlaylist(Stream input){
+   const int max=1024*1024;
+   using(var output=new MemoryStream()){
+    if(input==null)return null;
+    var block=new byte[16384];
+    int n;
+    while((n=await input.ReadAsync(block,0,block.Length))>0){
+     if(output.Length+n>max)return null;
+     output.Write(block,0,n);
+    }
+    var bytes=output.ToArray();
+    return CompleteVodPlaylist(bytes)?bytes:null;
+   }
  }
  async Task<WebMedia> WebVideo(Entry ep,Func<bool> cancelled,bool test){
   var origin=ep.Site.Key=="bttwoo"?BtRoot:DmRoot;
@@ -135,6 +159,7 @@ partial class TV {
    await parser.Start(origin);
    var core=parser.web.CoreWebView2;
    var found=new TaskCompletionSource<WebMedia>(TaskCreationOptions.RunContinuationsAsynchronously);
+   Task<byte[]> playlist=null;
    core.WebResourceResponseReceived+=(sender,e)=>{
     if(parser.closed||found.Task.IsCompleted||cancelled())return;
     string url=e.Request.Uri;
@@ -146,7 +171,9 @@ partial class TV {
        !Regex.IsMatch(u.AbsolutePath,@"\.(m3u8|mp4)$",RegexOptions.IgnoreCase))return;
     if(test)Log("页面媒体 "+u.Host+" "+mime+" "+e.Response.StatusCode+" "+u.Scheme);
     if(e.Response.StatusCode==200||e.Response.StatusCode==206){
-     found.TrySetResult(new WebMedia{Url=url,Manifest=Hls(url)||mime.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase)});
+     bool manifest=Hls(url)||mime.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase);
+     if(manifest&&e.Response.StatusCode==200)playlist=WebPlaylist(e.Response);
+     found.TrySetResult(new WebMedia{Url=url,Manifest=manifest});
     }
    };
    core.NavigationCompleted+=(sender,e)=>{
@@ -157,7 +184,14 @@ partial class TV {
    for(int n=0;n<36;n++){
     await Task.WhenAny(found.Task,Task.Delay(400));
     if(cancelled()||parser.closed)throw new OperationCanceledException();
-    if(found.Task.IsCompleted)return await found.Task;
+    if(found.Task.IsCompleted){
+     var media=await found.Task;
+     if(playlist!=null){
+      if(await Task.WhenAny(playlist,Task.Delay(400))==playlist)media.Playlist=await playlist;
+      if(cancelled()||parser.closed)throw new OperationCanceledException();
+     }
+     return media;
+    }
     // A pending script during navigation must not stall the media timeout or cancellation.
     if(n%5==3&&(nudge==null||nudge.IsCompleted))nudge=StartWebMedia(parser);
    }
@@ -171,7 +205,50 @@ partial class TV {
   await Watch(list.First(x=>EpisodeKey(x.Title)==EpisodeKey("01")),true);
   Log("PASS "+site.Name+" 原生检索、分集和第一集实播");
  }
+ async Task CheckDmLines(){
+  var site=new Catalog{Name="样例"};
+  var full=new Entry{Site=site,Title="154",Year="2023",Series="仙逆",Label="线路1",WorkType="剧集"};
+  var single=new Entry{Site=site,Title="第154集",Year="2023",Series="仙逆",Label="线路2",Single=true};
+  var mismatch=single.CopyWebRow();mismatch.Title="155";
+  var movie=single.CopyWebRow();movie.WorkType="电影";
+  var year=single.CopyWebRow();year.Year="2024";
+  var other=single.CopyWebRow();other.Site=new Catalog{Name="其他"};
+  var title=single.CopyWebRow();title.Series="仙逆 第二季";
+  IdentifySparseEpisodes(new List<Entry>{full,single,mismatch,movie,year,other,title});
+  if(!MatchEpisode(full,single)||movie.WorkType!="电影"||new[]{mismatch,year,other,title}.Any(e=>e.WorkType!=null||MatchEpisode(full,e)))
+   throw new IOException("独立补集未隔离年份、集号、站点、片名或类型");
+  Log("PASS 同页补集匹配及年份、集号、站点、片名和电影隔离");
+  var saved=list;var original=sources;bool enabled=autoSwitch;
+  try{
+   autoSwitch=true;
+   sources=original.Where(s=>IsWebVod(s.Site)).ToList();
+   var provider=Providers("仙逆",false).Single(s=>s.Site.Key=="dm84");
+   var film=(await NativePage(provider,1)).First(x=>x.Title=="仙逆");
+   list=await ReadFilm(film);
+   Log(String.Join(" / ",list.GroupBy(x=>x.Label).Select(g=>g.Key+" "+g.First().Title+" 至 "+g.Last().Title)));
+   var start=list.First(x=>x.Label=="线路2");
+   var deck=new Deck(this,start,true);
+   try{await deck.Start(true,true);deck.AssertFrames();deck.VerifyDmEpisode(start);}
+   finally{deck.Close();}
+  }finally{list=saved;sources=original;autoSwitch=enabled;}
+ }
+ partial class Deck {
+  public void VerifyDmEpisode(Entry initial){
+   var active=queue[current];
+   if(!MatchEpisode(initial,active))throw new IOException("巴士动漫播放集号不匹配");
+   Log("PASS 巴士动漫 "+initial.Title+" "+initial.Label+" 实际播放 "+Actual+" "+active.Label+" "+active.Title);
+  }
+ }
  async Task CheckWebVod(){
+  const string text="#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
+  foreach(string fixture in new[]{text,text.Replace("#EXT-X-ENDLIST",""),"<html/>",text+new string(' ',1024*1024),
+    text.Replace("#EXTINF","#EXT-X-KEY:METHOD=NONE\n#EXTINF")}){
+   using(var input=new MemoryStream(Encoding.UTF8.GetBytes(fixture))){
+    var result=await ReadWebPlaylist(input);
+    if(fixture==text?result==null||Encoding.UTF8.GetString(result)!=text:result!=null)throw new IOException("网页清单复用范围错误");
+   }
+  }
+  Log("PASS 网页完整点播清单读取，排除滚动清单、网页、超限及带密钥标签的响应");
   var webSites=sources.Where(x=>IsWebVod(x.Site)).ToArray();
   if(webSites.Length!=2)throw new Exception("缺少网页片库");
   foreach(var src in webSites){

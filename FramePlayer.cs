@@ -378,7 +378,7 @@ partial class TV {
   AdaptiveMediaSource adaptive;
   Windows.Web.Http.HttpClient hlsClient;
   IAsyncOperation<AdaptiveMediaSourceCreationResult> opening;
-  public async Task PrepareHls(string url,string agent,string referer,bool test,bool live,byte[] playlist=null){
+  public async Task PrepareHls(string url,string agent,string referer,bool test,bool live,byte[] playlist=null,bool webVod=false){
    player.RealTimePlayback=live;
    var filter=new HttpBaseProtocolFilter{AllowAutoRedirect=false,UseProxy=false,CookieUsageBehavior=HttpCookieUsageBehavior.NoCookies};
    // Two routes can share a URI but represent different media for different headers.
@@ -405,6 +405,20 @@ partial class TV {
       throw new IOException("HLS 清单 "+result.Status);
      }
      adaptive=result.MediaSource;
+     if(webVod){
+      // Some CDNs return HTTP 200 for unusable segments. Don't walk a whole season
+      // before falling back. Ignore cancelled downloads during seeks and after startup.
+      int failures=0;
+      adaptive.DownloadCompleted+=(sender,args)=>{
+       if(args.ResourceType==AdaptiveMediaSourceResourceType.MediaSegment)Interlocked.Exchange(ref failures,0);
+      };
+      adaptive.DownloadFailed+=(sender,args)=>{
+       if(disposed||Frames!=0||args.ResourceType!=AdaptiveMediaSourceResourceType.MediaSegment)return;
+       var reply=args.HttpResponseMessage;
+       if(reply!=null&&(int)reply.StatusCode==200&&Interlocked.Increment(ref failures)==6)
+        failure="连续 6 个媒体分片返回 HTTP 200 但无法解码";
+      };
+     }
      done.TrySetResult(true);
     }catch(Exception ex){done.TrySetException(ex);}
     finally{operation.Close();}

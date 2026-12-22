@@ -126,6 +126,7 @@ partial class TV {
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="听书切集"){await CheckListen(true);continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}
+    if(name=="巴士多线"){await CheckDmLines();continue;}
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="混合接口"){await CheckDeclared(true);continue;}
     if(name=="命名线路"){await CheckDeclared(true,true);continue;}

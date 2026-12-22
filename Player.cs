@@ -761,6 +761,7 @@ partial class TV {
    if(ep.LocalFile==null&&resolvedUrl==null&&ep.PlayId!=null&&IsWebVod(ep.Site)){
     webMedia=await tv.WebVideo(ep,()=>closed||generation!=run,test);
     resolvedUrl=webMedia.Url;
+    vodPlaylist=webMedia.Playlist;
    }
    string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
@@ -872,7 +873,7 @@ partial class TV {
            }
            if(closed||generation!=run)return;
           }
-          await frames.PrepareHls(mediaTarget,agent,referer,test,live,vodPlaylist);
+          await frames.PrepareHls(mediaTarget,agent,referer,test,live,vodPlaylist,webMedia!=null);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
          else await frames.PrepareStream(directMp4||mp3?new MediaRangeStream(target,agent,referer,mp3):new MediaRangeStream(target,false));
