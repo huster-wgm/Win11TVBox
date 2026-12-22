@@ -235,7 +235,7 @@ partial class TV {
   };
   Find<Button>("shareRefresh").Click+=async(s,e)=>{
    if(sharePage==null)return;
-   if(previewEntry.SeedQuery!=null||previewEntry.IndexId!=null&&sharePage.CoreWebView2!=null){
+   if(previewEntry.DriveHome!=null||previewEntry.SeedQuery!=null||previewEntry.IndexId!=null&&sharePage.CoreWebView2!=null){
     if(sharePage.CoreWebView2!=null)sharePage.CoreWebView2.Reload();
     return;
    }
@@ -410,13 +410,14 @@ partial class TV {
   back.Content=shareOrigin==null?"‹  返回列表":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
   back.ToolTip=shareOrigin==null?"返回列表 (Esc)":"返回影片详情，选择其他分享 (Esc)";
   bool cz=entry.IndexId!=null;
-  Find<TextBlock>("shareProvider").Text=cz?"厂长官网   ·   "+entry.Title:(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
+  Find<TextBlock>("shareProvider").Text=entry.DriveHome!=null?entry.DriveHome+"   ·   "+new Uri(driveHomes[entry.DriveHome]).IdnHost:
+   cz?"厂长官网   ·   "+entry.Title:(seed?provider+"   ·   ":"网盘预览   ·   ")+new Uri(entry.ShareLink).IdnHost;
   Find<Button>("seedShares").Visibility=seed?Visibility.Visible:Visibility.Collapsed;
   var find=Find<Button>("shareFind");
   var term=ShareSearchTerm(entry);
   find.Visibility=!cz&&term==null?Visibility.Collapsed:Visibility.Visible;
   find.ToolTip=cz?"在其他点播来源搜索「"+entry.Title+"」":term==null?null:"用片名「"+term+"」搜索已启用的点播源，不发送分享链接";
-  Find<Button>("shareCopy").Visibility=cz||seed?Visibility.Collapsed:Visibility.Visible;
+  Find<Button>("shareCopy").Visibility=cz||seed||entry.DriveHome!=null?Visibility.Collapsed:Visibility.Visible;
   back.Focus();
  }
  void CzFailure(WebView2 page,Entry card,int code){
@@ -456,16 +457,19 @@ partial class TV {
   var original=sub;int request=version;
   string provider=entry.WoggWeb?"玩偶":"聚剧";
   bool cz=entry.IndexId!=null;
+  bool drive=entry.DriveHome!=null;
   string pageUrl=cz?CzWebsite(entry):entry.ShareLink;
-  if(cz){
+  if(drive){
+   if(!InDrive||cz||seed||entry.DirectInput||entry.ShareLink!=null||!driveHomes.TryGetValue(entry.DriveHome,out pageUrl))return;
+  }else if(cz){
    if(pageUrl==null)return;
    ++playing;rows.SelectedItem=entry;
   }else if(seed?(!(entry.WoggWeb?hasWoggWeb:hasSeed)||entry.ShareLink!=SeedUrl(entry.SeedQuery,entry.WoggWeb)||entry.ShareLink==null):!CanPreviewShare(entry.ShareLink))return;
-  if(!cz&&!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
+  if(!drive&&!cz&&!entry.DirectInput&&(!CloudResults||parent==null||!list.Contains(entry)))return;
   var address=new Uri(pageUrl);
   var message=Find<TextBlock>("shareStatus");
   var prev=Find<Button>("sharePrev");
-  if(!entry.DirectInput)rows.SelectedItem=entry;
+  if(!drive&&!entry.DirectInput)rows.SelectedItem=entry;
   previewEntry=entry;
   var page=sharePage=new WebView2{AllowExternalDrop=false};
   Find<Grid>("libraryView").Visibility=Visibility.Collapsed;
@@ -479,6 +483,7 @@ partial class TV {
    if(sharePage!=page)return;
    var options=env.CreateCoreWebView2ControllerOptions();
    options.IsInPrivateModeEnabled=true;
+   if(drive)options.ProfileName="DriveHome";
    await page.EnsureCoreWebView2Async(env,options);
    if(sharePage!=page)return;
    var core=page.CoreWebView2;
@@ -492,7 +497,7 @@ partial class TV {
    core.Settings.IsPasswordAutosaveEnabled=false;
    core.Settings.IsGeneralAutofillEnabled=false;
    core.Settings.IsStatusBarEnabled=false;
-   core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text=cz?"已阻止下载。":"预览不下载文件，可复制链接。";};
+   core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text=cz||drive?"已阻止下载。":"预览不下载文件，可复制链接。";};
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
    core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="已阻止打开外部应用。";};
    core.NavigationStarting+=(s,e)=>{
@@ -501,7 +506,7 @@ partial class TV {
     if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=cz?"已阻止离开厂长官网。":seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
     else{
      ResetShareControls();
-     message.Text=cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
+     message.Text=drive?"正在加载网盘官网…":cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
     }
    };
    core.NewWindowRequested+=(s,e)=>{
@@ -513,6 +518,10 @@ partial class TV {
    bool firstPage=true;
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
+    if(drive){
+     message.Text=e.IsSuccess&&e.HttpStatusCode<400?"隐私会话   ·   请在官网内登录、选片和播放。返回后关闭会话。":"网盘官网加载失败，可刷新或返回目录。";
+     return;
+    }
     if(!seed&&e.IsSuccess&&e.HttpStatusCode<400)shareTimer.Start();
     if(cz){
      bool initial=firstPage;firstPage=false;
@@ -552,7 +561,7 @@ partial class TV {
    if(cz&&autoSwitch){CzFailure(page,entry,0);return;}
    if(seed&&autoSwitch)SeedFailure(page,entry,original,request,0);
    if(fixture!=null&&page==sharePage)Log("预览启动失败 "+ex.GetType().Name);
-   if(page==sharePage)message.Text=cz?"厂长官网加载失败，可返回列表或搜索同名影视。":seed?"无法打开"+provider+"，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
+   if(page==sharePage)message.Text=drive?"无法打开网盘官网，请检查系统 WebView2。":cz?"厂长官网加载失败，可返回列表或搜索同名影视。":seed?"无法打开"+provider+"，请检查系统 WebView2 或返回其他来源。":"无法打开预览，请检查系统 WebView2，或复制链接。";
   }
  }
 }

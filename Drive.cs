@@ -11,6 +11,26 @@ using Forms=System.Windows.Forms;
 
 partial class TV {
  const string DriveStore="mounted-folder.txt";
+ static readonly Dictionary<string,string> driveHomes=new Dictionary<string,string>{
+  {"夸克网盘","https://pan.quark.cn/list"},
+  {"阿里云盘","https://www.alipan.com/drive/file/all"},
+  {"百度网盘","https://pan.baidu.com/disk/main"}
+ };
+ Button DriveWebButton(){
+  var button=new Button{Content="打开网盘官网  ▾",ToolTip="在主窗口的隐私会话中打开，登录和播放由网盘提供",Background=selected,Margin=new Thickness(0,0,8,0)};
+  var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+  foreach(var pair in driveHomes){
+   var item=new MenuItem{Header=pair.Key,ToolTip=new Uri(pair.Value).IdnHost};
+   item.Click+=async(s,e)=>{
+    menu.IsOpen=false;
+    if(InDrive)await OpenSharePreview(new Entry{DriveHome=pair.Key});
+   };
+   menu.Items.Add(item);
+  }
+  button.ContextMenu=menu;
+  button.Click+=(s,e)=>menu.IsOpen=true;
+  return button;
+ }
  string driveRoot=CachedText(DriveStore,5256000)??"";
  string driveFolder;
  bool InDrive{get{return section!=null&&section.Category=="mounted"&&sub==null&&parent==null;}}
@@ -30,6 +50,7 @@ partial class TV {
   driveRoot=driveFolder=path;ShowList(1);
  }
  void DriveButtons(StackPanel strip){
+  strip.Children.Add(DriveWebButton());
   if(driveRoot==""){
    strip.Children.Add(new TextBlock{Text="Windows 目录模式",VerticalAlignment=VerticalAlignment.Center,Foreground=System.Windows.Media.Brushes.LightGray});
    return;
@@ -41,7 +62,7 @@ partial class TV {
   var forget=new Button{Content="断开目录",ToolTip="仅忘记本机路径，不删除文件"};
   forget.Click+=(s,e)=>SetDrive("");strip.Children.Add(forget);
   strip.Children.Add(new TextBlock{Text=driveFolder,ToolTip=driveFolder,TextTrimming=TextTrimming.CharacterEllipsis,
-   MaxWidth=Math.Max(80,rows.ActualWidth-400),Margin=new Thickness(12,0,0,0),Foreground=System.Windows.Media.Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
+   MaxWidth=Math.Max(80,rows.ActualWidth-550),Margin=new Thickness(12,0,0,0),Foreground=System.Windows.Media.Brushes.LightGray,VerticalAlignment=VerticalAlignment.Center});
  }
  [System.Runtime.InteropServices.DllImport("shlwapi.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
  static extern int StrCmpLogicalW(string a,string b);
@@ -66,7 +87,7 @@ partial class TV {
  async Task ShowDrive(int id){
   string folder=driveFolder;
   if(String.IsNullOrEmpty(folder)){
-   status.Text="选择 Windows 已同步或挂载的网盘目录，文件名仅在本机筛选。";loading=false;Filter();return;
+   status.Text="从上方打开网盘官网，或选择 Windows 已同步或挂载的视频目录。";loading=false;Filter();return;
   }
   status.Text="正在读取 Windows 目录…";
   try{
@@ -122,6 +143,41 @@ partial class TV {
    tag("idx1");writer.Write(frames*16);
    for(int i=0;i<frames;i++){tag("00db");ints(new[]{16,4+i*(size+8),size});}
   }
+ }
+ async Task CheckDriveWeb(){
+  var savedRoot=driveRoot;var savedFolder=driveFolder;
+  try{
+   driveRoot=driveFolder="";
+   ChangeTab(true);nav.SelectedItem=nav.Items.Cast<Source>().Single(s=>s.Category=="mounted");
+   if(!InDrive||loading||list.Count!=0)throw new IOException("未进入空目录");
+   await OpenSharePreview(new Entry{DriveHome="https://example.org/"});
+   if(sharePage!=null)throw new IOException("未拒绝未知网盘");
+   var menu=Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>x.ContextMenu!=null).ContextMenu;
+   var items=menu.Items.OfType<MenuItem>().ToArray();
+   if(items.Length!=3)throw new IOException("网盘入口数量异常");
+   foreach(var item in items){
+    var label=(string)item.Header;
+    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    bool ready=false;
+    for(int i=0;i<150&&sharePage!=null;i++){
+     await Task.Delay(100);
+     if(sharePage==null)break;
+     var core=sharePage.CoreWebView2;
+     if(core==null||!core.DocumentTitle.Contains(label)||!Find<TextBlock>("shareStatus").Text.StartsWith("隐私会话"))continue;
+     if(!ShareNavigation(new Uri(driveHomes[label]),core.Source)||!core.Profile.IsInPrivateModeEnabled||
+        Window.GetWindow(sharePage)!=w||core.Settings.IsPasswordAutosaveEnabled||shareTimer.IsEnabled||
+        Find<Button>("shareFind").IsVisible||Find<Button>("shareCopy").IsVisible||Find<Button>("seedShares").IsVisible)
+      throw new IOException("网盘会话隔离异常");
+     ready=true;break;
+    }
+    if(!ready)
+     throw new IOException(label+" 未取得官网标题 "+Find<TextBlock>("shareStatus").Text);
+    Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(sharePage!=null||!InDrive||!Find<Grid>("libraryView").IsVisible||Find<Grid>("shareBrowser").Children.Count!=0)
+     throw new IOException("官网返回异常");
+    Log("PASS "+label+" 主窗口打开官网、隐私会话及返回，未登录");
+   }
+  }finally{CloseSharePreview();driveRoot=savedRoot;driveFolder=savedFolder;}
  }
  async Task CheckDrive(){
   var root=Path.Combine(Path.GetTempPath(),"WinTVBox-"+Guid.NewGuid().ToString("N"));

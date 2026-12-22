@@ -101,6 +101,7 @@ partial class TV {
     if(name=="本地视频"){await CheckLocalWebm();continue;}
     if(name=="原生解码"){await CheckNativeFrames();continue;}
     if(name=="我的云盘"){await CheckDrive();continue;}
+    if(name=="云盘官网"){await CheckDriveWeb();continue;}
     if(name=="荐片换源"){await CheckJp();continue;}
     if(name=="荐片原生"){await CheckJpNative();continue;}
     if(name=="华数换源"){await CheckWasuRoute();continue;}

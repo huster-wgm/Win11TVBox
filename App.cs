@@ -62,6 +62,7 @@ public class Entry {
  public bool DirectInput,LiveInput;
  internal Entry[] DirectParts,DirectRoutes;
  public string ShareLink,IndexId;
+ internal string DriveHome;
  public bool IsIndexCard{get{return IndexId!=null;}}
  public bool IsBiliCollection{get;set;}
  internal string SeedQuery;
