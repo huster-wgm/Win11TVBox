@@ -38,9 +38,11 @@ partial class TV {
   internal void Add(IEnumerable<Entry> items){
    var station=StationId(Term);
    foreach(var e in items){
-    if(((e.Title+" "+e.ChannelGroup+" "+e.Id).IndexOf(Term,StringComparison.OrdinalIgnoreCase)<0&&
-       (station==""||station!=StationId(e.Title)))||
-       !Seen.Add(e.Url+"\n"+e.UA+"\n"+e.Referer))continue;
+    bool match=station.StartsWith("CCTV",StringComparison.Ordinal)
+     ?station==StationId(e.Title)
+     :(e.Title+" "+e.ChannelGroup+" "+e.Id).IndexOf(Term,StringComparison.OrdinalIgnoreCase)>=0||
+       (station!=""&&station==StationId(e.Title));
+    if(!match||!Seen.Add(e.Url+"\n"+e.UA+"\n"+e.Referer))continue;
     var hit=e.CopyWebRow();
     // Keep search local even when channel logos are hosted elsewhere.
     hit.Image=null;

@@ -342,10 +342,19 @@ partial class TV {
   if(await ProbeRoutes(AlternativeJobs(film,film.Title,film.Versions,cancel),rows=>{found=rows;return Task.FromResult(true);},cancel))return found;
   throw new Exception("没有找到匹配的分集，请手动选择其他影片。");
  }
+ static readonly Dictionary<string,string> StationNames=new Dictionary<string,string>{
+  {"1","综合"},{"2","财经"},{"3","综艺"},{"4","中文国际"},{"5","体育"},{"5+","体育赛事"},
+  {"6","电影"},{"7","国防军事"},{"8","电视剧"},{"9","纪录"},{"10","科教"},{"11","戏曲"},
+  {"12","社会与法"},{"13","新闻"},{"14","少儿"},{"15","音乐"},{"16","奥林匹克"},{"17","农业农村"}
+ };
  static string StationId(string title){
-  string s=Canon(title);
-  var cctv=Regex.Match(s,@"^CCTV-?([1-9]|1[0-7])(\+)?$");
-  if(cctv.Success)return "CCTV"+cctv.Groups[1].Value+cctv.Groups[2].Value;
+  string s=Canon(title).Replace('＋','+');
+  var cctv=Regex.Match(s,@"^CCTV-?([0-9]+\+?)(.*)$");
+  if(cctv.Success){
+   string number=cctv.Groups[1].Value,suffix=cctv.Groups[2].Value,name;
+   if(StationNames.TryGetValue(number,out name)&&(suffix==""||suffix==name||suffix=="-"+name))return "CCTV"+number;
+   return "";
+  }
   return Regex.IsMatch(s,@"^[\u4e00-\u9fff]{2,8}卫视$")?s:"";
  }
  static bool SameStation(Entry first,Entry candidate){
@@ -652,6 +661,16 @@ partial class TV {
    throw new Exception("频道识别错误");
   b.ChannelGroup=a.ChannelGroup;b.PlaylistSource=to;
   if(SameStation(a,b))throw new Exception("同名地方台跨列表误配");
+  foreach(var pair in StationNames){
+   a.Title="CCTV-"+pair.Key;b.Title="CCTV"+pair.Key+pair.Value;
+   if(!SameStation(a,b))throw new Exception("频道别名未匹配 "+b.Title);
+  }
+  foreach(var title in new[]{"CCTV4美洲","CCTV4欧洲","CCTV4K","CCTV8K","CCTV16(4K)","CCTV5体育赛事","CCTV5+体育","CCTV13综合"})
+   if(StationId(title)!="")throw new Exception("频道版本误配 "+title);
+  var exact=new ChannelSearch{Term="CCTV1"};
+  exact.Add(new[]{"CCTV1综合","CCTV-1","CCTV10","CCTV13新闻","CCTV17"}.Select(t=>new Entry{Title=t,Url=t,PlaylistSource=from}));
+  if(exact.Hits.Count!=2||exact.Visible().Count!=1)throw new Exception("央视编号检索错误");
+  Log("PASS 央视 18 组别名、频道版本隔离和编号精确检索");
   var original=sources;var saved=list;var savedQueue=liveQueue;
   try{
    sources=new List<Source>{from,to};
@@ -663,6 +682,11 @@ partial class TV {
     if(native)deck.AssertFrames();
     if(deck.Actual==Origin(first)||String.IsNullOrEmpty(deck.Actual))throw new Exception("未跨直播列表");
     Log("PASS 河南卫视 Kimentanm 模拟中断 -> Supprise 主窗口实播 "+deck.Actual);
+    if(native){
+     bool savedAuto=autoSwitch;
+     try{autoSwitch=false;await deck.VerifyManualStation();}
+     finally{autoSwitch=savedAuto;}
+    }
    }finally{deck.Close();}
   }finally{sources=original;list=saved;liveQueue=savedQueue;}
  }

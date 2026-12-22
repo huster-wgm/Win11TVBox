@@ -114,13 +114,48 @@ partial class TV {
   }
   void ShowQueue(){
    drawer.Visibility=drawer.IsVisible?Visibility.Collapsed:Visibility.Visible;
+   if(live&&drawer.IsVisible&&!changing)ShowDirectRoutes();
    episodes.SelectedIndex=current;episodes.ScrollIntoView(queue[current]);Wake();
+  }
+  Entry[] StationRoutes(Entry item){
+   if(!live||item.Room!=null||item.PlaylistSource==null)return new Entry[0];
+   var cached=tv.ChannelFeeds(item.PlaylistSource)
+    .Where(s=>s.Channels!=null&&(s.InlineChannels||DateTime.UtcNow<s.ChannelsUntil))
+    .SelectMany(s=>s.Channels);
+   return pool.Concat(cached).Where(e=>e.PlaylistSource!=null&&SameStation(item,e)).Concat(new[]{item})
+    .GroupBy(e=>new{e.Url,e.UA,e.Referer}).Select(g=>g.Contains(item)?item:g.First()).ToArray();
+  }
+  void ShowStationRoutes(WrapPanel strip,Entry item){
+   var routes=StationRoutes(item);
+   if(routes.Length<2)return;
+   var menu=new ContextMenu();
+   var button=new Button{Content="同台线路  ·  "+routes.Length+"  ▾",ContextMenu=menu,ToolTip="选择已加载的同频道线路"};
+   menu.PlacementTarget=button;
+   menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+   button.Click+=(s,e)=>menu.IsOpen=true;
+   foreach(var group in routes.GroupBy(e=>e.PlaylistSource)){
+    int n=0;
+    foreach(var route in group){
+     var choice=new MenuItem{Header=group.Key.Caption+"  ·  "+(++n),Tag=route,IsChecked=route==item,IsEnabled=route!=item};
+     choice.Click+=async(s,e)=>{
+      if(closed||changing||queue[current]!=item)return;
+      int index=Array.IndexOf(queue,route);
+      if(index>=0){await Switch(index);return;}
+      queue=(Entry[])queue.Clone();queue[current]=route;
+      episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(route);
+      await Next();
+     };
+     menu.Items.Add(choice);
+    }
+   }
+   strip.Visibility=Visibility.Visible;strip.Children.Add(button);
   }
   void ShowDirectRoutes(){
    var strip=Get<WrapPanel>("directRoutes");
    strip.Children.Clear();strip.Visibility=Visibility.Collapsed;
    if(HasT4Choices){ShowT4Choices(strip);return;}
    var item=queue[current];
+   if(live&&item.PlaylistSource!=null){ShowStationRoutes(strip,item);return;}
    if(item.DirectRoutes==null||item.DirectRoutes.Length<2)return;
    strip.Visibility=Visibility.Visible;
    foreach(var ep in item.DirectRoutes){
@@ -824,11 +859,28 @@ partial class TV {
   }
   public bool OfferDirectRoutes(){
    var routes=queue[current].DirectRoutes;
-   if(closed||!HasT4Choices&&(routes==null||routes.Length<2))return false;
+   if(closed||!HasT4Choices&&(routes==null||routes.Length<2)&&StationRoutes(queue[current]).Length<2)return false;
    clock.Text="加载失败";
    Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他线路或分集";
    if(!drawer.IsVisible)ShowQueue();
    return true;
+  }
+  public async Task VerifyManualStation(){
+   var target=queue[current];
+   var failed=target.CopyWebRow();failed.Url="https://example.invalid/interrupted.m3u8";
+   int index=current;
+   queue=(Entry[])queue.Clone();queue[index]=failed;episodes.ItemsSource=queue;
+   pool=new[]{target}.Concat(pool).ToArray();
+   try{await Start(false,false,true);}
+   catch(Exception){if(!OfferDirectRoutes())throw;}
+   if(!drawer.IsVisible)throw new Exception("未显示直播备线");
+   var menu=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single().ContextMenu;
+   var choice=menu.Items.OfType<MenuItem>().Single(x=>x.Tag==target);
+   choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+   await WaitFor(()=>!changing&&engine is FramePlayer&&((FramePlayer)engine).Frames>20,18000,"手选直播线路");
+   if(tv.autoSwitch||current!=index||episodes.SelectedItem!=target||queue[index]!=target)throw new Exception("手动直播换线队列错误");
+   AssertFrames();
+   Log("PASS 关闭自动换源后，手动选择同台线路，原位置主窗口出画");
   }
   public async Task VerifyManualDirect(){
    if(!testingDeck||queue.Length!=2)throw new Exception("缺少手动换线样本");
