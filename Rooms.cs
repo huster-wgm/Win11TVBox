@@ -295,7 +295,8 @@ partial class TV {
    strip.Children.Add(new TextBlock{Text="搜索  "+section.RoomQuery,Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center});
    return;
   }
-  double room=rows.ActualWidth-220;
+  bool signals=(section.Room==LiveGzLabel||section.Room==BallLabel)&&!loading&&list.Any(e=>!e.Upcoming);
+  double room=rows.ActualWidth-220-(signals?95:0);
   var overflow=new ContextMenu();
   for(int i=0;i<tabs.Length;i++){
    int index=i;
@@ -317,6 +318,12 @@ partial class TV {
    strip.Children.Add(button);
   }
   if(section.Room==LiveGzLabel)GzNamesButton(strip);
+  if(signals){
+   var check=new Button{Content=signalScan==null?"检查信号":"停止检查",FontSize=13,IsEnabled=gzNames==null,
+    ToolTip="检查筛选结果中最多 8 场已开赛比赛，优先检查未测场次。仅验证播放清单，点击比赛时重新连接。"};
+   check.Click+=async (s,e)=>{if(signalScan!=null)CancelSignals();else await ScanSignals(ProbeMatch);};
+   strip.Children.Add(check);
+  }
  }
  async Task WaitRoomList(){
   for(int n=0;n<220&&loading;n++)await Task.Delay(100);

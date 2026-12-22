@@ -45,7 +45,18 @@ public class Entry : System.ComponentModel.INotifyPropertyChanged {
  internal D[] BiliFilters;
  internal DateTime MatchStart;
  internal bool Upcoming,GzTeams;
- public string MatchState{get{return Upcoming?"待开赛":Room=="吃瓜"?"已开赛":"直播中";}}
+ internal DateTime SignalChecked;
+ string signalNote;
+ internal void ReportSignal(string text){
+  signalNote=text;SignalChecked=DateTime.UtcNow;
+  var notify=PropertyChanged;
+  if(notify!=null){
+   notify(this,new System.ComponentModel.PropertyChangedEventArgs("MatchState"));
+   notify(this,new System.ComponentModel.PropertyChangedEventArgs("MatchColor"));
+  }
+ }
+ public string MatchColor{get{return signalNote==null?"#9ACDEB":signalNote.EndsWith("清单正常")?"#76DEB1":"#E9BB83";}}
+ public string MatchState{get{return Upcoming?"待开赛":signalNote??(Room=="吃瓜"?"已开赛":"直播中");}}
  public string MatchSeparator{get{return Room=="吃瓜"&&!GzTeams?"北京时间":"VS";}}
  public string HomeTeam{get;set;} public string AwayTeam{get;set;}
  public string ChannelGroup{get;set;} public string Number{get;set;}
@@ -339,6 +350,7 @@ partial class TV {
  bool bypassHome;
 
  async Task Refresh(bool force=false){
+  CancelSignals();
   ClearGzSearch();ClearGzDetail();
   w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;Find<Button>("scope").IsEnabled=false;
   ClearChannelSearch();ResetIndex();recent.Clear();bypassHome=force;
@@ -349,6 +361,7 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p,bool refreshCategory=false){
+  CancelSignals();
   if(gzNames!=null)gzNames.Cancel();
   CloseTopicPanel();
   ClearChannelSearch();
@@ -414,6 +427,7 @@ partial class TV {
  }
  async void Play(Entry e){
   if(e==null)return;int id=++playing,v=version;
+  CancelSignals();
   if(e.Room==LiveGzLabel&&e.Upcoming){
    if(e.MatchStart>DateTime.UtcNow){status.Text=e.Title+"   ·   预计 "+e.Number+" 开赛（北京时间）";return;}
    e.Upcoming=false;Filter();
@@ -734,7 +748,7 @@ partial class TV {
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   rows.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>QueueIndexImages()));
   SetupLibrary();SetupSharePreview();SetupTopicPanel();
-  w.Closed+=(s,e)=>{ClearGzSearch();ClearGzDetail();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
+  w.Closed+=(s,e)=>{if(signalScan!=null)signalScan.Cancel();ClearGzSearch();ClearGzDetail();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
   w.PreviewKeyDown+=(s,e)=>{if(sharePage==null&&activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();
@@ -754,7 +768,7 @@ partial class TV {
    FillCategories(menu);
    menu.IsOpen=true;
   };
-  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{ClearChannelSearch();livePage=0;Filter();};
+  Find<Button>("back").Click+=(s,e)=>Back();nav.SelectionChanged+=(s,e)=>SelectProvider(nav.SelectedItem as Source);query.TextChanged+=(s,e)=>{CancelSignals();ClearChannelSearch();livePage=0;Filter();};
   Find<Button>("vod").Click+=(s,e)=>ChangeTab(true);Find<Button>("live").Click+=(s,e)=>ChangeTab(false);Find<Button>("reload").Click+=async(s,e)=>await Refresh(true);
   Find<Button>("prev").Click+=(s,e)=>TurnPage(-1);Find<Button>("next").Click+=(s,e)=>TurnPage(1);
   rows.PreviewMouseLeftButtonUp+=(s,e)=>{if(Mouse.Captured is Button)return;var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};

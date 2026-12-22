@@ -228,9 +228,70 @@ partial class TV {
   return cards;
  }
  CancellationTokenSource gzNames;
+ CancellationTokenSource signalScan;
+ void CancelSignals(){
+  if(signalScan==null)return;
+  signalScan.Cancel();
+  signalScan=null;
+  if(InRooms){status.Text="已停止检查信号";Shortcuts();}
+ }
+ static async Task<bool> ProbeMatch(Entry match,CancellationToken stop){
+  if(match.Upcoming)return false;
+  if(match.Room==BallLabel){
+   var links=await BallStreams(match,stop);
+   return await ProbeBall(RoomOrder(links,null),(link,t)=>Get(link,match.UA,t,match.Url),
+    link=>Task.FromResult(true),()=>stop.IsCancellationRequested);
+  }
+  if(match.Room!=LiveGzLabel)return false;
+  var offers=await GzRequest(match.Id,()=>stop.IsCancellationRequested);
+  foreach(var line in GzLines(offers,match.Id)){
+   stop.ThrowIfCancellationRequested();
+   try{if(HlsManifest(await Get(line.Url,line.UA??desktop,stop)))return true;}
+   catch(System.Net.Http.HttpRequestException){/* Other commentary tracks may still be live. */}
+  }
+  return false;
+ }
+ async Task ScanSignals(Func<Entry,CancellationToken,Task<bool>> probe){
+  if(signalScan!=null||gzNames!=null||!InRooms||loading)return;
+  var games=rows.Items.OfType<Entry>().Where(x=>!x.Upcoming&&(x.Room==LiveGzLabel||x.Room==BallLabel))
+   .OrderBy(x=>x.SignalChecked).Take(8).ToList();
+  if(games.Count==0){status.Text="当前筛选中没有已开赛的比赛";return;}
+  int id=version,ready=0,tested=0;
+  var snapshot=list;
+  using(var scan=signalScan=new CancellationTokenSource(30000)){
+   Func<bool> stale=()=>signalScan!=scan||version!=id||list!=snapshot||activeDeck!=null||!InRooms;
+   try{
+    Shortcuts();
+    foreach(var game in games){
+     if(stale()||scan.IsCancellationRequested)break;
+     status.Text="正在检查 "+(tested+1)+" / "+games.Count+"    "+game.Title;
+     string state;
+     using(var limit=CancellationTokenSource.CreateLinkedTokenSource(scan.Token)){
+      limit.CancelAfter(5000);
+      try{
+       bool ok=await probe(game,limit.Token);
+       limit.Token.ThrowIfCancellationRequested();
+       state=ok?"清单正常":"未见清单";
+       if(ok)ready++;
+      }catch(OperationCanceledException){state="检查超时";}
+      catch(Exception){state="检查失败";}
+     }
+     if(stale()||scan.IsCancellationRequested)break;
+     game.ReportSignal(DateTime.UtcNow.AddHours(8).ToString("HH:mm")+"  "+state);
+     tested++;
+    }
+    if(!stale())status.Text="已检查 "+tested+" 场，"+ready+" 场取得原站播放清单。"+(section.Room==LiveGzLabel&&autoSwitch?"点击播放时还会核对同场备线。":"实际出画以播放为准。");
+   }finally{
+    if(signalScan==scan){
+     signalScan=null;
+     if(InRooms&&activeDeck==null)Shortcuts();
+    }
+   }
+  }
+ }
  void GzNamesButton(StackPanel strip){
   if(!autoSwitch||loading||!list.Any(x=>x.Room==LiveGzLabel&&!x.Upcoming&&!x.GzTeams))return;
-  var button=new Button{Content=gzNames==null?"核对队名":"核对中…",IsEnabled=gzNames==null,FontSize=13,
+  var button=new Button{Content=gzNames==null?"核对队名":"核对中…",IsEnabled=gzNames==null&&signalScan==null,FontSize=13,
    ToolTip="查询 88 看球已开赛场次，按项目、编号和开赛时间核对双方队名"};
   button.Click+=async(s,e)=>await UpdateGzNames();
   strip.Children.Add(button);
@@ -326,6 +387,41 @@ partial class TV {
    if(SavedSchedule(file,30,1)!=null)throw new IOException("取消后覆盖缓存");
    Log("PASS 吃瓜强制刷新、超时回退、半小时过期、取消保护");
   }finally{File.Delete(path);}
+ }
+ async Task CheckSignals(bool live){
+  if(!GzSite(PluginSite(Json("{'key':'吃瓜','api':'csp_LiveGz','type':3}"))))throw new IOException("吃瓜别名未识别");
+  ChangeTab(false);
+  nav.SelectedItem=sources.Single(x=>x.Room==(live?LiveGzLabel:BallLabel));
+  if(live){
+   section.RoomGroup=1;ShowList(1);await WaitShelf();
+   if(!list.Any(x=>!x.Upcoming))throw new IOException("暂无已开赛篮球场次");
+   await ScanSignals(ProbeMatch);
+   if(!list.Any(x=>x.SignalChecked!=default(DateTime))||list.Any(x=>x.Url!=null||x.Upcoming&&x.SignalChecked!=default(DateTime))||activeDeck!=null)
+    throw new IOException("场次检查状态或地址留存错误");
+   Log("PASS 吃瓜原站清单检查 "+status.Text);
+   foreach(var game in list.Where(x=>x.SignalChecked!=default(DateTime)))Log(game.Title+" "+game.MatchState);
+   Capture(w,"sports-signals.png");
+   return;
+  }
+  ++version;loading=false;
+  list=Enumerable.Range(0,12).Select(i=>new Entry{Title="联赛 "+i,Id=i.ToString(),Room=BallLabel,
+   HomeTeam="甲",AwayTeam="乙",ChannelGroup="联赛",Upcoming=i==0,Detail="测试"}).ToList();
+  Filter();
+  if(!Find<StackPanel>("shortcuts").Children.OfType<Button>().Any(x=>Equals(x.Content,"检查信号")))throw new IOException("缺少赛事信号按钮");
+  var checkedIds=new List<string>();
+  await ScanSignals((game,t)=>{checkedIds.Add(game.Id);return Task.FromResult(game.Id=="1");});
+  if(checkedIds.Count!=8||checkedIds.Contains("0")||!list[1].MatchState.Contains("清单正常")||
+     !list[2].MatchState.Contains("未见清单")||activeDeck!=null)throw new IOException("检查误开播放器、数量或信号状态异常");
+  query.Text="联赛 1";
+  var waiting=ScanSignals(async (game,t)=>{
+   if(game.Id!="10")throw new IOException("筛选或未测优先异常");
+   await Task.Delay(5000,t);return true;
+  });
+  if(waiting.IsCompleted)throw new IOException("检查没有进入等待");
+  query.Clear();await waiting;
+  if(signalScan!=null||list[10].SignalChecked!=default(DateTime))throw new IOException("取消后迟到信号覆盖");
+  await CheckBallProbes();
+  Log("PASS 赛事卡片检查上限、跳过待赛、筛选、未测优先、取消与无播放器启动");
  }
  async Task CheckGzNames(){
   var now=DateTime.UtcNow;

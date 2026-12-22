@@ -105,7 +105,7 @@ partial class TV {
  // Normalize data declarations only. Unknown plugin classes remain untouched.
  static readonly HashSet<string> plainPlugins=new HashSet<string>(StringComparer.Ordinal){
   "csp_Bili","csp_Libvio","csp_Alllive","csp_SixV","csp_Bttwoo","csp_Dm84","csp_YueTing",
-  "csp_YpanSo","csp_BpanSo","csp_T4","csp_AppTT","csp_Hanquan","csp_Nmyswv"
+  "csp_YpanSo","csp_BpanSo","csp_T4","csp_AppTT","csp_Hanquan","csp_Nmyswv","csp_LiveGz"
  };
  static D PluginSite(D raw){
   if(Read(raw,"type")!="3")return raw;
