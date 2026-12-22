@@ -29,7 +29,10 @@ partial class TV {
     }
    }
   }
-  return grouped.OrderByDescending(f=>Canon(f.Title)==Canon(term)).ThenByDescending(f=>f.Versions!=null).ToList();
+  JoinGimySeason(grouped);
+  string queryTitle=Canon(term);
+  return grouped.OrderByDescending(f=>Canon(f.Title)==queryTitle||f.Versions!=null&&f.Versions.Any(v=>Gimy(v.Site)&&Canon(v.Title)==queryTitle))
+   .ThenByDescending(f=>f.Versions!=null).ToList();
  }
  async void SelectVersion(Entry film){
   int v=version,id=++playing;
@@ -365,7 +368,8 @@ partial class TV {
   var search=WithoutReleaseYear(title,original.Year);
   if(original.PlayId!=null)search=GimyBase(original.Site,search);
   var plans=Providers(search,false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
-   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&CompatibleType(original.WorkType,f.WorkType)&&SameWork(f.Title,f.Year,title,original.Year))
+   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&CompatibleType(original.WorkType,f.WorkType)&&
+    (SameWork(f.Title,f.Year,title,original.Year)||original.PlayId!=null&&GimyAlias(original,f.Site,f.Title,f.Year)))
   }).OrderByDescending(x=>x.Known!=null).ThenByDescending(x=>x.Known!=null&&KnownNativeFilm(x.Known)).ToArray();
   foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop,original.WorkType,original.PlayId==null?null:original);
  }
@@ -1368,6 +1372,8 @@ partial class TV {
     Log("检索计时 "+provider.Name+" "+timing);
    }
    if(matches.Count==0)throw new Exception("未命中目标片名");
+   foreach(var card in list.Where(x=>x.Title==term&&x.Versions!=null))
+    Log("全源分组 "+card.Title+" "+card.Year+" "+String.Join("、",card.Versions.Select(v=>Origin(v)+(v.Title==term?"":"（"+v.Title+"）"))));
    Log("PASS 全源同名 "+term+" "+String.Join("、",matches.Select(Origin).Distinct()));
   }
  }

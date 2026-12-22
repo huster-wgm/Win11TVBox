@@ -183,6 +183,7 @@ partial class TV {
     if(name=="文采换源"){await CheckWcRoute();continue;}
     if(name=="文采网页"||name=="文采原生"){await CheckWencai(name=="文采原生");continue;}
     if(name=="剧迷首季"){await CheckGimySeason();continue;}
+    if(name=="剧迷合并"){await CheckGimyCards();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
     if(name=="瓜子换源"){await CheckGzRoute();continue;}
     if(name=="热播双线"){await CheckRebo();continue;}

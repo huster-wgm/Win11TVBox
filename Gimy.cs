@@ -39,13 +39,25 @@ partial class TV {
   int last=!search&&html.Contains("page="+(page+1)+"\"")?page+1:page;
   var rows=new List<Entry>();
   var ids=new HashSet<string>();
-  foreach(Match tag in Regex.Matches(html,@"<a\s+class=""video-pic loading""[^>]{1,4096}>")){
+  var tags=Regex.Matches(html,@"<a\s+class=""video-pic loading""[^>]{1,4096}>");
+  for(int i=0;i<tags.Count;i++){
+   var tag=tags[i];
    var id=Regex.Match(WebAttr(tag.Value,"href"),@"\A/voddetail2/([0-9]{5,12})\.html\z").Groups[1].Value;
    string name=GimyTitle(WebAttr(tag.Value,"title").Split('/')[0].Trim());
    if(id==""||name==""||!ids.Add(id))continue;
    string year=Regex.Match(id,@"^(?:19|20)\d\d").Value;
-   rows.Add(new Entry{Site=src.Site,FilmId=id,Title=name,Year=year,Label=src.Site.Name,LastPage=last,
-    Image=GimyRoot+"/poster_s/"+id+".jpg",Detail=year});
+   string kind=null,progress="";
+   if(search){
+    int start=tag.Index+tag.Length,end=i+1<tags.Count?tags[i+1].Index:html.Length;
+    string card=html.Substring(start,Math.Min(4096,end-start));
+    progress=GimyTitle(Regex.Match(card,@"狀態：</span>\s*([^<]{1,48})</li>").Groups[1].Value.Trim());
+    if(progress=="无播放")continue;
+    string section=Regex.Match(card,@"類型：</span>\s*<a[^>]{0,256}href=""/(movie|drama|anime)0?/").Groups[1].Value;
+    if(section=="movie")kind="电影";
+    else if(section=="drama"||section=="anime"&&Regex.IsMatch(progress,@"^第(?:[2-9]|\d{2,5})集$"))kind="剧集";
+   }
+   rows.Add(new Entry{Site=src.Site,FilmId=id,Title=name,Year=year,Label=src.Site.Name,LastPage=last,WorkType=kind,
+    Image=GimyRoot+"/poster_s/"+id+".jpg",Detail=(progress+"   "+year).Trim()});
   }
   if(home)for(int i=1;i<gimyNames.Length;i++)rows.Add(new Entry{Site=src.Site,TypeId=gimyCategories[i],Title=gimyNames[i],Label="分类"});
   return SaveWeb(src.Site,path,rows);
@@ -61,7 +73,7 @@ partial class TV {
   foreach(Match m in Regex.Matches(html,@"href=""(/eps/"+film.FilmId+@"-([a-z0-9-]{1,48})\.html)"">([^<>]{1,96})</a>")){
    string link=m.Groups[1].Value;
    if(!seen.Add(link))continue;
-   rows.Add(new Entry{Site=film.Site,Series=film.Title,Year=film.Year,PlayId=link,Label="橘猫多线",Detail=film.Title,
+   rows.Add(new Entry{Site=film.Site,Series=film.Title,Year=film.Year,WorkType=film.WorkType,PlayId=link,Label="橘猫多线",Detail=film.Title,
     UA=desktop,Referer=GimyRoot+"/",Title=GimyTitle(WebUtility.HtmlDecode(m.Groups[3].Value).Trim())});
   }
   if(rows.All(x=>Regex.IsMatch(x.Title,@"^第?[0-9]{1,6}[集期]?$")))
@@ -219,12 +231,60 @@ partial class TV {
  static string GimyBase(Catalog site,string name){
   return Gimy(site)?Regex.Replace(name??"",@"(?<=\S)\s+第(?:一|1)季$",""):name;
  }
+ // Keep original provider titles for detail requests. Only join a unique
+ // first-season listing to a single, independently dated series card.
+ static void JoinGimySeason(List<Entry> cards){
+  var aliases=cards.Where(x=>Gimy(x.Site)&&x.WorkType=="剧集"&&x.Versions==null&&
+   GimyBase(x.Site,x.Title)!=x.Title&&Regex.IsMatch(x.Year??"",@"^(19|20)\d\d$"))
+   .GroupBy(x=>new{Title=Canon(GimyBase(x.Site,x.Title)),x.Year}).ToList();
+  foreach(var group in aliases){
+   if(group.Key.Title.Length<2||group.Count()!=1)continue;
+   var season=group.Single();
+   var matches=cards.Where(x=>Canon(x.Title)==group.Key.Title&&x.WorkType!="电影"&&!x.ShortForm&&
+    (x.FilmId!=null||x.LibPath!=null)&&!IsMdd(x.Site)&&
+    (x.Versions??new[]{x}).Any(v=>v.Year==season.Year)).Take(2).ToList();
+   if(matches.Count!=1)continue;
+   var card=matches[0];
+   var versions=card.Versions??new[]{card};
+   if(versions.Any(v=>Gimy(v.Site)||v.WorkType=="电影"||!SameYear(v.Year,season.Year)))continue;
+   var merged=card.CopyWebRow();
+   merged.Versions=versions.Concat(new[]{season}).ToArray();
+   merged.Detail=season.Year+"   ·   "+merged.Versions.Length+" 个来源  ·  "+String.Join("、",merged.Versions.Select(Origin));
+   cards[cards.IndexOf(card)]=merged;
+   cards.Remove(season);
+  }
+ }
  static bool GimyAlias(Entry first,Catalog other,string name,string year){
   if(first.Single||first.ShortForm||first.FeedSound||first.WorkType=="电影"||
      !Regex.IsMatch(first.Year??"",@"^(19|20)\d\d$")||year!=first.Year||
      !Regex.IsMatch(EpisodeKey(first.Title),@"^集[1-9]\d*$")||Gimy(first.Site)==Gimy(other))return false;
   string left=GimyBase(first.Site,first.Series),right=GimyBase(other,name);
   return (left!=first.Series||right!=name)&&Canon(left).Length>=2&&Canon(left)==Canon(right);
+ }
+ async Task CheckGimyCards(){
+  var gm=Providers("仙逆",true).Single(x=>Gimy(x.Site));
+  var gy=Providers("仙逆",true).Single(x=>x.Name=="光影");
+  var results=await Task.WhenAll(SearchProvider(gm,1,CancellationToken.None),SearchProvider(gy,1,CancellationToken.None));
+  var season=results[0].Single(x=>x.Title=="仙逆 第一季"&&x.Year=="2023");
+  var show=results[1].Single(x=>x.Title=="仙逆"&&x.Year=="2023");
+  if(season.WorkType!="剧集"||results[0].Any(x=>x.Detail.Contains("无播放")))throw new IOException("剧迷搜索状态识别失败");
+  var merged=GroupFilms(results.SelectMany(x=>x).ToList(),"仙逆").First();
+  if(merged.Title!="仙逆"||!merged.PosterDetail.Contains("2023")||merged.Versions==null||!merged.Versions.SequenceEqual(new[]{show,season})||
+     season.Title!="仙逆 第一季"||show.Versions!=null)throw new IOException("首季未合并或污染原片目");
+  foreach(string change in new[]{"第二季","电影","年份缺失","错年","短剧","重名"}){
+   var copy=show.CopyWebRow();var other=season.CopyWebRow();
+   if(change=="第二季")other.Title="仙逆 第二季";
+   if(change=="电影")copy.WorkType="电影";
+   if(change=="年份缺失")copy.Year="";
+   if(change=="错年")copy.Year="2024";
+   if(change=="短剧")copy.ShortForm=true;
+   var rows=new List<Entry>{copy,other};
+   if(change=="重名")rows.Add(copy.CopyWebRow());
+   if(GroupFilms(rows,"仙逆").Count!=rows.Count)throw new IOException("剧迷首季误合并 "+change);
+  }
+  var episodes=await ReadFilm(merged.Versions[1]);
+  if(!episodes.Any(x=>x.Series==season.Title&&EpisodeKey(x.Title)=="集2"))throw new IOException("合并后无法选集");
+  Log("PASS 光影和剧迷首季合并、同名隔离、跳过无播放片目、保留原名及选集 "+episodes.Count+" 集");
  }
  async Task CheckGimySeason(){
   const string master="https://example.org/master.m3u8";
