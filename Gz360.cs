@@ -14,6 +14,11 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string GzRoot="https://gz360.tv";
  static bool Gz(Catalog site){return site!=null&&site.Key=="gz360";}
+ static bool GzManifest(string url){
+  if(!Hls(url))return false;
+  var uri=new Uri(url);
+  return uri.Scheme=="https"&&uri.IsDefaultPort&&uri.Fragment==""&&uri.IdnHost=="wjm.eny7kg.com";
+ }
  static readonly string[] gzGroups={"动漫 · 冒险|5|4|50","动漫 · 热血|5|4|51","动漫 · 搞笑|5|4|52","动漫 · 推理|5|4|54",
   "电影 · 动作|3|1|84","电影 · 喜剧|3|1|66","电影 · 古装|3|1|7","国产剧 · 都市|4|2|16","国产剧 · 古装|4|2|22","国产剧 · 喜剧|4|2|20"};
  static string GzAddress(Source src){
@@ -97,6 +102,7 @@ partial class TV {
      if(!button)return false;
      if(!button.closest('.episode').classList.contains('select')){
       window.tvPrior=v.currentSrc;
+      window.tvGzStart=performance.now();
       button.click();
       return true;
      }
@@ -280,10 +286,10 @@ partial class TV {
    list=moved?eps:new List<Entry>{ep};
    sources=original.Where(x=>x.Site!=null&&x.Site.Key=="光影").ToList();
    var deck=new Deck(this,ep,true);
-   try{await deck.Start(true);await deck.VerifyWebStall(missing,moved);}finally{deck.Close();}
+   try{deck.TestWebsiteOnly=true;await deck.Start(true);await deck.VerifyWebStall(missing,moved);}finally{deck.Close();}
   }finally{sources=original;list=prior;autoSwitch=originalSwitch;}
  }
- async Task CheckGz(bool reuse=false){
+ async Task CheckGz(bool reuse=false,bool native=false,int index=1){
   var src=sources.Single(x=>Gz(x.Site));
   var timer=Stopwatch.StartNew();
   var results=await NativePage(new Source{Category="catalogSearch",Site=src.Site,Name=src.Name,Url="仙逆"},1);
@@ -294,10 +300,13 @@ partial class TV {
   list=await ReadFilm(film);
   Log("瓜子选片 "+(before!=gzReuseCount?"复用搜索页":film.FilmId.StartsWith("gz:")?"重新加载":"直达详情"));
   Log("瓜子官网 "+film.Title+" "+list.Count+" 集 "+timer.ElapsedMilliseconds+"ms");
-  if(list.Count<100)throw new IOException("分集不完整");
+  if(list.Count<100||EpisodeKey(list[index].Title)!=EpisodeKey((index+1).ToString()))throw new IOException("分集不完整");
   int starts=gzDetailPlays;
-  await Watch(list[1],true);
+  if(native){
+   var deck=new Deck(this,list[index],true);
+   try{await deck.Start(true);deck.AssertFrames();}finally{deck.Close();}
+  }else await Watch(list[index],true);
   if(reuse&&gzDetailPlays==starts)throw new IOException("瓜子未复用详情页出画");
-  Log("PASS 瓜子官网检索、同名区分、分集、第二集主窗口实播和控制");
+  Log("PASS 瓜子官网检索、同名区分、分集、"+list[index].Title+"主窗口实播和控制");
  }
 }

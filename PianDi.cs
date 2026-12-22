@@ -298,6 +298,9 @@ partial class TV {
    int http=0,w=0,h=0;
    double duration=0,position=-1,first=-1;
    bool sought=false;
+   // A fresh start only needs clock alignment. Seeking while the first
+   // segment is opening can discard the decoder's initial buffer.
+   bool nearStart=playlist!=null&&pos<=2;
    int cueFrames=0;
    double syncRate=0;
    string failure=null;long failedAt=0;
@@ -311,7 +314,7 @@ partial class TV {
     {
      frames=new FramePlayer(Get<System.Windows.Controls.Grid>("mediaHost"),volume.Value,true,false);
      trial=previewTrial=frames;
-     if(playlist!=null)await frames.PrepareHls(url,desktop,WcRoot+"/",testingDeck,false,playlist,true);
+     if(playlist!=null)await frames.PrepareHls(url,desktop,(Gz(ep.Site)?GzRoot:WcRoot)+"/",testingDeck,false,playlist,true);
      else await frames.PrepareStream(new MediaRangeStream(url,true));
      if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
     }
@@ -320,9 +323,9 @@ partial class TV {
     while(timer.ElapsedMilliseconds<(playlist==null?8500:14000)){
      await Task.Delay(40);
      if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
-     if(playlist!=null&&!sought&&pos>2&&frames.CuePreview(pos+2.5,length)){
+     if(playlist!=null&&!nearStart&&!sought&&pos>2&&frames.CuePreview(pos+2.5,length)){
       sought=true;first=-1;cueFrames=frames.Frames;
-      if(testingDeck)Log("文采定位 "+pos.ToString("0.00")+"s "+timer.ElapsedMilliseconds+"ms");
+      if(testingDeck)Log(ep.Site.Name+"定位 "+pos.ToString("0.00")+"s "+timer.ElapsedMilliseconds+"ms");
      }
      for(int i=0;i<64;i++){
       object value;
@@ -347,9 +350,10 @@ partial class TV {
      if(playlist!=null&&frames.Frames<=cueFrames+2)continue;
      if(Math.Abs(duration-length)>2)return "时长不匹配";
      if(Math.Abs(position-pos)>.65){
-      if(playlist!=null&&sought&&Math.Abs(pos-position)<7){
+      if(playlist!=null&&(sought||nearStart)&&Math.Abs(pos-position)<7){
        double next=position<pos?2.0:.5;
        if(syncRate!=next){trial.Send("set","speed",next);syncRate=next;}
+       continue;
       }
       if(!sought&&pos+2<duration){
        trial.Send("seek",pos+.35,"absolute+exact");
@@ -358,7 +362,9 @@ partial class TV {
       continue;
      }
      if(syncRate!=0){trial.Send("set","speed",rates[rate]);syncRate=0;}
-     if(playlist!=null?!await WcCurrent(page,ep):await PdCurrent(page,ep)!=url)return "官网已切换视频";
+     bool matches=playlist==null?await PdCurrent(page,ep)==url:
+      Gz(ep.Site)?await GzCurrentManifest(page,ep)==url:await PreviewCurrent(page,ep);
+     if(!matches)return "官网已切换视频";
      if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
      if(Math.Abs(position-pos)>.9)continue;
      double offset=Math.Abs(position-pos);
@@ -369,7 +375,7 @@ partial class TV {
      preview=null;previewCommands.Clear();page.Close();
      if(frames!=null)frames.Attach();
      Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=frames==null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
-     Get<System.Windows.Controls.TextBlock>("sourceName").Text=playlist!=null?"文采  ·  Windows":frames!=null?"片帝  ·  Windows":"片帝  ·  原生播放";
+     Get<System.Windows.Controls.TextBlock>("sourceName").Text=playlist!=null?ep.Site.Name+"  ·  Windows":frames!=null?"片帝  ·  Windows":"片帝  ·  原生播放";
      width=w;height=h;length=duration;pos=position;
      Send("set","mute",testingDeck||muted);
      var monitor=ReadEvents(engine,run);

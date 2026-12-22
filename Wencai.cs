@@ -11,21 +11,6 @@ using System.Threading.Tasks;
 partial class TV {
  const string WcRoot="https://www.hellorlgzf7sn.com";
  static bool Wencai(Catalog site){return site!=null&&site.Key=="jpys-web";}
- static bool WcManifest(string url){
-  if(!Hls(url))return false;
-  var uri=new Uri(url);
-  return uri.Scheme=="https"&&uri.IsDefaultPort&&uri.Fragment==""&&Regex.IsMatch(uri.IdnHost,@"\Appvod[0-9]{1,4}\.zyxsuntech\.com\z");
- }
- static async Task<bool> WcCurrent(SiteParser page,Entry ep){
-  if(page.closed||page.web.CoreWebView2.Source!=WcRoot+ep.PlayId)return false;
-  try{
-   var check=page.web.ExecuteScriptAsync(@"(()=>{
-    const v=document.querySelector('.xgplayer video');
-    return !!v&&v.readyState>=1&&v.videoWidth>0&&v.duration>0&&!v.paused&&!v.mediaKeys&&!v.srcObject&&v.currentSrc.startsWith('blob:')&&!document.body.innerText.includes('试看');
-   })()");
-   return await Task.WhenAny(check,Task.Delay(900))==check&&await check=="true"&&!page.closed&&page.web.CoreWebView2.Source==WcRoot+ep.PlayId;
-  }catch(Exception){return false;}
- }
  static readonly string[] wcTypes={"1","2","3","4","88"};
  static readonly string[] wcNames={"电影","电视剧","综艺","动漫","短剧"};
  static Task<string> WcText(string path,CancellationToken stop){

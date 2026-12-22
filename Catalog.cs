@@ -196,6 +196,7 @@ partial class TV {
      if(list.Count==0)throw new System.IO.IOException("未返回搜索结果");
      continue;
     }
+    if(name=="瓜子原生"||name=="瓜子首集原生"){await CheckGz(false,true,name=="瓜子首集原生"?0:1);continue;}
     if(name=="瓜子网页"||name=="瓜子详情复用"){await CheckGz(name=="瓜子详情复用");continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}

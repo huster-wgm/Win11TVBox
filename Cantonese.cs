@@ -275,6 +275,52 @@ partial class TV {
    await ready;
   }
   readonly List<object[]> previewCommands=new List<object[]>();
+  static bool PreviewManifest(Catalog site,string url){
+   if(Gz(site))return GzManifest(url);
+   if(!Wencai(site)||!Hls(url))return false;
+   var uri=new Uri(url);
+   return uri.Scheme=="https"&&uri.IsDefaultPort&&uri.Fragment==""&&Regex.IsMatch(uri.IdnHost,@"\Appvod[0-9]{1,4}\.zyxsuntech\.com\z");
+  }
+  static bool PreviewAddress(string url,Entry ep){
+   if(Gz(ep.Site))return url.Split('?')[0]==GzRoot+ep.PlayId.Split('?')[0];
+   return Wencai(ep.Site)&&url==WcRoot+ep.PlayId;
+  }
+  public bool TestWebsiteOnly;
+  static async Task<string> GzCurrentManifest(SiteParser page,Entry ep){
+   if(!await PreviewCurrent(page,ep))return null;
+   try{
+    var read=page.web.ExecuteScriptAsync(@"(()=>{
+     const urls=new Set(performance.getEntriesByType('resource')
+      .filter(r=>r.startTime>=(window.tvGzStart||0)&&r.name.startsWith('https://wjm.eny7kg.com/')&&new URL(r.name).pathname.endsWith('.m3u8'))
+      .map(r=>r.name));
+     return urls.size===1?[...urls][0]:null;
+    })()");
+    if(await Task.WhenAny(read,Task.Delay(600))!=read)return null;
+    var url=new JavaScriptSerializer().Deserialize<string>(await read);
+    return GzManifest(url)?url:null;
+   }catch(Exception){return null;}
+  }
+  static async Task<byte[]> GzPlaylist(string url){
+   using(var limit=new CancellationTokenSource(2600)){
+    try{
+     var data=await ReadVodPlaylist(url,GzRoot+"/",limit.Token);
+     return CompleteVodPlaylist(data)?data:null;
+    }catch(Exception){return null;}
+   }
+  }
+  static async Task<bool> PreviewCurrent(SiteParser page,Entry ep){
+   if(page.closed||!PreviewAddress(page.web.CoreWebView2.Source,ep))return false;
+   try{
+    var number=Gz(ep.Site)&&ep.PlayId.Contains("?")?ep.PlayId.Split('=')[1]:"";
+    var check=page.web.ExecuteScriptAsync(@"(()=>{
+     const number="+new JavaScriptSerializer().Serialize(number)+@";
+     if(number&&document.querySelector('.episode.select .episode-label')?.textContent.trim()!==number)return false;
+     const v=document.querySelector('.xgplayer video');
+     return !!v&&v.readyState>=1&&v.videoWidth>0&&v.duration>0&&!v.paused&&!v.mediaKeys&&!v.srcObject&&v.currentSrc.startsWith('blob:')&&!document.body.innerText.includes('试看');
+    })()");
+    return await Task.WhenAny(check,Task.Delay(900))==check&&await check=="true"&&!page.closed&&PreviewAddress(page.web.CoreWebView2.Source,ep);
+   }catch(Exception){return false;}
+  }
   async Task StartPreview(Entry ep,int run,bool allowReuse=true){
    bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
    if(pd){
@@ -297,13 +343,14 @@ partial class TV {
    if(closed||generation!=run)return;
    string manifest=null;
    Task<byte[]> playlist=null;
-   if(wc&&!HasMpv)player.web.CoreWebView2.WebResourceResponseReceived+=(s,e)=>{
-    if(closed||generation!=run||player.closed||e.Response.StatusCode!=200||!WcManifest(e.Request.Uri))return;
-    if(player.web.CoreWebView2.Source!=WcRoot+ep.PlayId)return;
+   bool nativePreview=(wc||gz)&&!HasMpv&&!(testingDeck&&TestWebsiteOnly);
+   if(nativePreview)player.web.CoreWebView2.WebResourceResponseReceived+=(s,e)=>{
+    if(closed||generation!=run||player.closed||e.Response.StatusCode!=200||!PreviewManifest(ep.Site,e.Request.Uri))return;
+    if(!PreviewAddress(player.web.CoreWebView2.Source,ep))return;
     if(manifest!=null&&manifest!=e.Request.Uri)CancelPreviewTrial();
     manifest=e.Request.Uri;
     playlist=WebPlaylist(e.Response);
-    if(testingDeck)Log("文采官网清单 "+new Uri(manifest).IdnHost);
+    if(testingDeck)Log(ep.Site.Name+"官网清单 "+new Uri(manifest).IdnHost);
    };
    Get<TextBlock>("sourceName").Text=pd?"片帝  ·  官网播放":wc?"文采  ·  官网播放":gz?"瓜子  ·  官网播放":wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -334,21 +381,33 @@ partial class TV {
     if((wc||pd)&&await player.web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('.art-video-player video,.xgplayer video').getBoundingClientRect();return Math.abs(r.x)<2&&Math.abs(r.y)<2&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2})()")!="true")throw new IOException("官网画面未铺满 "+bounds);
     Log((pd?"片帝":wc?"文采":gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
    }
-   if(playlist!=null){
-    var task=playlist;
-    var url=manifest;
-    var bytes=await Task.WhenAny(task,Task.Delay(500))==task?await task:null;
-    if(closed||generation!=run||player.closed||manifest!=url||paused||drag)return;
-    if(testingDeck)Log("文采完整清单 "+(bytes==null?0:bytes.Length));
-    if(bytes!=null&&await WcCurrent(player,ep)){
-     if(closed||generation!=run||player.closed||manifest!=url)return;
-     var trial=TryNativePreview(player,ep,url,bytes);
-     if(testingDeck)Log("文采原生 "+await trial);
-     else ObservePreviewTrial(trial);
-    }
+   if(nativePreview){
+    Func<Task> prepare=async ()=>{
+     if(gz){
+      var currentUrl=await GzCurrentManifest(player,ep);
+      if(currentUrl==null||closed||generation!=run||player.closed||manifest!=null&&manifest!=currentUrl)return;
+      if(playlist==null){
+       manifest=currentUrl;playlist=GzPlaylist(currentUrl);
+       if(testingDeck)Log("瓜子读取当前分集清单");
+      }
+     }
+     if(playlist==null)return;
+     var task=playlist;
+     var url=manifest;
+     var bytes=await Task.WhenAny(task,Task.Delay(gz?2700:500))==task?await task:null;
+     if(closed||generation!=run||player.closed||manifest!=url||paused||drag)return;
+     if(testingDeck)Log(ep.Site.Name+"完整清单 "+(bytes==null?0:bytes.Length));
+     if(bytes!=null&&await PreviewCurrent(player,ep)){
+      if(closed||generation!=run||player.closed||manifest!=url)return;
+      var result=await TryNativePreview(player,ep,url,bytes);
+      if(testingDeck)Log(ep.Site.Name+"原生 "+result);
+     }
+    };
+    if(testingDeck)await prepare();
+    else ObservePreviewTrial(prepare());
    }
   }
-  async void ObservePreviewTrial(Task<string> trial){
+  async void ObservePreviewTrial(Task trial){
    try{await trial;}
    catch(Exception){if(!closed&&engine!=null&&preview==null)clock.Text="原生播放初始化失败";}
   }
