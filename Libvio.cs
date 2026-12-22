@@ -181,7 +181,11 @@ partial class TV {
      foreach(var ep in entries)ep.Year=year;
     }
     if(film!=null&&Read(obj,"disks")=="True"){
-     if(entries.Count==0)throw new Exception("此片只有网盘资源，可点海报上的「立播官网」查看。");
+     if(entries.Count==0){
+      if(i<=9)continue;
+      throw new LibDiskOnlyException();
+     }
+     if(IncludeCloudSources)
      foreach(var ep in entries)ep.LibDiskPage=path;
     }
     if(entries.Count>0||i>9){
@@ -191,6 +195,9 @@ partial class TV {
    }
    throw new Exception("立播页面未就绪，请稍后重试。");
   }finally{if(!window.closed)window.Close();}
+ }
+ sealed class LibDiskOnlyException:IOException{
+  internal LibDiskOnlyException():base("立播仅提供网盘资源，已跳过。"){}
  }
  static string LibAddress(Source src,int p){
   if(src.Category=="libquery"){
@@ -203,8 +210,14 @@ partial class TV {
  const f=[...document.querySelectorAll('iframe')].find(x=>x.getAttribute('src')?.startsWith('/vid/'));
  const d=f?.contentDocument;if(!d)return {stage:f?'frame':'page'};
  const b=d.querySelector('#tap-play,#lv-init-play');
- if(b&&b.offsetWidth&&!b.dataset.started){b.dataset.started='1';b.click();}
  const v=d.querySelector('video');
+ // The first visible button can precede the page's click handler.
+ if((!v||!v.currentSrc)&&b&&b.offsetWidth&&!b.disabled){
+  if(!b.dataset.started){b.dataset.started=String(Date.now());b.click();}
+  else if(!v&&!b.dataset.retried&&Date.now()-Number(b.dataset.started)>5000){
+   b.dataset.retried='1';b.click();
+  }
+ }
  if(!v)return {stage:b?'control':'no-video'};
  if(v.currentSrc&&v.paused&&!v.dataset.tried){v.dataset.tried='1';v.play().catch(()=>{});}
  return {url:v.currentSrc,stage:v.error?'video-error':v.currentSrc.split(':')[0]||'loading'};
@@ -319,7 +332,27 @@ partial class TV {
    throw new IOException("立播分集复用或副本隔离错误");
   Log("PASS 立播复用搜索和 "+tracks.Count+" 条分集 "+timer.ElapsedMilliseconds+"ms，未创建网页或复用媒体地址");
  }
- async Task CheckLibSwitch(){
+ static void CheckSeriesGaps(){
+  Func<string,string,Entry> item=(n,label)=>new Entry{Title=n,Series="样例",Year="2025",Label=label,
+   WorkType="剧集",PlayId=label+n};
+  var line=new[]{item("第01集","A"),item("第03集","A")};
+  var extra=new[]{item("01","B"),item("02","B"),item("03","B"),item("04","B")};
+  var wrong=item("05","B");wrong.Year="2024";
+  var other=item("06","B");other.Series="另一部";
+  var duplicate=item("07","C");
+  var rows=line.Concat(extra).Concat(new[]{wrong,other,duplicate,item("第07集","C"),item("番外","B"),item("2026","B")}).ToList();
+  MarkSeriesLines(rows);
+  rows.Add(item("08","D"));
+  var pool=rows.ToArray();
+  var full=CompleteSeriesQueue(line[0],line,pool,true);
+  if(!full.SequenceEqual(new[]{line[0],extra[1],line[1],extra[3]})||
+     CompleteSeriesQueue(line[0],line,pool,false)!=line||
+     CompleteSeriesQueue(line[0],line.Reverse().ToArray(),pool,true).Length!=2||
+     !extra[1].QueueText.Contains("B"))throw new IOException("分集补齐或线路隔离错误");
+  Log("PASS 缺集补位、保留首选、同集去重、片名年份及详情页隔离、关闭自动换源");
+ }
+ async Task CheckLibSwitch(bool checkNext=false){
+  CheckSeriesGaps();
   var saved=sources;var prior=list;var oldParent=parent;bool enabled=autoSwitch;
   try{
    sources=saved.Where(s=>s.Category=="lib").ToList();parent=null;autoSwitch=true;
@@ -337,21 +370,35 @@ partial class TV {
    var deck=new Deck(this,first,true);
    try{
     await deck.Start(true,true,true);
-    deck.VerifyLibSwitch(first);
+    await deck.VerifyLibSwitch(first,checkNext);
    }finally{deck.Close();}
   }finally{sources=saved;list=prior;parent=oldParent;autoSwitch=enabled;}
  }
  partial class Deck {
-  public void VerifyLibSwitch(Entry first){
+  public async Task VerifyLibSwitch(Entry first,bool checkNext){
    var ep=queue[current];
+   var line=pool.Where(e=>e.Label==ep.Label).ToArray();
    if(Actual!="立播"||ep.Year!=first.Year||!MatchEpisode(first,ep)||queue.Length<2||
-      queue.Any(e=>e.Year!=ep.Year||e.Label!=ep.Label||e.Series!=first.Series))
+      !queue.Where(e=>e.Label==ep.Label).SequenceEqual(line)||
+      queue.Any(e=>e.Year!=ep.Year||e.Series!=first.Series||e.Site!=ep.Site)||
+      queue.Select(SeriesNumber).Distinct().Count()!=queue.Length)
     throw new IOException("立播同年选集或队列错误");
    AssertEmbedded();
    if(systemVideo){
     if(!DecoderActive||width<=0||height<=0||pos<=0)throw new IOException("立播内嵌播放未出画");
    }else if(!HasMpv)AssertMp4();
-   Log("PASS 模拟首选线路中断，立播 "+ep.Year+" "+ep.Series+" "+ep.Title+" "+ep.Label+" 主窗口实播，同线队列 "+queue.Length);
+   Log("PASS 模拟首选线路中断，立播 "+ep.Year+" "+ep.Series+" "+ep.Title+" "+ep.Label+" 主窗口实播，原线路 "+line.Length+" 集，队列 "+queue.Length+" 集");
+   if(!checkNext)return;
+   int at=Array.FindIndex(queue,x=>x.Label!=ep.Label);
+   if(at<0||line.Any(x=>MatchEpisode(x,queue[at])))throw new IOException("当前片目未出现可补齐的集数");
+   var target=queue[at];
+   await Switch(at);
+   if(queue[current]!=target||episodes.SelectedItem!=target||!DecoderActive||width<=0)
+    throw new IOException("补集未出画 "+clock.Text+" "+tv.status.Text);
+   double before=pos;
+   await WaitFor(()=>pos>before+.8,12000,"补集连续播放");
+   AssertEmbedded();
+   Log("PASS 立播缺集 "+target.Title+" 由 "+target.Label+" 补齐，主窗口连续出画 "+width+"x"+height);
   }
  }
  async Task CheckLibPlayer(bool native=false){

@@ -59,7 +59,7 @@
     <TextBlock Name="queueTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
    </DockPanel>
    <WrapPanel Name="directRoutes" DockPanel.Dock="Top" Margin="0,0,0,10" Visibility="Collapsed"/>
-   <ListBox Name="episodes" DisplayMemberPath="Title" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
+   <ListBox Name="episodes" DisplayMemberPath="QueueText" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
   </DockPanel>
  </Border>
  <Grid Name="mediaHost">

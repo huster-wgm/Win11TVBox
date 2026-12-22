@@ -328,7 +328,42 @@ partial class TV {
    foreach(var e in g){e.WorkType=e.WorkType??kind;e.Single=n==1;if(e.Series=="")e.Series=film.Title;}
   }
   IdentifySparseEpisodes(data);
+  MarkSeriesLines(data);
   return data;
+ }
+ // Only combine numbered tracks returned together by the same detail request.
+ static void MarkSeriesLines(List<Entry> data){
+  object set=new object();
+  bool multi=data.Select(x=>x.Label).Distinct().Skip(1).Any();
+  foreach(var e in data)e.EpisodeSet=multi&&e.WorkType=="剧集"&&!e.ShortForm&&!e.FeedSound&&
+   !String.IsNullOrWhiteSpace(e.Series)&&(e.PlayId!=null||e.LibPath!=null)?set:null;
+ }
+ static int SeriesNumber(Entry e){
+  string key=EpisodeKey(e.Title);
+  return Regex.IsMatch(key,@"\A集[1-9][0-9]{0,4}\z")?Int32.Parse(key.Substring(1)):0;
+ }
+ static Entry[] CompleteSeriesQueue(Entry active,Entry[] line,Entry[] pool,bool enabled){
+  if(!enabled||active.EpisodeSet==null||line.Length==0||!line.Contains(active))return line;
+  Func<Entry,bool> same=e=>e.EpisodeSet==active.EpisodeSet&&e.Site==active.Site&&
+   e.Series==active.Series&&e.Year==active.Year&&e.WorkType=="剧集";
+  var ordered=new SortedDictionary<int,Entry>();
+  int last=0;
+  foreach(var e in line){
+   if(!same(e))return line;
+   int n=SeriesNumber(e);
+   if(n<=last)return line; // Keep specials, duplicates and custom order unchanged.
+   ordered.Add(n,e);last=n;
+  }
+  foreach(var group in pool.Where(e=>same(e)&&e.Label!=active.Label).GroupBy(e=>e.Label)){
+   var numbers=group.GroupBy(SeriesNumber).Where(g=>g.Key>0).ToArray();
+   if(numbers.Any(g=>g.Count()!=1))continue;
+   foreach(var g in numbers)if(!ordered.ContainsKey(g.Key))ordered.Add(g.Key,g.First());
+  }
+  if(ordered.Count==line.Length)return line;
+  int low=SeriesNumber(line[0]),high=last;
+  while(ordered.ContainsKey(low-1))low--;
+  while(ordered.ContainsKey(high+1))high++;
+  return ordered.Where(x=>x.Key>=low&&x.Key<=high).Select(x=>x.Value).ToArray();
  }
  // A second line on the same detail page can contain just one replacement episode.
  // Require corroboration from a numbered series on that page, never a search result.
@@ -359,7 +394,8 @@ partial class TV {
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){
    if(cancel())throw new OperationCanceledException();
-   var a=await ReadFilm(f,stop);
+   List<Entry> a;
+   try{a=await ReadFilm(f,stop);}catch(LibDiskOnlyException){continue;}
    if(!a[0].ShortForm&&CompatibleType(workType,a[0].WorkType)&&SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
   }
   return matches.Count==1?matches[0]:null;

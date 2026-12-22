@@ -101,6 +101,7 @@ partial class TV {
    try{
     if(name=="本地视频"){await CheckLocalWebm();continue;}
     if(name=="原生解码"){CheckVodStartup();await CheckNativeFrames();continue;}
+    if(name=="在线片源"){CheckOnlineSources();continue;}
     if(name=="单击定位"){await CheckNativeFrames(true);continue;}
     if(name=="连续定位"){await CheckNativeFrames(false,true);continue;}
     if(name=="我的云盘"){await CheckDrive();continue;}
@@ -261,7 +262,7 @@ partial class TV {
     if(name=="全源耗时"){await CheckSearchTiming();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="立播原生"){await CheckLibPlayer(true);continue;}
-    if(name=="立播换源"){await CheckLibSwitch();continue;}
+    if(name=="立播换源"||name=="立播补集"){await CheckLibSwitch(name=="立播补集");continue;}
     if(name=="立播缓存"){await CheckLibCache();continue;}
     if(name=="立播网盘"){await CheckLibShares();continue;}
     if(name=="资源翻页"){await CheckSixPages();continue;}

@@ -94,6 +94,7 @@ partial class TV {
    }
    if(ep.LocalFile!=null)queue=pool=ep.DirectParts??owner.rows.Items.Cast<Entry>().Where(x=>x.LocalFile!=null).ToArray();
    if(ep.DirectInput)queue=pool=ep.DirectParts??new[]{ep};
+   queue=CompleteSeriesQueue(ep,queue,pool,owner.autoSwitch);
    if(!queue.Contains(ep))queue=new[]{ep};current=Array.IndexOf(queue,ep);
    win=owner.w;
    view=(DockPanel)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Player.xaml"));
@@ -545,7 +546,7 @@ partial class TV {
       queue=(Entry[])queue.Clone();
       queue[current]=active;
      }
-     else if(!live)queue=pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray();
+     else if(!live)queue=CompleteSeriesQueue(active,pool.Where(x=>x.Site==active.Site&&x.Label==active.Label).ToArray(),pool,tv.autoSwitch);
      current=Array.IndexOf(queue,active);
      episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(active);
      Get<TextBlock>("queueTitle").Text=(live?"频道":"播放列表")+"  ·  "+queue.Length;

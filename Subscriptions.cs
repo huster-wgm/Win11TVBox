@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.IO;
 using System.Xml;
 using System.Xml.Linq;
@@ -157,7 +158,7 @@ partial class TV {
   public readonly List<string> Details=new List<string>();
   public bool DriveSearch,Seed,WoggWeb;
   public readonly Dictionary<string,int> NativeScope=new Dictionary<string,int>();
-  public int Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
+  public int SkippedCloud,Pending,Previews,FeedRows,Mounted,Mapped,Unsupported,Alternatives,Notices,Indexes;
  }
  // Only select locally implemented adapters. An arbitrary remote class name never loads code.
  sealed class SiteRule {
@@ -174,7 +175,21 @@ partial class TV {
   new SiteRule("剧迷","csp_JumiTv","gimytw","橘猫","剧迷多线"),
   new SiteRule("瓜子","csp_Appgz","gz360","瓜子","gz360.tv 官网片库与播放")
  };
- static ImportPlan Scan(string address,List<D> sites,string wogg=null){
+ internal static readonly bool IncludeCloudSources=Environment.GetEnvironmentVariable("WINTVBOX_CLOUD")=="1";
+ void CheckOnlineSources(){
+  var sites=Items(Json(LastConfig(configUrl)),"sites").ToList();
+  var plan=Scan(configUrl,sites,null,false);
+  if(IncludeCloudSources||plan.SkippedCloud==0||plan.Resources.Any(x=>x.Cloud)||plan.Seed||plan.WoggWeb||plan.Mounted!=0||
+     hasSeed||hasWoggWeb||manualSites.Length!=0||cloudSites.Length!=0||
+     sources.Any(x=>x.Category=="mounted"||x.Site!=null&&x.Site.Cloud)||!sources.Any(x=>x.Category=="lib")||
+     new Entry{LibPath="/detail/1.html"}.LibWebsiteVisibility==System.Windows.Visibility.Visible)
+   throw new IOException("在线片源过滤或立播保留失败");
+  Log("PASS 跳过网盘 "+plan.SkippedCloud+" / "+sites.Count+"，保留立播，联搜及手动盘搜入口均已关闭");
+ }
+ static bool CloudPlugin(string api){
+  return WoggApi(api)||WobgApi(api)||Regex.IsMatch(api,@"\Acsp_(MyDrive|SixV|Seedhub|S_zps|KkSs|UuSs|YpanSo|BpanSo)(Guard)?\z",RegexOptions.IgnoreCase);
+ }
+ static ImportPlan Scan(string address,List<D> sites,string wogg=null,bool includeCloud=true){
   var plan=new ImportPlan();
   var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"光影","热播","奶酪","糯米","韩迷","立播","B 站","兔小贝"};
   if(sites.Any(x=>Read(x,"type")=="3"&&(Read(x,"api")=="csp_MyDrive"||Read(x,"api")=="csp_MyDriveGuard")))used.Add("我的云盘");
@@ -186,6 +201,11 @@ partial class TV {
    if(name=="")name=key;
    var api=Read(site,"api").Trim();
    string type=Read(site,"type"),rule,reason=null;
+   if(!includeCloud&&type=="3"&&CloudPlugin(api)){
+    plan.SkippedCloud++;
+    plan.Details.Add(name+"    /    已跳过网盘资源");
+    continue;
+   }
    SiteRule adapter;
    if(type=="3"&&name!=""){
     var links=DeclaredFeeds(address,api,site).Take(8).ToArray();

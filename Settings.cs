@@ -51,13 +51,13 @@ partial class TV {
   var sites=Items(obj,"sites").Select(PluginSite).ToList();
   var lives=LiveSources(url,obj).Count();
   var lines=Items(obj,"urls").Where(x=>AbsoluteUrl(url,Read(x,"url"))!="").Take(100).ToList();
-  var plan=Scan(url,sites,wogg);
+  var plan=Scan(url,sites,wogg,IncludeCloudSources);
   if(sites.Count+lives+lines.Count==0)throw new IOException("没有找到站点、直播列表或子线路。");
   string summary=sites.Count+" 个条目  ·  原生映射 "+plan.Mapped+"  ·  标准接口 "+plan.Feeds.Count+(plan.FeedRows<plan.Feeds.Count?"（来自 "+plan.FeedRows+" 项）":"")+
-   (plan.Previews>0?"  ·  试看 "+plan.Previews:"")+(plan.Mounted>0?"  ·  Windows 目录 "+plan.Mounted:"")+(plan.Indexes>0?"  ·  仅检索 "+plan.Indexes:"")+(plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
+   (plan.Previews>0?"  ·  试看 "+plan.Previews:"")+(plan.SkippedCloud>0?"  ·  跳过网盘 "+plan.SkippedCloud:"")+(plan.Mounted>0?"  ·  Windows 目录 "+plan.Mounted:"")+(plan.Indexes>0?"  ·  仅检索 "+plan.Indexes:"")+(plan.Alternatives>0?"  ·  公开替代 "+plan.Alternatives:"")+(plan.Notices>0?"  ·  提示 "+plan.Notices:"")+
    (plan.Resources.Any(x=>x.LineGroup!=null)?"  ·  风云替代线路 "+plan.Resources.Count(x=>x.LineGroup!=null):"")+
-   (plan.Pending>0?"  ·  待验证 "+plan.Pending:"")+"  ·  其他 "+(sites.Count-plan.Pending-plan.Mapped-plan.FeedRows-plan.Previews-plan.Mounted-plan.Indexes-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
-  return new ConfigData{Url=url,NeedsWogg=sites.Any(x=>Read(x,"type")=="3"&&WoggApi(Read(x,"api"))&&NeedsWoggAddress(x)),JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
+   (plan.Pending>0?"  ·  待验证 "+plan.Pending:"")+"  ·  其他 "+(sites.Count-plan.SkippedCloud-plan.Pending-plan.Mapped-plan.FeedRows-plan.Previews-plan.Mounted-plan.Indexes-plan.Alternatives-plan.Notices)+"  ·  直播列表 "+lives;
+  return new ConfigData{Url=url,NeedsWogg=IncludeCloudSources&&sites.Any(x=>Read(x,"type")=="3"&&WoggApi(Read(x,"api"))&&NeedsWoggAddress(x)),JsonText=raw,Lines=lines,Summary=summary,Report=String.Join(Environment.NewLine,plan.Details),
    Usable=plan.Seed||plan.Resources.Any(x=>x.LineGroup!=null)||plan.Pending+plan.Mapped+plan.Feeds.Count+plan.Alternatives+plan.Indexes+plan.Mounted+plan.Previews+lives>0};
  }
  static async Task<ConfigData> DownloadConfig(string url){
@@ -178,7 +178,7 @@ partial class TV {
    string summary="";
    count.Text="未补充片库";effective=new List<D>();
    if(extras.Count>0){
-    var plan=Scan(data.Url,Items(Json(data.JsonText),"sites").ToList(),wogg.Text.Trim());
+    var plan=Scan(data.Url,Items(Json(data.JsonText),"sites").ToList(),wogg.Text.Trim(),IncludeCloudSources);
     int index=plan.Details.Count;
     effective=AddSupplements(plan,extras);int n=effective.Count;
     count.Text="补充 "+n+" 个接口  ·  重复 "+(extras.Count-n)+" 个";
