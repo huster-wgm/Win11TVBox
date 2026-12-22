@@ -229,6 +229,8 @@ partial class TV {
     if(name=="片剧隔离"){await CheckWorkTypes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
+    if(name=="立播原生"){await CheckLibPlayer(true);continue;}
+    if(name=="立播缓存"){await CheckLibCache();continue;}
     if(name=="资源翻页"){await CheckSixPages();continue;}
     if(name=="新6V"){await CheckSix();continue;}
     if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}

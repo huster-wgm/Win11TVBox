@@ -74,7 +74,60 @@ partial class TV {
  const pages=last?.pathname.match(/-(\d+)(?:---)?\.html$/);
  return {path:location.pathname,titles,episodes,last:pages?.[1]||'',disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
  })()";
+ // Cache only the listing. The signed media URL is always requested during playback.
+ sealed class LibSnapshot {
+  public DateTime Until;
+  public List<Entry> Items;
+ }
+ Dictionary<string,LibSnapshot> libPages=new Dictionary<string,LibSnapshot>();
+ readonly HashSet<string> refreshLib=new HashSet<string>();
+ void ResetLibPages(){
+  libPages=new Dictionary<string,LibSnapshot>();
+  refreshLib.Clear();
+  foreach(var src in sources.Where(x=>x.Category=="lib"))refreshLib.Add(LibAddress(src,1));
+ }
+ static string LibShelfKey(string path){
+  return Regex.IsMatch(path,@"\A/(?:type/(?:[1-4]|15|16)\.html)?\z")?"lib-home-v1-"+FileKey(lib+path):null;
+ }
+ static List<Entry> ReadLibShelf(string key){
+  var text=CachedText(key,10);
+  if(text==null)return null;
+  try{
+   var result=new List<Entry>();
+   foreach(var row in Items(Json(text),"items").Take(320)){
+    string url=Read(row,"path"),title=Read(row,"title"),pic=Read(row,"pic");int last;
+    if(!Regex.IsMatch(url,@"\A/detail/[0-9]{1,12}\.html\z")||title==""||!Int32.TryParse(Read(row,"last"),out last))return null;
+    result.Add(new Entry{Title=title,Label="立播",LibPath=url,LastPage=last,Detail=Read(row,"detail"),
+     Image=pic.StartsWith("https://img.meituan.net/",StringComparison.Ordinal)&&Media(pic)?pic:null});
+   }
+   return result.Count==0?null:result;
+  }catch(ArgumentException){return null;}catch(InvalidOperationException){return null;}
+ }
  async Task<List<Entry>> LibPage(string path,Entry film=null,CancellationToken stop=default(CancellationToken)){
+  stop.ThrowIfCancellationRequested();
+  var pages=libPages;
+  string key=film==null?LibShelfKey(path):null;
+  LibSnapshot snapshot;
+  if(pages.TryGetValue(path,out snapshot)&&snapshot.Until>DateTime.UtcNow)
+   return snapshot.Items.Select(x=>x.CopyWebRow()).ToList();
+  if(key!=null&&!refreshLib.Contains(path)){
+   var cached=ReadLibShelf(key);
+   if(cached!=null)return cached;
+  }
+  var entries=await FetchLibPage(path,film,stop);
+  stop.ThrowIfCancellationRequested();
+  if(entries.Count==0||pages!=libPages)return entries;
+  if(key!=null){
+   refreshLib.Remove(path);
+   var items=entries.Select(x=>new{path=x.LibPath,title=x.Title,detail=x.Detail,pic=x.Image,last=x.LastPage}).ToArray();
+   if(items.Length<=320)try{SaveText(key,new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{items}));}
+   catch(InvalidOperationException){}
+  }
+  if(pages.Count>=32)pages.Remove(pages.OrderBy(x=>x.Value.Until).First().Key);
+  pages[path]=new LibSnapshot{Until=DateTime.UtcNow.AddMinutes(3),Items=entries.Select(x=>x.CopyWebRow()).ToList()};
+  return entries;
+ }
+ async Task<List<Entry>> FetchLibPage(string path,Entry film,CancellationToken stop){
   stop.ThrowIfCancellationRequested();
   var window=new SiteParser(this);
   try{
@@ -133,7 +186,46 @@ partial class TV {
    throw new Exception("立播没有返回可播放的视频地址，请切换线路。");
   }finally{if(!win.closed)win.Close();}
  }
- async Task CheckLibPlayer(){
+ async Task CheckLibCache(){
+  if(LibShelfKey("/search/-------------.html?wd=测试")!=null||LibShelfKey("/detail/1.html")!=null||
+     LibShelfKey("/type/1-2.html")!=null)throw new IOException("立播缓存范围错误");
+  var src=sources.Single(x=>x.Category=="lib"&&x.Url=="1");
+  string path=LibAddress(src,1);
+  ResetLibPages();
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  var films=await Load(src,1);
+  if(films.Count==0||refreshLib.Contains(path))throw new IOException("立播刷新失败");
+  long cold=timer.ElapsedMilliseconds;
+  libPages.Clear();timer.Restart();
+  var pending=Load(src,1);
+  if(!pending.IsCompleted)throw new IOException("立播本地分类缓存未生效");
+  var restored=await pending;
+  if(!films.Select(x=>x.LibPath).SequenceEqual(restored.Select(x=>x.LibPath))||
+     films[0].LastPage!=restored[0].LastPage||films[0].Title!=restored[0].Title)throw new IOException("立播分类恢复不符");
+  Log("PASS 立播电影分类 "+films.Count+" 项，首次 "+cold+"ms，清空内存后 "+timer.ElapsedMilliseconds+"ms");
+  var search=new Source{Category="libquery",Url="信号"};
+  var first=await Load(search,1);
+  var selected=first.First(x=>x.Title=="第二个信号");
+  var tracks=await ReadFilm(selected);
+  selected.Detail="changed";tracks[0].Series="changed";
+  timer.Restart();
+  var again=Load(search,1);
+  if(!again.IsCompleted)throw new IOException("立播重复打开搜索页");
+  var copy=(await again).First(x=>x.Title=="第二个信号");
+  var episodes=ReadFilm(copy);
+  if(!episodes.IsCompleted||copy.Detail=="changed"||episodes.Result.First().Series!="第二个信号"||
+    !tracks.Select(x=>x.LibPath).SequenceEqual(episodes.Result.Select(x=>x.LibPath))||Find<Canvas>("siteHost").Children.Count!=0)
+   throw new IOException("立播分集复用或副本隔离错误");
+  Log("PASS 立播复用搜索和 "+tracks.Count+" 条分集 "+timer.ElapsedMilliseconds+"ms，未创建网页或复用媒体地址");
+ }
+ async Task CheckLibPlayer(bool native=false){
+  const string host="https://media-snxa-fy-corp.sn8oss.ctyunxs.cn";
+  var fixture=new Entry{LibPath="/w/1-2-3.html",Label="BD播放"};
+  if(!DirectMp4(fixture,null,host+"/sample",null,lib+"/")||
+     new[]{host+".example.org/file.mp4",host+":1234/file.mp4",host+"/file.mp4#anchor",host.Replace("https:","http:")+"/file.mp4"}
+     .Any(u=>DirectMp4(fixture,null,u,null,lib+"/"))||
+     DirectMp4(fixture,null,host+"/sample",desktop,lib+"/")||DirectMp4(fixture,null,host+"/sample",null,lib+"/other"))
+   throw new IOException("立播媒体地址或请求头隔离失败");
   var hits=await Load(new Source{Category="libquery",Url="信号"},1);
   var film=hits.FirstOrDefault(x=>x.Title=="第二个信号")??hits.First();
   Log("立播搜索 "+hits.Count+" 项 "+film.Title);
@@ -141,8 +233,12 @@ partial class TV {
   if(list.Count==0)throw new Exception("立播无分集");
   Exception last=null;
   foreach(var ep in list.GroupBy(e=>e.Label).Select(g=>g.First()).Take(3)){
-   try{await Watch(ep,true);last=null;break;}catch(Exception err){last=err;}
+   if(native&&ep.Label!="BD播放")continue;
+   var deck=new Deck(this,ep,true);
+   try{await deck.Start(true);if(native)deck.AssertMp4();last=null;break;}catch(Exception err){last=err;}
+   finally{deck.Close();}
   }
+  if(native&&!list.Any(x=>x.Label=="BD播放"))throw new IOException("没有立播 BD 线路");
   if(last!=null)throw last;
   if(Find<Canvas>("siteHost").Children.Count!=0)throw new Exception("解析组件未释放");
   Log("PASS 立播主窗口解析和实播");

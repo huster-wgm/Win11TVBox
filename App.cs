@@ -296,7 +296,7 @@ partial class TV {
   ClearChannelSearch();ResetIndex();recent.Clear();bypassHome=force;
   ++version;if(subscriptionSearch!=null)subscriptionSearch.Cancel();
   loading=true;sub=null;parent=null;nav.ItemsSource=null;list=new List<Entry>();Filter();Find<Button>("reload").IsEnabled=false;status.Text="正在读取片源配置…";
-  try{await Config(force);ChangeTab(true);}
+  try{await Config(force);if(force)ResetLibPages();ChangeTab(true);}
   catch(Exception ex){loading=false;status.Text="配置加载失败，请重试。"+ex.Message;Filter();}
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }

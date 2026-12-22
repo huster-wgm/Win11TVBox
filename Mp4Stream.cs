@@ -6,8 +6,19 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 
 partial class TV {
+ static bool LibMp4(Entry ep,string url,string agent,string referer){
+  if(ep.DirectInput||ep.Site!=null||ep.Label!="BD播放"||agent!=null||referer!=lib+"/"||
+     !System.Text.RegularExpressions.Regex.IsMatch(ep.LibPath??"",@"\A/w/[0-9]+-[0-9]+-[0-9]+\.html\z")||
+     !Media(url))return false;
+  var uri=new Uri(url);
+  // This CDN may return a signed path without a filename extension. The first
+  // range still has to be a seekable MP4 with an ftyp box before decoding.
+  return uri.Scheme=="https"&&uri.IsDefaultPort&&uri.Fragment==""&&
+   uri.IdnHost=="media-snxa-fy-corp.sn8oss.ctyunxs.cn"&&FramesReady(url);
+ }
  static bool DirectMp4(Entry ep,T4Option option,string url,string agent,string referer){
   if(!Media(url)||ep.Room!=null||ep.LiveInput||ep.Cid!=null||ep.EP!=null||ep.Label=="LIVE")return false;
+  if(ep.LibPath!=null)return LibMp4(ep,url,agent,referer);
   var uri=new Uri(url);
   if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.Fragment!=""||
      !uri.AbsolutePath.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase)||!FramesReady(url))return false;
