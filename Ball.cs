@@ -258,6 +258,7 @@ partial class TV {
   return hit!=null&&found[id]!=null?hit:null;
  }
  static async Task CheckLiveGz(){
+  await CheckGzStandby();
   const string input="https://pullgz721.qmuiw.com/live/sd-2-3951446?auth_key=sample";
   const string marker="https://hello.ooo0ooo.top/live/3951446.m3u8";
   const string prefix="http://play.88player.top/m3u8.html?url=";

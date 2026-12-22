@@ -12,6 +12,84 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  static readonly string[] gzTabs={"足球","篮球","热门赛事"};
+ // A single playback request owns the standby metadata. Never start a second
+ // decoder or share the signal addresses with another match or player.
+ sealed class GzStandby:IDisposable {
+  readonly Func<CancellationToken,Task<Tuple<Entry,List<string>>>> lookup;
+  readonly Func<bool> cancelled;
+  readonly CancellationTokenSource stop=new CancellationTokenSource();
+  readonly Stopwatch age=new Stopwatch();
+  Task<Tuple<Entry,List<string>>> pending;
+  Exception failure;
+  bool disposed;
+  public GzStandby(Func<CancellationToken,Task<Tuple<Entry,List<string>>>> read,Func<bool> cancel,bool prepare){
+   lookup=read;cancelled=cancel;
+   if(prepare&&!cancelled())pending=Read();
+  }
+  async Task<Tuple<Entry,List<string>>> Read(){
+   failure=null;
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop.Token)){
+    limit.CancelAfter(6000);
+    try{
+     var result=await lookup(limit.Token);
+     limit.Token.ThrowIfCancellationRequested();
+     return result;
+    }catch(Exception ex){failure=ex;return null;}
+    finally{age.Restart();}
+   }
+  }
+  public async Task<Tuple<Entry,List<string>>> Take(){
+   if(disposed||cancelled())throw new OperationCanceledException();
+   if(pending==null||age.ElapsedMilliseconds>=10000||failure!=null&&pending.IsCompleted)pending=Read();
+   var result=await pending;
+   if(disposed||cancelled())throw new OperationCanceledException();
+   if(failure!=null)throw new IOException(failure is OperationCanceledException?"同场信号查询超时":"同场信号查询失败",failure);
+   return result;
+  }
+  public void Dispose(){
+   if(disposed)return;
+   disposed=true;stop.Cancel();stop.Dispose();
+  }
+ }
+ static async Task CheckGzStandby(){
+  int calls=0;
+  bool disabled=true;
+  var ready=new TaskCompletionSource<Tuple<Entry,List<string>>>();
+  var result=Tuple.Create(new Entry{Id="123456"},new List<string>());
+  Func<CancellationToken,Task<Tuple<Entry,List<string>>>> read=token=>{
+   calls++;token.Register(()=>ready.TrySetCanceled());return ready.Task;
+  };
+  using(var off=new GzStandby(read,()=>disabled,true)){
+   try{await off.Take();throw new IOException("关闭换源后仍使用备线");}
+   catch(OperationCanceledException){}
+   if(calls!=0)throw new IOException("关闭换源后仍请求备线");
+  }
+  disabled=false;
+  using(var active=new GzStandby(read,()=>disabled,true)){
+   if(calls!=1)throw new IOException("原站加载时未开始核对");
+   var take=active.Take();
+   if(calls!=1||take.IsCompleted)throw new IOException("未等待进行中的核对");
+   ready.SetResult(result);
+   if(await take!=result||calls!=1)throw new IOException("未复用核对结果");
+  }
+  ready=new TaskCompletionSource<Tuple<Entry,List<string>>>();
+  using(var direct=new GzStandby(read,()=>disabled,false)){
+   if(calls!=1)throw new IOException("直链提前请求备线");
+   var take=direct.Take();
+   direct.Dispose();
+   try{await take;throw new IOException("关闭播放器仍取得备线");}
+   catch(OperationCanceledException){}
+   if(!ready.Task.IsCanceled||calls!=2)throw new IOException("未取消备线请求");
+  }
+  int attempts=0;
+  using(var retry=new GzStandby(token=>{
+   if(++attempts==1)throw new IOException("模拟预查询中断");
+   return Task.FromResult(result);
+  },()=>false,true)){
+   if(await retry.Take()!=result||attempts!=2)throw new IOException("预查询失败后未正常核对");
+  }
+  Log("PASS 吃瓜并行核对、单次查询、直链按需请求、关闭换源与退出取消");
+ }
  static bool GzSite(D site){
   return Read(site,"type")=="3"&&Read(site,"key")=="吃瓜"&&Read(site,"api")=="csp_LiveGzGuard";
  }

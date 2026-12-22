@@ -473,6 +473,7 @@ partial class TV {
     throw new Exception("房间或直播队列发生变化");
    Log("重连 "+Actual+" 房间 "+entry.Id+(lastRoomStream==entry.RelayUrl?" 订阅线路":" 平台线路"));
   }
+  GzStandby gzStandby;
   async Task PlayRoom(Entry room,bool recovering){
    generation++;Stop();
    clock.Text=recovering?"正在重连…":"正在连接…";
@@ -481,6 +482,18 @@ partial class TV {
    Get<TextBlock>("trackInfo").Text=room.Detail;
    if(room.Room==LiveGzLabel){
     bool plugin=room.MatchStart!=default(DateTime);
+    Func<bool> cancelled=()=>closed||!tv.autoSwitch;
+    using(var standby=new GzStandby(token=>tv.ResolveLiveGz(room,cancelled,token),cancelled,plugin)){
+     gzStandby=standby;
+     try{await PlayGz(room,recovering,plugin,standby);}
+     finally{gzStandby=null;}
+    }
+    return;
+   }
+   await PlayRelay(room,recovering);
+  }
+  async Task PlayGz(Entry room,bool recovering,bool plugin,GzStandby standby){
+    var timing=Stopwatch.StartNew();
     var signals=new List<GzLine>();
     if(plugin){
      clock.Text="正在获取吃瓜信号…";
@@ -505,21 +518,15 @@ partial class TV {
      generation++;Stop();
     }
     clock.Text="正在核对同场赛事…";
-    Tuple<Entry,List<string>> match;
-    using(var stop=new System.Threading.CancellationTokenSource(6000)){
-     try{
-      match=await tv.ResolveLiveGz(room,()=>closed||!tv.autoSwitch,stop.Token);
-     }catch(OperationCanceledException){
-      if(closed)throw;
-      throw new System.IO.IOException(tv.autoSwitch?"同场信号查询超时":"已关闭自动换源");
-     }
-    }
+    long elapsed=timing.ElapsedMilliseconds;
+    var match=await standby.Take();
+    if(testingDeck)Log("吃瓜原站处理 "+elapsed+"ms，同场核对额外等待 "+(timing.ElapsedMilliseconds-elapsed)+"ms");
     if(match==null)throw new System.IO.IOException("吃瓜线路不可用，未找到编号和项目一致的公开备线");
     if(testingDeck)Log("吃瓜同场核对成功 "+match.Item1.ChannelGroup+"，公开信号 "+match.Item2.Count+" 条");
     await PlayPlatform(match.Item1,recovering,match.Item2);
     if(!closed)Get<TextBlock>("sourceName").Text=BallLabel+" · 吃瓜同场";
-    return;
-   }
+  }
+  async Task PlayRelay(Entry room,bool recovering){
    if(room.RelayUrl!=null){
     bool alternateFirst=recovering&&tv.autoSwitch&&lastRoomStream==room.RelayUrl;
     if(alternateFirst){
@@ -1039,6 +1046,7 @@ partial class TV {
   public void Close(bool exiting=false){
    if(closed)return;
    closed=true;generation++;
+   if(gzStandby!=null)gzStandby.Dispose();
    if(fullscreen&&!exiting)Toggle();
    motion.Stop();hide.Stop();Stop();
    tv.activeDeck=null;
