@@ -129,7 +129,8 @@ partial class TV {
   if(fetch==null)fetch=SearchProvider;
   bool cloud=src.Section=="cloud";
   bool includeSeed=cloud&&IncludeSeed;
-  string key=(includeSeed?"cloud+seed|":cloud?"cloud|":"")+p+"|"+src.Url;
+  string prefix=includeSeed?"cloud+seed|":cloud?"cloud|":"";
+  string key=prefix+p+"|"+src.Url;
   SearchPage cached;
   if(recent.TryGetValue(key,out cached)&&cached.Expires<=DateTime.UtcNow){recent.Remove(key);cached=null;}
   if(includeSeed&&cached!=null&&cached.Seed!=null&&(src.SeedCache==null||src.SeedCache.Rows.Count<cached.Seed.Rows.Count))
@@ -147,7 +148,7 @@ partial class TV {
   // Carry forward only explicit end-of-list signals. A timeout or filtered page may be retried.
   var exhausted=new HashSet<string>();
   SearchPage previousPage;
-  if(!cloud&&p>1&&recent.TryGetValue((p-1)+"|"+src.Url,out previousPage)&&
+  if(p>1&&recent.TryGetValue(prefix+(p-1)+"|"+src.Url,out previousPage)&&
      previousPage.Expires>DateTime.UtcNow&&previousPage.Exhausted!=null){
    exhausted.UnionWith(previousPage.Exhausted);
    providers.RemoveAll(provider=>exhausted.Contains(provider.Name));
@@ -164,6 +165,7 @@ partial class TV {
   bool ended=false;
   Func<bool> stale=()=>ended||id!=version;
   status.Text=src.SearchSummary="正在检索 "+providers.Count+" 个来源…";
+  string searchNotice=null;
   var previewing=new HashSet<string>();
   Action<Source,List<Entry>,bool> render=(provider,films,partial)=>{
    if(stale()||completed.Contains(provider.Name))return;
@@ -189,7 +191,7 @@ partial class TV {
     }
    }
    if(rows.Count==0)return;
-   if(!partial&&!cloud&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
+   if(!partial&&!HasNextPage(rows,p))exhausted.Add(provider.Name);
    // Keep provider preference independent of network completion order.
    var allRows=providers.Where(x=>results.ContainsKey(x.Name)).SelectMany(x=>results[x.Name]).ToList();
    found=cloud?allRows:GroupFilms(allRows,src.Url);
@@ -224,7 +226,8 @@ partial class TV {
      else if(incremental&&provider.Site!=null&&provider.Site.Key=="热播"&&provider.Site.Api==null)
       publish(provider,await ReboSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else publish(provider,await fetch(provider,p,batch.Token));
-    }catch(Exception){publish(provider,null);}
+    }catch(SixWait ex){searchNotice=ex.Message;publish(provider,null);}
+    catch(Exception){publish(provider,null);}
    };
    var all=Task.WhenAll(providers.Select(other));
    await Task.WhenAny(all,Task.Delay(12000,batch.Token));
@@ -240,7 +243,9 @@ partial class TV {
   if(src.Section!=CzSection)Find<Button>("next").IsEnabled=more;
   var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
   src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
-  if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
+  if(searchNotice!=null)src.SearchSummary=searchNotice+"    ·    已响应 "+results.Count+" / "+providers.Count+
+   "    ·    "+(found.Count==0?"其他来源暂无结果":found.Count+" 条其他结果");
+  else if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
   if(previewing.Count==0&&found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    RememberSearch(key,new SearchPage{Expires=checkpoint.Expires,
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),

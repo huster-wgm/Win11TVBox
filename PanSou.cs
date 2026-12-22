@@ -101,7 +101,12 @@ partial class TV {
     var bucket=site.DiskType=="QUARK"?"quark":"baidu";
     var rows=Items(Field(data,"data"),"list").Where(x=>Read(x,"disk_type")==site.DiskType&&Read(x,"enabled")!="False")
      .Select(x=>new D{{"note",Read(x,"disk_name")},{"url",Read(x,"link")},{"password",Read(x,"disk_pass")}}).ToArray();
-    return PanResults(site,term,new D{{"merged_by_type",new D{{bucket,rows}}}});
+    var films=PanResults(site,term,new D{{"merged_by_type",new D{{bucket,rows}}}});
+    int total;
+    var info=Field(data,"data");
+    if(Read(info,"per_size")=="15"&&Int32.TryParse(Read(info,"total"),out total)&&total>0)
+     foreach(var film in films)film.LastPage=1+(total-1)/15;
+    return films;
    }
   }
  }
@@ -125,7 +130,9 @@ partial class TV {
  static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
   if(!stop.CanBeCanceled||src.Site.DiskType!=null||src.Site.WoggMirrors!=null||ManualShare(src.Site))return await ReadPanPage(src,page,stop);
   using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
-   attempt.CancelAfter(5200);
+   // PanSou aggregates remote providers and can legitimately take over five seconds.
+   // Leave enough of the shared 12 s budget for one retry.
+   attempt.CancelAfter(src.Site.PanRoot==JPanRoot?6400:5200);
    try{return await ReadPanPage(src,page,attempt.Token);}
    catch(OperationCanceledException){
     stop.ThrowIfCancellationRequested();
@@ -145,7 +152,7 @@ partial class TV {
    site.PanHits=all;site.PanTerm=src.Url;site.PanUntil=DateTime.UtcNow.AddMinutes(3);
   }
   return site.PanHits.Skip((page-1)*30).Take(30).Select(x=>new Entry{Site=site,FilmId=x.FilmId,Title=x.Title,
-   Detail=x.Detail,Label=x.Label,PanShares=x.PanShares}).ToList();
+   Detail=x.Detail,Label=x.Label,PanShares=x.PanShares,LastPage=(site.PanHits.Count+29)/30}).ToList();
  }
  static async Task CheckPanParser(){
   var site=new Catalog{Name="盘搜",PanRoot=JPanRoot,Cloud=true,Changeable=false};
@@ -167,7 +174,7 @@ partial class TV {
   var src=new Source{Site=site,Url=site.PanTerm};
   var first=await PanPage(src,1,CancellationToken.None);
   var second=await PanPage(src,2,CancellationToken.None);
-  if(first.Count!=30||second.Count!=5||first.Concat(second).Select(x=>x.FilmId).Distinct().Count()!=35)
+  if(first.Count!=30||second.Count!=5||!HasNextPage(first,1)||HasNextPage(second,2)||first.Concat(second).Select(x=>x.FilmId).Distinct().Count()!=35)
    throw new Exception("盘搜缓存分页错误");
   var mixed=Json(@"{""data"":{""merged_by_type"":{""misc"":[{""title"":""测试片名"",""link"":""https://pan.baidu.com/s/id""}]},
    ""results"":[{""title"":""测试片名"",""links"":[{""url"":""https://pan.baidu.com/s/id/"",""pwd"":""a1B2""},

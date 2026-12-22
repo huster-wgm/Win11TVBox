@@ -40,7 +40,7 @@ partial class TV {
   }catch(Exception ex){if(id==playing&&v==version)status.Text=ex.Message;}
  }
  async Task CheckSearchRetry(){
-  var original=cloudSites;
+  var original=cloudSites;var priorScope=scopeLevels;
   const string term="盘搜重试样例",key="cloud|1|"+term;
   var a=new Catalog{Name="甲",PanRoot=JPanRoot,Cloud=true};
   var b=new Catalog{Name="乙",PanRoot=JPanRoot,Cloud=true,PanTerm=term,PanUntil=DateTime.UtcNow.AddMinutes(1),
@@ -49,12 +49,23 @@ partial class TV {
   recent[key]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(1),
    Partial=new Dictionary<string,List<Entry>>{{a.Name,new List<Entry>{prior}}}};
   try{
+   scopeLevels=new Dictionary<string,int>(priorScope);scopeLevels.Remove(SeedOptIn);
    cloudSites=new[]{a,b};sub=new Source{Category="all",Url=term,Section="cloud"};
    await SearchAll(sub,1,++version);
    if(list.Count!=2||list[0]!=prior||prior.Detail!="甲  ·  保留"||list[1].Site!=b||recent[key].Partial!=null)
     throw new Exception("搜索重试异常");
    Log("PASS 搜索重试保留已返回结果，补齐缺失来源");
-  }finally{cloudSites=original;recent.Remove(key);sub=null;}
+   if(!Find<Button>("next").IsEnabled)throw new Exception("未知总页数不应提前结束");
+   int calls=0;
+   await SearchAll(sub,2,++version,(provider,p,stop)=>{
+    calls++;
+    if(provider.Site!=a)throw new Exception("已结束的盘搜再次请求");
+    return Task.FromResult(new List<Entry>{new Entry{Site=a,Title=term,FilmId="3",Detail="末页",LastPage=2}});
+   });
+   if(calls!=1||list.Single().FilmId!="3"||Find<Button>("next").IsEnabled)
+    throw new Exception("网盘联搜未按各自末页停止");
+   Log("PASS 盘搜联搜跳过已结束的来源，最后一个来源结束后关闭翻页");
+  }finally{scopeLevels=priorScope;cloudSites=original;recent.Remove(key);recent.Remove("cloud|2|"+term);sub=null;}
  }
  async Task CheckCloud(){
   await CheckPanParser();await CheckSearchRetry();

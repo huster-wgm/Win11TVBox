@@ -81,6 +81,7 @@ public class Catalog {
  internal DateTime NuomiRetry,NuomiMapUntil;
  internal List<Entry> NuomiMap;
  internal string Agent,Referer;
+ internal TV.SixCache SixSearch;
  public DateTime PanUntil;
  public List<Entry> PanHits;
 }

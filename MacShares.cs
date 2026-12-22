@@ -142,7 +142,9 @@ partial class TV {
   var rows=ShareTitles(src.Site,html);
   int count;
   var total=Regex.Match(html,@"mac_total[""']\)\.text\(['""](\d{1,8})['""]\)");
-  src.MoreShares=rows.Count>0&&(!Int32.TryParse(total.Groups[1].Value,out count)||page*10<count);
+  if(Int32.TryParse(total.Groups[1].Value,out count)&&count>0)
+   foreach(var row in rows)row.LastPage=(count+9)/10;
+  src.MoreShares=HasNextPage(rows,page);
   return rows;
  }
  static List<Entry> ShareLinks(Catalog site,string html){
