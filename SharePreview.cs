@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -218,26 +219,35 @@ partial class TV {
  // Only control a single visible video the site has already started. No media URL or account data leaves the page.
  readonly System.Windows.Threading.DispatcherTimer shareTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(700)};
  int shareRevision;
- bool sharePolling;
+ bool sharePolling,shareDragging;
+ void HideShareControls(){
+  shareDragging=false;
+  Find<Slider>("sharePosition").Visibility=Visibility.Collapsed;
+  Find<StackPanel>("shareControls").Visibility=Visibility.Collapsed;
+ }
  void ResetShareControls(){
   shareTimer.Stop();shareRevision++;sharePolling=false;
-  Find<StackPanel>("shareControls").Visibility=Visibility.Collapsed;
+  var drive=Find<Button>("driveControls");
+  drive.Content="开启播放控制";drive.IsEnabled=false;
+  HideShareControls();
   Find<TextBlock>("shareClock").Text="";
  }
  static string ShareStamp(int seconds){
   return (seconds>=3600?seconds/3600+":":"")+(seconds/60%60).ToString("00")+":"+(seconds%60).ToString("00");
  }
- async Task ShareVideo(int command=0){
+ async Task ShareVideo(int command=0,double target=0){
   var page=sharePage;
   if(page==null||previewEntry.SeedQuery!=null||page.CoreWebView2==null||!shareTimer.IsEnabled)return;
   if(command==0&&sharePolling)return;
+  var timeline=Find<Slider>("sharePosition");
+  if(command==2&&(!timeline.IsVisible||target<0||target>timeline.Maximum||double.IsNaN(target)))return;
   int revision=++shareRevision;
   sharePolling=true;
   var controls=Find<StackPanel>("shareControls");
   try{
    var core=page.CoreWebView2;
    if(command==3)core.IsMuted=!core.IsMuted;
-   var json=await page.ExecuteScriptAsync(@"(cmd=>{
+   var json=await page.ExecuteScriptAsync(@"((cmd,target,expected)=>{
      const videos=Array.from(document.querySelectorAll('video')).filter(v=>{
        const r=v.getBoundingClientRect();
        return !v.error&&!v.ended&&v.readyState>=2&&(v.currentTime>0||v.played.length>0)&&
@@ -245,30 +255,48 @@ partial class TV {
          v.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
      });
      if(videos.length!==1)return null;
-     const v=videos[0],d=Number.isFinite(v.duration)?Math.floor(v.duration):0;
+     const v=videos[0],d=Number.isFinite(v.duration)?v.duration:0;
      if(cmd===1){if(v.paused)v.play().catch(()=>{});else v.pause();}
      const seek=d>0&&v.seekable.length>0;
-     if(seek&&Math.abs(cmd)===10){
-       const t=Math.min(d-0.1,Math.max(0,v.currentTime+cmd));
+     if(seek&&(Math.abs(cmd)===10||cmd===2&&Math.abs(expected-d)<.001)){
+       const t=Math.min(d-0.1,Math.max(0,cmd===2?target:v.currentTime+cmd));
        for(let i=0;i<v.seekable.length;i++){
          if(t>=v.seekable.start(i)&&t<=v.seekable.end(i)){v.currentTime=t;break;}
        }
      }
-     return {p:v.paused,t:Math.floor(v.currentTime),d,seek};
-    })("+command.ToString(System.Globalization.CultureInfo.InvariantCulture)+")");
+     return {p:v.paused,t:v.currentTime,d,seek};
+    })("+String.Format(System.Globalization.CultureInfo.InvariantCulture,"{0},{1:R},{2:R}",command,target,timeline.Maximum)+")");
    if(revision!=shareRevision||page!=sharePage)return;
-   if(json=="null"){controls.Visibility=Visibility.Collapsed;return;}
+   if(json=="null"){HideShareControls();return;}
    var data=Json(json);
-   int t=Convert.ToInt32(data["t"]),d=Convert.ToInt32(data["d"]);
-   Find<TextBlock>("shareClock").Text=ShareStamp(t)+(d>0?" / "+ShareStamp(d):"");
+   double t=Convert.ToDouble(data["t"]),d=Convert.ToDouble(data["d"]);
+   Find<TextBlock>("shareClock").Text=ShareStamp((int)t)+(d>0?" / "+ShareStamp((int)d):"");
    Find<Button>("sharePause").Content=(bool)data["p"]?"继续":"暂停";
    Find<Button>("shareMute").Content=core.IsMuted?"取消静音":"静音";
    Find<Button>("shareRewind").IsEnabled=Find<Button>("shareForward").IsEnabled=(bool)data["seek"];
+   bool canSeek=(bool)data["seek"];
+   timeline.Visibility=canSeek?Visibility.Visible:Visibility.Collapsed;
+   if(!canSeek)shareDragging=false;
+   if(canSeek&&!shareDragging){timeline.Maximum=d;timeline.Value=t;}
    controls.Visibility=Visibility.Visible;
-  }catch(Exception){if(revision==shareRevision)controls.Visibility=Visibility.Collapsed;}
+  }catch(Exception){if(revision==shareRevision)HideShareControls();}
   finally{if(revision==shareRevision)sharePolling=false;}
  }
  void SetupSharePreview(){
+  var drive=Find<Button>("driveControls");
+  drive.Click+=async(s,e)=>{
+   if(!drive.IsEnabled||sharePage==null||previewEntry==null||previewEntry.DriveHome==null)return;
+   var message=Find<TextBlock>("shareStatus");
+   if(shareTimer.IsEnabled){
+    ResetShareControls();drive.IsEnabled=true;
+    message.Text="播放控制已关闭，可继续使用官网控件。";
+   }else{
+    drive.Content="关闭播放控制";
+    message.Text="请在官网播放视频，识别到单个可见视频后显示控制栏。";
+    shareTimer.Start();await ShareVideo();
+   }
+  };
+  BindTimeline(Find<Slider>("sharePosition"),value=>shareDragging=value,async target=>await ShareVideo(2,target));
   shareTimer.Tick+=async(s,e)=>await ShareVideo();
   Find<Button>("sharePause").Click+=async(s,e)=>await ShareVideo(1);
   Find<Button>("shareRewind").Click+=async(s,e)=>await ShareVideo(-10);
@@ -354,7 +382,35 @@ partial class TV {
   }
   return null;
  }
- async Task CheckSharePreview(bool online){
+ async Task CheckShareTimeline(){
+  var slider=Find<Slider>("sharePosition");
+  for(int n=0;n<80&&!slider.IsVisible;n++)await Task.Delay(100);
+  slider.UpdateLayout();
+  if(!slider.IsVisible||slider.Maximum<6)throw new IOException("WebM 未加载可定位区间");
+  var track=(Track)slider.Template.FindName("PART_Track",slider);
+  double thumb=track.Thumb.ActualWidth;
+  Task click=null;
+  SetTimelinePoint(slider,track,new Point(thumb/2+(track.ActualWidth-thumb)*.75,10),t=>click=ShareVideo(2,t));
+  await click;
+  await CheckShareTime(.75);
+  track.Thumb.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
+  slider.Value=slider.Maximum*.25;
+  await ShareVideo();
+  if(!shareDragging||Math.Abs(slider.Value-slider.Maximum*.25)>.01)throw new IOException("拖动被进度轮询覆盖");
+  track.Thumb.RaiseEvent(new DragCompletedEventArgs(0,0,false){RoutedEvent=Thumb.DragCompletedEvent});
+  await CheckShareTime(.25);
+  Log("PASS 网盘预览本机 WebM 暂停中点击 75%、拖动至 25%、原窗口定位");
+ }
+ async Task CheckShareTime(double fraction){
+  for(int n=0;n<60;n++){
+   string ok=await sharePage.ExecuteScriptAsync(@"((v,f)=>v.paused&&!v.seeking&&v.readyState>=2&&
+    Math.abs(v.currentTime-v.duration*f)<.2)(document.querySelector('video'),"+fraction.ToString(System.Globalization.CultureInfo.InvariantCulture)+")");
+   if(ok=="true")return;
+   await Task.Delay(100);
+  }
+  throw new IOException("预览视频定位失败 "+fraction);
+ }
+ async Task CheckSharePreview(bool online,bool file=false){
   const string valid="https://pan.quark.cn/s/sample";
   var origin=new Uri(valid);
   foreach(var test in new[]{"magnet:?xt=urn:btih:demo","https://pan.quark.cn.example.org/s/example","file:///C:/test","https://example.org@pan.quark.cn/s/a","https://pan.quark.cn:8080/s/a","http://pan.quark.cn/s/t"})
@@ -385,17 +441,29 @@ partial class TV {
     if(target==null||target.ShareLink!=entry.ShareLink)throw new IOException("分享地址传输错误");
     rows.SelectedItem=entry;
    }
+   var sample=file?await HeaderSample(true):null;
    await OpenSharePreview(target,core=>{
     core.IsMuted=true;
     core.NavigationCompleted+=(s,e)=>done.TrySetResult(e.HttpStatusCode);
     if(online)return;
     core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
     core.WebResourceRequested+=(s,e)=>{
+     if(file&&e.Request.Uri.EndsWith("/sample.webm")){
+      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(sample),200,"OK","Content-Type: video/webm");
+      return;
+     }
      string html=@"<!doctype html><video autoplay muted></video><script>
       const surface=document.createElement('canvas');surface.width=160;surface.height=90;
       const context=surface.getContext('2d'),v=document.querySelector('video');
       setInterval(()=>context.fillRect(0,0,160,90),80);
       v.srcObject=surface.captureStream(12);v.play();</script>";
+     if(file)html=@"<!doctype html><video muted></video><script>
+      const v=document.querySelector('video');
+      fetch('/sample.webm').then(r=>r.blob()).then(b=>{
+       v.onloadedmetadata=()=>{v.currentTime=Number.isFinite(v.duration)?1:1e8;};
+       v.onseeked=()=>{v.onseeked=null;if(v.currentTime>2)v.currentTime=1;};
+       v.src=URL.createObjectURL(b);
+      });</script>";
      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html");
     };
    });
@@ -419,6 +487,8 @@ partial class TV {
     }
     Log("夸克分享页状态 "+state);
     if(state=="等待")throw new IOException("官网返回成功但尚未显示分享界面");
+   }else if(file){
+    await CheckShareTimeline();
    }else{
     for(int i=0;i<60;i++){
      if(await sharePage.ExecuteScriptAsync("document.querySelector('video').currentTime>0.5 && document.querySelector('video').videoWidth===160")=="true")break;
@@ -427,7 +497,8 @@ partial class TV {
     }
     for(int n=0;n<30&&!Find<Button>("sharePause").IsVisible;n++)await Task.Delay(50);
     var pause=Find<Button>("sharePause");
-    if(!pause.IsVisible||Find<Button>("shareForward").IsEnabled)throw new IOException("流式控制栏状态错误");
+    var timeline=Find<Slider>("sharePosition");
+    if(!pause.IsVisible||timeline.IsVisible||Find<Button>("shareForward").IsEnabled)throw new IOException("流式控制栏状态错误");
     pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     for(int n=0;n<40&&!Equals(pause.Content,"继续");n++)await Task.Delay(50);
     if(await sharePage.ExecuteScriptAsync("document.querySelector('video').paused")!="true"||!Equals(pause.Content,"继续"))throw new IOException("原生暂停失败");
@@ -444,18 +515,31 @@ partial class TV {
     await sharePage.ExecuteScriptAsync(@"(()=>{
      const v=document.querySelector('video');
      Object.defineProperties(v,{duration:{value:32},currentTime:{value:7,writable:true},
-      seekable:{value:{length:1,start:()=>0,end:()=>32}}});
+      seekable:{value:{length:2,start:i=>i?16:0,end:i=>i?32:10}}});
     })()");
     await ShareVideo(10);
     if(!Find<Button>("shareForward").IsEnabled||Find<TextBlock>("shareClock").Text!="00:17 / 00:32")throw new IOException("前进失败");
     await ShareVideo(-10);await ShareVideo(-10);
     if(Find<TextBlock>("shareClock").Text!="00:00 / 00:32"||!pause.IsVisible)throw new IOException("后退起点错误");
+    timeline.UpdateLayout();
+    var track=(System.Windows.Controls.Primitives.Track)timeline.Template.FindName("PART_Track",timeline);
+    if(!timeline.IsVisible||track==null||timeline.Maximum!=32)throw new IOException("分享视频未显示进度条");
+    Task clicked=null;
+    SetTimelinePoint(timeline,track,new Point(track.Thumb.ActualWidth/2+(track.ActualWidth-track.Thumb.ActualWidth)*.75,10),
+     seconds=>clicked=ShareVideo(2,seconds));
+    await clicked;
+    if(timeline.Value!=24)throw new IOException("分享视频单击 75% 未定位到 24 秒");
+    await ShareVideo(2,13);
+    if(timeline.Value!=24)throw new IOException("越过不可定位区间");
+    await ShareVideo(2,4);
+    if(timeline.Value!=4)throw new IOException("分享视频后退失败");
+    Log("PASS 分享进度条单击 75%、拒绝不可跳转位置并后退");
     await sharePage.ExecuteScriptAsync(@"(()=>{
      const v=document.querySelector('video'),other=document.createElement('video');
      v.currentTime=31;other.muted=true;other.srcObject=v.srcObject;document.body.appendChild(other);other.play();
     })()");
     for(int n=0;n<40&&pause.IsVisible;n++)await Task.Delay(100);
-    if(pause.IsVisible)throw new IOException("多个视频时仍有控制栏");
+    if(pause.IsVisible||timeline.IsVisible)throw new IOException("多个视频时仍有控制栏");
     await ShareVideo(-10);
     if(await sharePage.ExecuteScriptAsync("document.querySelector('video').currentTime")!="31")throw new IOException("多视频页面误操作");
     Log("PASS 模拟可跳转区间前进、后退到起点，多个可见视频时停用控制");
@@ -480,6 +564,9 @@ partial class TV {
  }
  void ShareToolbar(Entry entry){
   bool seed=entry.SeedQuery!=null;
+  var drive=Find<Button>("driveControls");
+  drive.Visibility=entry.DriveHome==null?Visibility.Collapsed:Visibility.Visible;
+  drive.IsEnabled=false;
   string provider=entry.WoggWeb?"玩偶":"聚剧";
   var back=Find<Button>("shareReturn");
   back.Content=shareOrigin==null?"‹  返回列表":originEntry.WoggWeb?"‹  返回玩偶":"‹  返回聚剧";
@@ -594,6 +681,7 @@ partial class TV {
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
     if(drive){
+     Find<Button>("driveControls").IsEnabled=e.IsSuccess&&e.HttpStatusCode<400;
      message.Text=e.IsSuccess&&e.HttpStatusCode<400?"隐私会话   ·   请在官网内登录、选片和播放。返回后关闭会话。":"网盘官网加载失败，可刷新或返回目录。";
      return;
     }

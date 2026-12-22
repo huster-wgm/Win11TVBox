@@ -1,20 +1,5 @@
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:host="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
  Background="#08090B" Focusable="True" KeyboardNavigation.TabNavigation="Cycle">
- <DockPanel.Resources>
-  <Style TargetType="Slider">
-   <Setter Property="Focusable" Value="False"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
-    <Grid Height="20" Background="Transparent">
-     <Border Height="4" CornerRadius="2" Background="#454D59"/>
-     <Track Name="PART_Track">
-      <Track.DecreaseRepeatButton><RepeatButton Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#7BC6FF" Height="4" CornerRadius="2"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-      <Track.Thumb><Thumb Width="13" Height="13"><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="#9DD4FF"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Opacity="0"/></Track.IncreaseRepeatButton>
-     </Track>
-    </Grid>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
- </DockPanel.Resources>
  <DockPanel Name="playerHeader" DockPanel.Dock="Top" Background="#15181D" Height="52" LastChildFill="True">
   <Button Name="returnToLibrary" DockPanel.Dock="Left" Margin="10,6,14,6" ToolTip="返回原列表 (Esc)">
    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE72B;" VerticalAlignment="Center" Margin="0,0,9,0"/><TextBlock Text="返回"/></StackPanel>

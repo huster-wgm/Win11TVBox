@@ -2,6 +2,19 @@
  Title="饭太硬  ·  WinTVBox" Background="#111317" Foreground="#F5F6FA" FontFamily="Microsoft YaHei UI" FontSize="14"
  Width="1190" Height="806" MinWidth="850" MinHeight="540" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
 <Window.Resources>
+  <Style TargetType="Slider">
+   <Setter Property="Focusable" Value="False"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+    <Grid Height="20" Background="Transparent">
+     <Border Height="4" CornerRadius="2" Background="#454D59"/>
+     <Track Name="PART_Track">
+      <Track.DecreaseRepeatButton><RepeatButton Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#7BC6FF" Height="4" CornerRadius="2"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+      <Track.Thumb><Thumb Width="13" Height="13"><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="#9DD4FF"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Opacity="0"/></Track.IncreaseRepeatButton>
+     </Track>
+    </Grid>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
  <Style TargetType="Button">
   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#E5E8EF"/><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="12,8"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -275,6 +288,8 @@
    <Button Name="shareReturn" Content="‹  返回列表" Background="#293948" Padding="14,9" ToolTip="返回分享链接 (Esc)"/>
    <Button Name="shareFind" DockPanel.Dock="Right" Content="搜索同名影视" Margin="10,0,0,0" Background="#23537A" Visibility="Collapsed"/>
    <Button Name="shareCopy" DockPanel.Dock="Right" Content="复制链接" Background="#264966"/>
+   <Button Name="driveControls" DockPanel.Dock="Right" Content="开启播放控制" Visibility="Collapsed" Background="#23537A"
+    ToolTip="只检测当前页面的可见视频。跳转到新页面时自动关闭。"/>
    <Button Name="shareRefresh" DockPanel.Dock="Right" Content="刷新" Margin="4,0,10,0"/>
    <Button Name="seedShares" DockPanel.Dock="Right" Margin="6,0,0,0" Content="本页分享" Visibility="Collapsed" ToolTip="列出当前页面显示的网盘分享链接"/>
    <Button Name="sharePrev" DockPanel.Dock="Right" Content="上一页" IsEnabled="False"/>
@@ -282,6 +297,8 @@
   </DockPanel>
   <Grid Grid.Row="1" Name="shareBrowser"/>
   <DockPanel Grid.Row="2" Background="#191C21" LastChildFill="True">
+   <Slider Name="sharePosition" DockPanel.Dock="Top" Visibility="Collapsed" Margin="14,6,14,0"
+    Minimum="0" Maximum="1" IsMoveToPointEnabled="False" ToolTip="单击或拖动定位"/>
    <StackPanel Name="shareControls" Orientation="Horizontal" Visibility="Collapsed" Margin="12,7,0,7">
     <Button Name="sharePause" Content="暂停" Background="#23537A" MinWidth="64"/>
     <Button Name="shareRewind" Content="−10 秒" ToolTip="后退 10 秒"/>

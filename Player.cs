@@ -14,6 +14,26 @@ using System.Windows.Threading;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ static void BindTimeline(Slider slider,Action<bool> dragging,Action<double> commit){
+  slider.PreviewMouseLeftButtonDown+=(s,e)=>{
+   var track=slider.Template.FindName("PART_Track",slider) as Track;
+   if(track==null||track.Thumb.IsMouseOver)return;
+   e.Handled=true;
+   SetTimelinePoint(slider,track,e.GetPosition(track),commit);
+  };
+  slider.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((s,e)=>dragging(true)),true);
+  slider.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((s,e)=>{
+   dragging(false);
+   if(!e.Canceled&&slider.IsVisible)commit(slider.Value);
+  }),true);
+ }
+ static void SetTimelinePoint(Slider slider,Track track,Point point,Action<double> commit){
+  if(track.ActualWidth<=track.Thumb.ActualWidth)return;
+  double target=track.ValueFromPoint(point);
+  if(double.IsNaN(target)||double.IsInfinity(target))return;
+  slider.Value=Math.Max(slider.Minimum,Math.Min(slider.Maximum,target));
+  commit(slider.Value);
+ }
  Deck activeDeck;
  partial class Deck {
   DockPanel view;
@@ -82,17 +102,7 @@ partial class TV {
    comments=Get<Button>("comments");comments.Click+=(s,e)=>ToggleComments();SetupCommentSources();
    full.Click+=(s,e)=>Toggle();
    skip.Click+=async(s,e)=>await Switch(current+1);
-   seek.PreviewMouseLeftButtonDown+=(s,e)=>{
-    var track=seek.Template.FindName("PART_Track",seek) as Track;
-    if(track==null||track.Thumb.IsMouseOver)return;
-    e.Handled=true;
-    SeekAt(track,e.GetPosition(track));
-   };
-   seek.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((s,e)=>drag=true),true);
-   seek.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((s,e)=>{
-    drag=false;
-    if(!e.Canceled&&!closed&&!live&&length>0)Send("seek",seek.Value,"absolute");
-   }),true);
+   BindTimeline(seek,value=>drag=value,SeekTo);
    var last=System.Windows.Forms.Cursor.Position;motion.Tick+=(s,e)=>{var point=System.Windows.Forms.Cursor.Position;if(point!=last){last=point;Wake();}};
    hide.Tick+=(s,e)=>{hide.Stop();if(fullscreen&&!drag&&!bar.IsMouseOver&&!drawer.IsVisible)bar.Visibility=Visibility.Collapsed;};
    view.PreviewMouseMove+=(s,e)=>Wake();panel.MouseMove+=(s,e)=>Wake();
@@ -220,12 +230,8 @@ partial class TV {
    if(fullscreen){motion.Start();state=win.WindowState;win.WindowState=WindowState.Normal;win.WindowStyle=WindowStyle.None;win.ResizeMode=ResizeMode.NoResize;win.WindowState=WindowState.Maximized;full.Content="\uE73F";full.ToolTip="退出全屏 (F)";Wake();}
    else{motion.Stop();hide.Stop();bar.Visibility=Visibility.Visible;win.WindowState=WindowState.Normal;win.WindowStyle=style;win.ResizeMode=resize;win.WindowState=state;full.Content="\uE740";full.ToolTip="全屏 (F)";}
   }
-  void SeekAt(Track track,Point point){
-   if(closed||live||drag||!(length>0)||track.ActualWidth<=track.Thumb.ActualWidth)return;
-   double target=track.ValueFromPoint(point);
-   if(double.IsNaN(target)||double.IsInfinity(target))return;
-   seek.Value=Math.Max(0,Math.Min(length,target));
-   Send("seek",seek.Value,"absolute");
+  void SeekTo(double target){
+   if(!closed&&!live&&!drag&&length>0)Send("seek",target,"absolute");
   }
   void Send(params object[] cmd){
    if((string)cmd[0]=="seek"||cmd.Length>1&&Equals(cmd[1],"pause"))watch.Reset();
@@ -889,7 +895,7 @@ partial class TV {
     foreach(double seconds in length>120?new[]{length*.4,target}:new[]{target}){
      int prior=native==null?0:native.Frames;
      double x=thumb/2+(track.ActualWidth-thumb)*seconds/length;
-     SeekAt(track,new Point(x,track.ActualHeight/2));
+     SetTimelinePoint(seek,track,new Point(x,track.ActualHeight/2),SeekTo);
      var stable=new Stopwatch();
      await WaitFor(()=>{
       if(Math.Abs(pos-seconds)>=(length<15?.5:3)||native!=null&&!audioOnly&&native.Frames<=prior)stable.Reset();

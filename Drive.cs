@@ -172,6 +172,12 @@ partial class TV {
     }
     if(!ready)
      throw new IOException(label+" 未取得官网标题 "+Find<TextBlock>("shareStatus").Text);
+    var controls=Find<Button>("driveControls");
+    if(!controls.IsVisible||!controls.IsEnabled)throw new IOException("网盘官网控制开关未启用");
+    controls.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(!shareTimer.IsEnabled)throw new IOException("未启动网盘控制");
+    controls.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(shareTimer.IsEnabled||Find<Slider>("sharePosition").IsVisible)throw new IOException("网盘控制未关闭");
     Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     if(sharePage!=null||!InDrive||!Find<Grid>("libraryView").IsVisible||Find<Grid>("shareBrowser").Children.Count!=0)
      throw new IOException("官网返回异常");
