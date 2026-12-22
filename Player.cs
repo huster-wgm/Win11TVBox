@@ -774,6 +774,16 @@ partial class TV {
      agent=ep.Room==Douyu?dyMobile:desktop;
     }
    }
+   bool verifiedGateway=false;
+   bool standardGateway=FeedGateway(ep);
+   if(standardGateway||option!=null&&(option.HlsHint||HlsHint(ep.Label))&&HlsGatewayPath(url)){
+    var gateway=await VodGateway(testingDeck&&gatewayFixture!=null?gatewayFixture:feedProbe,url,agent,referer);
+    if(closed||generation!=run)return;
+    if(url!=gateway.Item1){url=gateway.Item1;agent=referer=null;}
+    vodPlaylist=gateway.Item2;
+    verifiedGateway=true;
+    if(test)Log("点播入口定位 HLS "+new Uri(url).IdnHost);
+   }
    var target=url;
    var fallbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
    if(NativeHls(ep)&&String.IsNullOrEmpty(agent)&&String.IsNullOrEmpty(referer)&&
@@ -818,7 +828,9 @@ partial class TV {
       bool directMp4=DirectMp4(ep,option,target,agent,referer);
       bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
       bool replayHls=ReplayHls(ep,target,agent,referer);
-      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer)||replayHls||
+      bool feedHls=!verifiedGateway&&HeaderFeed(ep,option,target,agent,referer);
+      bool readPlaylist=replayHls||feedHls&&option!=null&&ExtraEndpoint(target);
+      bool customHls=verifiedGateway&&CanShareHlsHeaders(target,agent,referer)||HeaderStation(ep,target,agent,referer)||feedHls||replayHls||
        Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
       bool adaptive=customHls||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
        new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
@@ -828,7 +840,7 @@ partial class TV {
       bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);
       if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(mp4||adaptive||TryFrames(ep,target,agent,referer)))){
-       int nativeLimit=adaptive&&(live||Gimy(ep.Site)||replayHls)?8500:5500;
+       int nativeLimit=adaptive&&(live||Gimy(ep.Site)||readPlaylist)?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
@@ -844,16 +856,23 @@ partial class TV {
         engine=frames;
         if(mp4||adaptive||mp3){
          if(adaptive){
-          if(replayHls){
+          if(readPlaylist){
            using(var limit=new System.Threading.CancellationTokenSource(2500)){
             try{
-             var bytes=await ReadVodPlaylist(target,referer,limit.Token);
-             if(CompleteVodPlaylist(bytes))vodPlaylist=bytes;
+             var bytes=await ReadVodPlaylist(target,referer,limit.Token,agent);
+             if(bytes!=null&&CompleteVodPlaylist(bytes))vodPlaylist=bytes;
+             else if(bytes!=null&&feedHls){
+              var child=SingleHlsVariant(target,bytes);
+              if(child!=null&&child!=target&&ExtraEndpoint(child)){
+               mediaTarget=child;
+               if(test)Log("T4 已定位同站单画质播放清单");
+              }
+             }
             }catch(System.Net.Http.HttpRequestException){}catch(OperationCanceledException){}
            }
            if(closed||generation!=run)return;
           }
-          await frames.PrepareHls(target,agent,referer,test,live,vodPlaylist);
+          await frames.PrepareHls(mediaTarget,agent,referer,test,live,vodPlaylist);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
          else await frames.PrepareStream(directMp4||mp3?new MediaRangeStream(target,agent,referer,mp3):new MediaRangeStream(target,false));

@@ -69,7 +69,7 @@ partial class TV {
   return SaveWeb(film.Site,path,rows);
  }
  // A simple one-variant master has already been fetched. Keep complex playlists intact.
- static string GimyManifest(string url,byte[] bytes){
+ static string SingleHlsVariant(string url,byte[] bytes){
   if(!HlsManifest(bytes))return null;
   var lines=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF').Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
    .Select(x=>x.Trim()).Where(x=>x!="").ToArray();
@@ -83,10 +83,10 @@ partial class TV {
   return child.AbsoluteUri;
  }
  sealed class GimyTrack {public string Url;public byte[] Playlist;}
- static async Task<byte[]> ReadVodPlaylist(string url,string referer,CancellationToken stop){
+ static async Task<byte[]> ReadVodPlaylist(string url,string referer,CancellationToken stop,string agent=desktop){
   using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
-   req.Headers.UserAgent.ParseAdd(desktop);
-   req.Headers.Referrer=new Uri(referer);
+   if(agent!=null&&!req.Headers.UserAgent.TryParseAdd(agent))return null;
+   if(referer!=null)req.Headers.Referrer=new Uri(referer);
    using(var response=await feedProbe.SendAsync(req,stop)){
     response.EnsureSuccessStatusCode();
     return await response.Content.ReadAsByteArrayAsync();
@@ -112,7 +112,7 @@ partial class TV {
      host=new Uri(url).Host;
      if(!Regex.IsMatch(host,@"\.(?:qqqrst|suonizy-youku|gsuus|bfvvs|jisuzyv|rstu\d+|feifei-play|cdnlz\d+|lzcdn\d+)\.com$"))return null;
      var bytes=await ReadVodPlaylist(url,GimyRoot+"/",timer.Token);
-     var resolved=GimyManifest(url,bytes);
+     var resolved=SingleHlsVariant(url,bytes);
      if(resolved==null)return null;
      if(url!=resolved){
       if(test)Log("橘猫已定位同站单画质播放清单 "+host);
@@ -235,10 +235,10 @@ partial class TV {
      CompleteVodPlaylist(Encoding.UTF8.GetBytes(simple))||CompleteVodPlaylist(Encoding.UTF8.GetBytes(vod.Replace("#EXTINF:","#EXT-X-KEY:METHOD=NONE\n#EXTINF:"))))
    throw new IOException("点播清单复用范围异常");
   Log("PASS 剧迷仅复用完整点播清单，排除滚动清单、主清单和带密钥标签的清单");
-  if(GimyManifest(master,Encoding.UTF8.GetBytes(simple))!="https://example.org/video/main.m3u8"||
-     GimyManifest(master,Encoding.UTF8.GetBytes(simple+simple.Substring(8)))!=master||
-     GimyManifest(master,Encoding.UTF8.GetBytes(simple.Replace("video/","https://other.example/")))!=master||
-     GimyManifest(master,Encoding.UTF8.GetBytes("no playlist"))!=null)throw new IOException("单画质清单解析错误");
+  if(SingleHlsVariant(master,Encoding.UTF8.GetBytes(simple))!="https://example.org/video/main.m3u8"||
+     SingleHlsVariant(master,Encoding.UTF8.GetBytes(simple+simple.Substring(8)))!=master||
+     SingleHlsVariant(master,Encoding.UTF8.GetBytes(simple.Replace("video/","https://other.example/")))!=master||
+     SingleHlsVariant(master,Encoding.UTF8.GetBytes("no playlist"))!=null)throw new IOException("单画质清单解析错误");
   var saved=sources;var previous=list;var enabled=autoSwitch;
   try{
    autoSwitch=true;

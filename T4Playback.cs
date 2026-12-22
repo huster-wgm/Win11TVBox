@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,8 +14,13 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  sealed class T4Option {
   public string Url,Name;
+  public bool HlsHint;
   public PlaybackHeaders Headers;
   public string Identity{get{return Url+"\n"+Headers.Agent+"\n"+Headers.Referer;}}
+ }
+ static bool HlsHint(string label){
+  label=(label??"").Trim();
+  return label.EndsWith("m3u8",StringComparison.OrdinalIgnoreCase)||label.Equals("hls",StringComparison.OrdinalIgnoreCase);
  }
  static bool T4Direct(D row){
   return (!row.ContainsKey("parse")||SiteFlag(row,"parse")=="0")&&(!row.ContainsKey("jx")||SiteFlag(row,"jx")=="0");
@@ -25,6 +31,7 @@ partial class TV {
   var options=new List<T4Option>();
   var seen=new HashSet<string>(StringComparer.Ordinal);
   var common=defaults.Copy();if(!pushed)common.Fields(data);
+  string format=Read(data,"format",Read(data,"type"));
   object raw;
   data.TryGetValue("url",out raw);
   var array=raw as System.Collections.IList;
@@ -55,7 +62,8 @@ partial class TV {
    if(!Media(url)){
     label=map==null?value:"";continue;
    }
-   var option=new T4Option{Url=url,Headers=headers,Name=T4Label(label)?label.Trim():""};
+   var option=new T4Option{Url=url,Headers=headers,Name=T4Label(label)?label.Trim():"",
+    HlsHint=!pushed&&HlsHint(map==null?format:Read(map,"format",Read(map,"type",format)))};
    label="";
    if(seen.Add(option.Identity))options.Add(option);
   }
@@ -77,6 +85,7 @@ partial class TV {
   return all[0];
  }
  partial class Deck {
+  public HttpClient gatewayFixture;
   public async Task VerifyT4Push(Entry target,bool automatic){
    if(automatic)await Start(true,true,true);
    else{
@@ -331,8 +340,60 @@ partial class TV {
   var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First();
   await CheckT4Video(video);
  }
- async Task CheckT4Video(Entry video){
+ sealed class GatewaySample:HttpMessageHandler {
+  public string Target;
+  public string Manifest;
+  public int Calls;
+  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,System.Threading.CancellationToken stop){
+   stop.ThrowIfCancellationRequested();
+   string expected=Calls==3?"WinTVBox/1.0":desktop;
+   if(request.RequestUri.AbsoluteUri!="https://media.example.org/channel?id=7"||request.Headers.UserAgent.ToString()!=expected)
+    throw new IOException("入口地址或 UA 错误");
+   Calls++;
+   var result=new HttpResponseMessage(Target==null?HttpStatusCode.OK:HttpStatusCode.Found);
+   if(Target==null)result.Content=new StringContent(Manifest??"<html>not a playlist</html>");
+   else result.Headers.Location=new Uri(Target);
+   return Task.FromResult(result);
+  }
+ }
+ async Task CheckFeedGateway(){
+  const string url="https://media.example.org/channel?id=7";
+  var sample=new GatewaySample();
+  using(var client=new HttpClient(sample)){
+   foreach(var format in new[]{"0","1"}){
+    var site=new Catalog{Name="入口样例",Api="https://example.org/feed",Format=format};
+    var data=format=="0"?XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='cdnm3u8'>正片$"+url+"</dd></dl></video></list></rss>"):
+     Json("{'list':[{'vod_id':'7','vod_name':'样例','vod_play_from':'hls','vod_play_url':'正片$"+url+"'}]}");
+    var films=CatalogFilms(site,data);AttachFeedDetails(films,data);
+    if(films.Single().NativeRow==null)throw new IOException("内嵌分集未复用");
+    var ep=(await FeedEpisodes(films.Single())).Single();
+    if(!FeedGateway(ep)||FeedStream(ep,new PlaybackHeaders())!=url||ProbeHls(ep)||sample.Calls!=0)
+     throw new IOException("点播入口在选集前被请求或丢失");
+    ep.Label="网页";if(FeedGateway(ep))throw new IOException("未声明 HLS 的地址误入选集");
+    ep.Label="m3u8";
+    foreach(string bad in new[]{"http://example.org/live","https://127.0.0.1/live","https://host.example.org/player.html","https://example.org/","https://example.org:9000/video"}){
+     ep.PlayId=bad;if(FeedGateway(ep))throw new IOException("点播入口地址限制错误");
+    }
+   }
+   try{await VodGateway(client,url,null,null);throw new Exception("将 HTML 当成清单");}catch(IOException){}
+   if(sample.Calls!=1)throw new IOException("未检验入口内容");
+   sample.Manifest="#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\npart.ts\n#EXT-X-ENDLIST\n";
+   var direct=await VodGateway(client,url,null,null);
+   if(direct.Item1!=url||direct.Item2==null||Encoding.UTF8.GetString(direct.Item2)!=sample.Manifest)
+    throw new IOException("未保留完整点播清单");
+   Log("PASS XML 和 JSON 无后缀 HLS 选集、延迟请求及拒绝网页");
+   var from=Providers("仙逆",false).First(x=>x.Name=="热播");
+   var episodes=await Equivalent(from,from.Url,"2023",()=>false);
+   var video=episodes.First(x=>EpisodeKey(x.Title)==EpisodeKey("01")&&Hls(x.PlayId)&&ExtraEndpoint(x.PlayId));
+   sample.Target=video.PlayId;
+   await CheckT4Video(new Entry{Title=video.Title,PlayId=url},client);
+   if(sample.Calls!=5)throw new IOException("重新选择线路时未重新读取入口");
+   Log("PASS 模拟 T4 无后缀入口跳转至热播真实 HLS，自动换线、手动返回和主窗续播");
+  }
+ }
+ async Task CheckT4Video(Entry video,HttpClient gateway=null){
   var body=Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{
+   format=gateway==null?"":"hls",
    url=new object[]{"主线",video.PlayId,new{name="备用",url=video.PlayId,header=new{ua="WinTVBox/1.0"}}}
   }));
   var prior=list;bool enabled=autoSwitch;
@@ -349,6 +410,7 @@ partial class TV {
    var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="片库实播",Title=video.Title};
    list=new List<Entry>{ep};autoSwitch=true;
    var deck=new Deck(this,ep,true);
+   deck.gatewayFixture=gateway;
    try{await deck.CheckT4Recovery(video.FeedSound);await serving;}finally{deck.Close();}
    Log("PASS 本机 T4 接口模拟中断，同集两组请求头在主窗实播");
   }finally{server.Stop();list=prior;autoSwitch=enabled;}

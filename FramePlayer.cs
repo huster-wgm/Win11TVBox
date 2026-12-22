@@ -226,6 +226,25 @@ partial class TV {
      from.Scheme=="https"&&target.Scheme!="https")return null;
   return target.AbsoluteUri;
  }
+ // Standard feeds declare a line type, not a guarantee that the URL is a playlist.
+ // Never hand a landing page to the player or forward entry-specific headers on a redirect.
+ static async Task<Tuple<string,byte[]>> VodGateway(System.Net.Http.HttpClient client,string url,string agent,string referer){
+  using(var limit=new CancellationTokenSource(4000))
+  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
+   if(!req.Headers.UserAgent.TryParseAdd(agent??desktop))throw new IOException("点播入口请求头无效");
+   if(referer!=null)req.Headers.Referrer=new Uri(referer);
+   using(var res=await client.SendAsync(req,limit.Token).ConfigureAwait(false)){
+    if(!res.IsSuccessStatusCode){
+     var target=GatewayLocation(req.RequestUri,(int)res.StatusCode,res.Headers.Location);
+     if(target!=null&&ExtraEndpoint(target))return Tuple.Create(target,(byte[])null);
+     throw new IOException("点播入口没有返回清单，HTTP "+(int)res.StatusCode);
+    }
+    var bytes=await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+    if(!HlsManifest(bytes))throw new IOException("点播入口未返回有效的 HLS 清单");
+    return Tuple.Create(url,CompleteVodPlaylist(bytes)?bytes:null);
+   }
+  }
+ }
  static async Task<string> GatewayTarget(string url){
   using(var limit=new CancellationTokenSource(2200))
   using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
@@ -271,7 +290,9 @@ partial class TV {
  // WinRT defaults apply to child playlists and segments too. Keep path-specific
  // referrers on the embedded route which scopes headers to the original URL.
  static bool AdaptiveHeaders(string url,string agent,string referer){
-  if((agent==null&&referer==null)||!Hls(url)||!FramesReady(url))return false;
+  return (agent!=null||referer!=null)&&Hls(url)&&FramesReady(url)&&CanShareHlsHeaders(url,agent,referer);
+ }
+ static bool CanShareHlsHeaders(string url,string agent,string referer){
   var uri=new Uri(url);
   if(!uri.IsDefaultPort||uri.Fragment!=""||uri.Scheme!="https"&&referer!=null)return false;
   var headers=new PlaybackHeaders();
