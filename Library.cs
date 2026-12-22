@@ -49,7 +49,8 @@ partial class TV {
  void SelectSection(Source choice){
   if(!sections.Contains(choice))return;
   if(choice.Category==SeedPosts)choice.SeedCache=null;
-  shelf=null;section=choice;sub=null;parent=null;ShowList(1);
+  bool refresh=section==choice&&sub==null&&parent==null&&page==1;
+  shelf=null;section=choice;sub=null;parent=null;ShowList(1,refresh);
  }
  void ReadSections(Source provider){
   if(ShortDrama(provider.Site)){sections=sources.Where(x=>ShortDrama(x.Site)).ToList();return;}

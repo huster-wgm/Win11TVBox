@@ -139,8 +139,9 @@ partial class TV {
     {""key"":""area"",""name"":""地区"",""value"":[{""n"":""全部"",""v"":""""},{""n"":""大陆"",""v"":""中国大陆""}]},
     {""key"":""year"",""name"":""年份"",""init"":""2025"",""value"":[{""n"":""2025"",""v"":""2025""}]}
    ]}}");
-  var row=FeedCategories(new Catalog{Format="4"},doc,false).Single();
+  var row=FeedCategories(new Catalog{Key="fixture",Format="4",Api="https://example.org/catalog"},doc,false).Single();
   var demo=new Source{Category="catalogCategory",Url=row.TypeId,Site=row.Site,FeedFilters=row.FeedFilters};
+  string initial=CategoryKey(demo,1);
   Func<D> args=()=>Json(Encoding.UTF8.GetString(Convert.FromBase64String(Uri.UnescapeDataString(FeedExt(demo)))));
   int calls=0;
   var menu=FilterMenu(demo,()=>calls++);
@@ -150,6 +151,26 @@ partial class TV {
   if(pageTwo["t"]!="movie"||pageTwo["pg"]!="2"||Read(Json(Encoding.UTF8.GetString(Convert.FromBase64String(pageTwo["ext"]))),"area")!="中国大陆")
    throw new IOException("翻页丢失筛选条件");
   var search=new Source{Category="catalogSearch",Url="电影 & 剧集",Site=demo.Site,FeedFilters=demo.FeedFilters};
+  var key=CategoryKey(demo,1);
+  if(key==null||key==initial||key==CategoryKey(demo,2)||CategoryKey(search,1)!=null||CategoryKey(demo,4)!=null)
+   throw new IOException("分类缓存未隔离筛选、翻页或搜索");
+  demo.Site.Agent="other";
+  if(CategoryKey(demo,1)==key)throw new IOException("分类缓存未隔离请求头");
+  var fixture=new Entry{Site=demo.Site,Title="样例",FilmId="123",Year="2025",LastPage=2,WorkType="电影",
+   Image="https://example.org/p.jpg?private=1",NativeRow=new D{{"vod_play_url","private"}}};
+  string file="test-"+Guid.NewGuid().ToString("N")+".json";
+  try{
+   RememberHome(demo.Site,new List<Entry>{fixture},file);
+   bool fresh;
+   var saved=CachedHome(demo.Site,file,out fresh);
+   if(!fresh||saved==null||saved.Single().FilmId!="123"||saved[0].WorkType!="电影"||!HasNextPage(saved,1)||
+      HasNextPage(saved,2)||CachedText(file,1).Contains("private"))throw new IOException("分类缓存内容异常");
+   File.SetLastWriteTimeUtc(Path.Combine(cachePath,file),DateTime.UtcNow.AddMinutes(-11));
+   if(CachedHome(demo.Site,file,out fresh)==null||fresh)throw new IOException("旧分类未进入后台更新");
+   File.SetLastWriteTimeUtc(Path.Combine(cachePath,file),DateTime.UtcNow.AddHours(-25));
+   if(CachedHome(demo.Site,file)!=null)throw new IOException("过期分类仍可见");
+  }finally{File.Delete(Path.Combine(cachePath,file));}
+  Log("PASS 分类缓存隔离页码、请求头和筛选，恢复末页，不保存播放字段或带参数海报");
   if(FeedQuery(search,1).Contains("ext=")||System.Web.HttpUtility.ParseQueryString(FeedQuery(search,1))["wd"]!=search.Url)
    throw new IOException("搜索参数混入分类");
   ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -167,6 +188,12 @@ partial class TV {
    var first=list.First().FilmId;
    TurnPage(1);await WaitShelf();
    if(section.Section!="国产剧"||page!=2||list.First().FilmId==first)throw new IOException("分类翻页错误");
+   var ids=list.Select(x=>x.FilmId).ToArray();
+   bool next=Find<Button>("next").IsEnabled;
+   ShowList(2);
+   if(loading||!status.Text.StartsWith("本地分类片单")||!list.Select(x=>x.FilmId).SequenceEqual(ids)||Find<Button>("next").IsEnabled!=next)
+    throw new IOException(name+" 第二页未从分类缓存还原");
+   Log("PASS "+name+" 第二页直接从本地恢复 "+ids.Length+" 项");
    var snapshot=CachedHome(provider.Site);
    if(snapshot==null||!snapshot.Any(x=>x.Title=="国产剧"&&x.CategoryParent=="连续剧"))throw new IOException("分类缓存错误");
    Log("PASS "+name+" · "+series.Items.Count+" 个剧集分类，国产剧第二页 "+list.Count+" 项");

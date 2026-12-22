@@ -17,14 +17,32 @@ partial class TV {
   foreach(var site in endpoints)site.LineGroup=label;
  }
  // Some providers return posters only with ac=detail and categories only with ac=list.
- static async Task<D> LineHome(Catalog site,string query,CancellationToken stop){
-  var detail=QueryFeed(site,query,stop);
+ static Task<D> LineHome(Catalog site,string query,CancellationToken stop){
+  return LineHome(token=>QueryFeed(site,query,token),token=>QueryFeed(site,"ac=list&pg=1",token),stop);
+ }
+ static async Task<D> OptionalLine(Func<CancellationToken,Task<D>> read,CancellationToken stop){
+  try{return await read(stop);}catch(Exception){return null;}
+ }
+ static async Task<D> LineHome(Func<CancellationToken,Task<D>> readDetail,Func<CancellationToken,Task<D>> readList,CancellationToken stop){
+  using(var detailStop=CancellationTokenSource.CreateLinkedTokenSource(stop))
   using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   var detail=OptionalLine(readDetail,detailStop.Token);
    timeout.CancelAfter(4000);
-   var categories=QueryFeed(site,"ac=list&pg=1",timeout.Token);
-   D data=null,types=null;
-   try{data=await detail;}catch(Exception){/* A list-only feed can still be browsed. */}
-   try{types=await categories;}catch(Exception){/* Keep the posters if the category endpoint is unavailable. */}
+   var categories=OptionalLine(readList,timeout.Token);
+   if(await Task.WhenAny(detail,categories)==detail){
+    var full=await detail;
+    if(full!=null&&Items(full,"class").Any()&&Items(full,"list").Any()){
+     timeout.Cancel();stop.ThrowIfCancellationRequested();return full;
+    }
+   }
+   var types=await categories;
+   if(types!=null&&Items(types,"class").Any()&&Items(types,"list").Any()&&!detail.IsCompleted){
+    // Some ac=list responses already include browsable titles. Don't wait 16s for posters.
+    if(await Task.WhenAny(detail,Task.Delay(1000,stop))!=detail){
+     detailStop.Cancel();stop.ThrowIfCancellationRequested();return types;
+    }
+   }
+   var data=await detail;
    stop.ThrowIfCancellationRequested();
    if(data==null||!Items(data,"list").Any())return types??data??new D();
    if(!Items(data,"class").Any()&&types!=null&&types.ContainsKey("class"))data["class"]=types["class"];
@@ -85,6 +103,15 @@ partial class TV {
   }
  }
  async Task CheckFyLines(){
+  var metadata=Json("{'class':[{'type_id':'1','type_name':'电影'}],'list':[{'vod_id':'1','vod_name':'样例'}]}");
+  var cancelled=new TaskCompletionSource<bool>();
+  var fallback=await LineHome(async token=>{
+   try{await Task.Delay(10000,token);}finally{cancelled.TrySetResult(token.IsCancellationRequested);}
+   return new D();
+  },token=>Task.FromResult(metadata),CancellationToken.None);
+  if(fallback!=metadata||await Task.WhenAny(cancelled.Task,Task.Delay(1000))!=cancelled.Task||!await cancelled.Task)
+   throw new IOException("完整列表未及时替代慢详情");
+  Log("PASS 多线首页优先显示可用列表，取消超时详情");
   var demo=new D{{"key","风云"},{"api","csp_FyGuard"},{"type",3},{"ext",new D{{"type","video"},{"name","Fy"}}},{"searchable",0},{"changeable",0}};
   var sample=new List<D>{demo,demo};
   var group=Scan(DefaultAddress,sample).Resources;
