@@ -11,6 +11,30 @@ using System.Windows.Controls;
 
 partial class TV {
  const string NmMapFile="nuomi-titles-v1.tsv";
+ const string NmPagesFile="nuomi-categories-v1.tsv";
+ static readonly SemaphoreSlim nmPagesLock=new SemaphoreSlim(1,1);
+ static async Task NmPages(Catalog site,CancellationToken stop,List<Entry> added=null){
+  if(added==null&&site.NuomiPages!=null)return;
+  await nmPagesLock.WaitAsync(stop);
+  try{
+   if(added==null&&site.NuomiPages!=null)return;
+   site.NuomiPages=await Task.Run(()=>{
+    var saved=ReadNmMap(site,CachedText(NmPagesFile,43200));
+    if(added==null)return saved;
+    // Rebuild minimal title records. No request URL, poster, search term or filter is persisted.
+    var clean=added.Select(x=>NmTitle(site,x.FilmId,x.Title,x.WorkType??"片目",x.Year)).Where(x=>x!=null).ToList();
+    var merged=MergeNmMap(clean,saved);
+    SaveText(NmPagesFile,WriteNmMap(merged));
+    return merged;
+   },stop);
+  }finally{nmPagesLock.Release();}
+ }
+ async Task RememberNmPage(Catalog site,List<Entry> films){
+  var names=films.Select(x=>Canon(x.Title)).ToList();
+  foreach(var key in recent.Keys.Where(x=>x.StartsWith("1|")&&names.Any(n=>n.Contains(Canon(x.Substring(2))))).ToList())
+   recent.Remove(key);
+  await NmPages(site,CancellationToken.None,films);
+ }
  static readonly SemaphoreSlim nmRefresh=new SemaphoreSlim(1,1);
  static readonly Regex nmRow=new Regex(
   @"<a\s+href=[""']/vod-detail-id-(\d{1,12})\.html[""']\s*>\s*([^<]{1,200})</a>\s*<span>([^</]{1,30})/([^<]{0,12})</span>",
@@ -84,6 +108,8 @@ partial class TV {
   if(src.FeedFilters==null||src.FeedFilters.Length!=3||!Find<StackPanel>("shortcuts").Children
      .OfType<Button>().Any(b=>b.Content.ToString().StartsWith("筛选")))throw new Exception("未加载糯米筛选");
   var original=list.Select(x=>x.FilmId).ToArray();
+  string stale="1|"+list[0].Title;
+  recent[stale]=new SearchPage{Expires=DateTime.UtcNow.AddMinutes(1),Films=new List<Entry>()};
   foreach(string label in new[]{"2023","美国","评分"}){
    var control=FilterMenu(src,()=>ShowList(1)).Items.OfType<MenuItem>()
     .SelectMany(group=>group.Items.OfType<MenuItem>()).Single(x=>Equals(x.Header,label));
@@ -101,6 +127,7 @@ partial class TV {
   var menu=FilterMenu(src,()=>ShowList(1));
   menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitShelf();
   if(page!=1||src.FilterChoice.Count!=0||!list.Select(x=>x.FilmId).SequenceEqual(original))throw new Exception("糯米恢复默认筛选异常");
+  if(recent.ContainsKey(stale))throw new Exception("旧检索缓存未失效");
   Log("PASS 糯米年份、地区、排序、翻页、缓存检索和重置");
   var saved=list;
   try{
@@ -112,6 +139,49 @@ partial class TV {
     Log("PASS 糯米筛选结果主窗口实播 "+film.Title);
    }finally{deck.Close();}
   }finally{list=saved;}
+ }
+ async Task CheckNmStored(){
+  var site=new Catalog{Key="糯米",Name="糯米"};
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  await NmPages(site,CancellationToken.None);
+  var records=site.NuomiPages;
+  if(records.Count==0||records.Count>5000||records.Any(x=>x.Image!=null||x.PlayId!=null||x.Url!=null||x.Site!=site))
+   throw new Exception("分类目录未恢复或包含非片目信息");
+  var remote=ReadNmMap(site,CachedText(NmMapFile,43200));
+  var ids=new HashSet<string>(remote.Select(x=>x.FilmId));
+  var film=records.First(x=>!ids.Contains(x.FilmId)&&x.WorkType=="电影");
+  long loaded=timer.ElapsedMilliseconds;
+  var fresh=new Catalog{Key="糯米",Name="糯米"};
+  var src=new Source{Category="catalogSearch",Site=fresh,Url=film.Title};
+  long previewAt=-1;
+  Entry previewRow=null;
+  timer.Restart();
+  var all=await NuomiPage(src,1,CancellationToken.None,rows=>{
+   var hit=rows.Single(x=>x.FilmId==film.FilmId);
+   if(hit.Site!=fresh||hit.WorkType!="电影")throw new Exception("预览类型错误");
+   previewAt=timer.ElapsedMilliseconds;
+   previewRow=hit;
+   hit.Detail="不能污染缓存";
+  });
+  if(previewAt<0||!all.Contains(previewRow)||fresh.NuomiPages.Any(x=>x.Detail=="不能污染缓存"))
+   throw new Exception("糯米重启后片目未保留");
+  Log("PASS 糯米分类目录重载 "+records.Count+" 项 "+loaded+"ms，目录外电影 "+film.Title+" 本地首批 "+previewAt+"ms，完成 "+timer.ElapsedMilliseconds+"ms");
+  var oldScope=scopeLevels;var saved=list;var oldSub=sub;
+  try{
+   scopeLevels=new Dictionary<string,int>();
+   foreach(var provider in AvailableProviders("",true))scopeLevels[ScopeKey(provider)]=provider.Name=="糯米"?2:0;
+   recent.Clear();sub=new Source{Name=film.Title,Url=film.Title,Category="all"};parent=null;list=new List<Entry>();
+   await SearchAll(sub,1,++version);
+   var selected=list.Single(x=>x.FilmId==film.FilmId&&Origin(x)=="糯米");
+   Play(selected);
+   for(int i=0;i<160&&parent==null;i++)await Task.Delay(100);
+   if(parent==null||!EpisodeGrid||list.First().PlayId==null)throw new Exception("糯米重载后选集失败 "+status.Text);
+   var deck=new Deck(this,list.First(),true);
+   try{await deck.Start(true);}finally{deck.Close();}
+   Back();
+   if(!list.Contains(selected))throw new Exception("糯米返回原搜索结果失败");
+   Log("PASS 糯米重载后统一检索、重新选集、主窗口播放和返回");
+  }finally{scopeLevels=oldScope;list=saved;sub=oldSub;parent=null;versions=null;recent.Clear();Filter();}
  }
  // This is a public title list, never a cache of episode URLs or a search history.
  static async Task LoadNmMap(Catalog site,CancellationToken stop){

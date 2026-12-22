@@ -141,7 +141,7 @@ partial class TV {
   if(src.FeedFilters==null||!src.FilterChoice.TryGetValue(key,out value)||value=="")return "";
   return src.FeedFilters.Any(f=>Read(f,"key")==key&&Items(f,"value").Any(o=>Read(o,"v")==value))?value:"";
  }
- static async Task<List<Entry>> NuomiPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
+ static async Task<List<Entry>> NuomiPage(Source src,int page,CancellationToken stop=default(CancellationToken),Action<List<Entry>> preview=null){
   bool search=src.Category=="catalogSearch",homePage=src.Category=="catalog";
   var names=NuomiTypes;
   stop.ThrowIfCancellationRequested();
@@ -172,25 +172,43 @@ partial class TV {
    }
    return category;
   }
+  await NmPages(src.Site,stop);
+  stop.ThrowIfCancellationRequested();
+  string term=Canon(src.Url);
+  var index=CachedHome(src.Site);
+  var shown=new Dictionary<string,Entry>();
+  if(preview!=null){
+   var local=IndexedNuomi(src.Site,index,term);
+   foreach(var row in local)shown[row.FilmId]=row;
+   if(local.Count>0)preview(local);
+  }
+  // Selection and the active episode view hold references to the first batch.
+  Func<Entry,Entry> reconcile=row=>{
+   Entry prior;
+   if(!shown.TryGetValue(row.FilmId,out prior)||prior.Title!=row.Title||!SameYear(prior.Year,row.Year)||
+      !CompatibleType(prior.WorkType,row.WorkType))return row;
+   if(prior.Year=="")prior.Year=row.Year;
+   prior.WorkType=prior.WorkType??row.WorkType;
+   prior.Image=prior.Image??row.Image;
+   return prior;
+  };
   if(src.Site.NuomiRetry<=DateTime.UtcNow){
    try{
     var hits=await NuomiList(src,path,false,src.Url,stop);
     if(hits.Count!=0){
      foreach(var hit in hits)hit.LastPage=1;
-     return hits;
+     return hits.Concat(IndexedNuomi(src.Site,index,term)).GroupBy(e=>e.FilmId).Select(g=>reconcile(g.First())).ToList();
     }
    }catch(HttpRequestException){stop.ThrowIfCancellationRequested();}
   }
   // A missing search template can still return 200. Search only this provider's own listings.
   await LoadNmMap(src.Site,stop);
-  var index=CachedHome(src.Site);
   if(src.Site.NuomiMap.Count==0&&(index==null||CachedText(HomeKey(src.Site),10)==null)){
    try{
     index=await NuomiList(src,"",true,null,stop);
     RememberHome(src.Site,index);
    }catch(Exception){stop.ThrowIfCancellationRequested();}
   }
-  string term=Canon(src.Url);
   var matches=IndexedNuomi(src.Site,index,term);
   if(!matches.Any(e=>Canon(e.Title)==term)){
    // Limit the cold lookup to one page per category and two concurrent requests.
@@ -210,8 +228,8 @@ partial class TV {
    stop.ThrowIfCancellationRequested();
    matches=IndexedNuomi(src.Site,index,term);
   }
-  lock(src.Site.WebCache)if(index==null&&src.Site.NuomiMap.Count==0&&!src.Site.WebCache.Values.Any(x=>x.Item1>DateTime.UtcNow))throw new HttpRequestException("糯米片单暂不可用");
-  return matches;
+  lock(src.Site.WebCache)if(index==null&&src.Site.NuomiMap.Count==0&&src.Site.NuomiPages.Count==0&&!src.Site.WebCache.Values.Any(x=>x.Item1>DateTime.UtcNow))throw new HttpRequestException("糯米片单暂不可用");
+  return shown.Count==0?matches:matches.Select(reconcile).ToList();
  }
  static List<Entry> IndexedNuomi(Catalog site,List<Entry> home,string term){
   var pool=home==null?new List<Entry>():new List<Entry>(home);
@@ -219,6 +237,7 @@ partial class TV {
    foreach(var cached in site.WebCache.Values.Where(x=>x.Item1>DateTime.UtcNow))pool.AddRange(cached.Item2);
   }
   if(site.NuomiMap!=null)pool.AddRange(site.NuomiMap);
+  if(site.NuomiPages!=null)pool.AddRange(site.NuomiPages);
   return pool.Where(e=>e.FilmId!=null&&Canon(e.Title).Contains(term)).GroupBy(e=>e.FilmId)
    .Select(g=>{
     var hit=g.First().CopyWebRow();hit.LastPage=1;

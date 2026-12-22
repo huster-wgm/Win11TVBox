@@ -189,6 +189,7 @@ partial class TV {
     if(name=="直播请求头"){await CheckHeaderStation();continue;}
     if(name=="糯米目录"){await CheckNmMap();continue;}
     if(name=="糯米筛选"){await CheckNmFilters();continue;}
+    if(name=="糯米重载"){await CheckNmStored();continue;}
     if(name=="网盘预览"||name=="夸克预览"){await CheckSharePreview(name=="夸克预览");continue;}
     if(name=="糯米片单"){await CheckNuomiIndex();continue;}
     if(name=="检索翻页"){await CheckSearchPages();continue;}

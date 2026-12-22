@@ -90,7 +90,7 @@ public class Catalog {
  internal Catalog[] WoggMirrors;
  internal Catalog WoggActive;
  internal DateTime NuomiRetry,NuomiMapUntil;
- internal List<Entry> NuomiMap;
+ internal List<Entry> NuomiMap,NuomiPages;
  internal string Agent,Referer;
  internal TV.SixCache SixSearch;
  public DateTime PanUntil;
@@ -266,6 +266,11 @@ partial class TV {
   if(src.Category=="lesson")return await LessonPage(src,p);
   if(src.Category=="discover")return await DiscoverPage(src,p);
   if(src.Room!=null)return await RoomPage(src,p);
+  if(src.Category=="catalogCategory"&&src.Site!=null&&src.Site.Key=="糯米"){
+   var films=await NativePage(src,p);
+   if(films.Count>0)await RememberNmPage(src.Site,films);
+   return films;
+  }
   if(src.Category!=null&&src.Category.StartsWith("catalog"))return await NativePage(src,p);
   if(src.Category=="lib"&&src.Url=="0"&&p>1)return new List<Entry>();
   if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));

@@ -233,6 +233,8 @@ partial class TV {
      }
      else if(incremental&&Pd(provider.Site))
       publish(provider,await PdPage(provider,p,batch.Token,rows=>render(provider,rows,true)));
+     else if(incremental&&provider.Site!=null&&provider.Site.Key=="糯米"&&provider.Site.Api==null)
+      publish(provider,await NuomiPage(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else if(incremental&&provider.Site!=null&&provider.Site.Key=="热播"&&provider.Site.Api==null)
       publish(provider,await ReboSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else publish(provider,await fetch(provider,p,batch.Token));
