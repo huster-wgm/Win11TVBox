@@ -311,7 +311,14 @@ partial class TV {
   Find<TextBlock>("heading").Text=IsLive?"直播  ·  "+src.Caption:src.Caption;
   Adjust();
   Find<TextBlock>("page").Text="第 "+p+" 页";Find<Button>("prev").IsEnabled=p>1;Find<Button>("next").IsEnabled=false;
-  if(InIndex){await SearchIndex(src,id);return;}
+  if(InIndex){
+   if(hasCz&&src.IndexVideos==null){
+    // A fresh query inside the index has no film page to inherit from the other tab.
+    src.IndexVideos=new List<Entry>();
+    await Task.WhenAll(SearchAll(src,1,id),SearchIndex(src,id));
+   }else await SearchIndex(src,id);
+   return;
+  }
   if(hasCz&&src.Category=="all"&&src.Section==null)StartIndex(src.Url);
   else if(indexCancel!=null)ResetIndex();
   if(InDrive){await ShowDrive(id);return;}

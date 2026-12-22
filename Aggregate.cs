@@ -150,7 +150,9 @@ partial class TV {
     scopeTiming.Clear();
     if(cached.Counts!=null)foreach(var pair in cached.Counts)scopeTiming[pair.Key]="缓存 · "+pair.Value+" 项";
    }
-   list=cached.Films;loading=false;status.Text=src.SearchSummary=cached.Summary+"    ·    本地缓存";
+   src.SearchSummary=cached.Summary+"    ·    本地缓存";
+   if(src.Section==CzSection){src.IndexVideos=cached.Films;return;}
+   list=cached.Films;loading=false;status.Text=src.SearchSummary;
    Find<Button>("next").IsEnabled=cached.More;Filter();return;
   }
   var providers=cloud?cloudSites.Select(site=>new Source{Site=site,Category="catalogSearch",Url=src.Url,Name=site.Name}).ToList():Providers(src.Url,true).ToList();
@@ -822,6 +824,14 @@ partial class TV {
     int calls=0;
     await SearchAll(sub,1,++version,(s,p,t)=>{calls++;throw new Exception();});
     if(calls!=0||list.Single()!=card)throw new Exception("缓存未复用");
+    if(pass==1){
+     var titles=list=CzTitles("1|"+term+"|||");
+     sub.Section=CzSection;
+     await SearchAll(sub,1,++version,(s,p,t)=>{calls++;throw new Exception();});
+     if(calls!=0||list!=titles||sub.IndexVideos.Single()!=card||MatchTitles(titles,sub.IndexVideos).Single().IndexMatch!=card)
+      throw new Exception("厂长重搜缓存误覆盖片目或重复请求");
+     Log("PASS 厂长页内缓存命中只更新候选，零重复检索");
+    }
     Log(pass==0?"PASS 选集时补齐同名来源并保留分集，返回复用结果":"PASS 提前返回继续接收结果，重新分组保留选中项");
    }
    recent.Remove(key);parent=null;versions=null;

@@ -412,7 +412,7 @@ partial class TV {
   }
   Log("PASS 厂长同名电影、剧集核对和主窗口实播，返回原片目");
  }
- async Task CheckCzUnified(bool website=false){
+ async Task CheckCzUnified(bool website=false,bool inside=false){
   var demo=CzTitles("1|电影|||");
   var one=new Entry{Title="电影",Site=new Catalog{Name="样例"},FilmId="1",Year="2000"};
   var conflict=new Entry{Title="电影",Site=one.Site,FilmId="2",Year="2022"};
@@ -440,19 +440,35 @@ partial class TV {
   if(MatchTitles(multiple,new List<Entry>{dated}).Single().IndexOptions!=null)throw new Exception("错误截断片名");
   Log("PASS 厂长按集数过滤片剧冲突，带年份候选仅供手动选择");
   ChangeTab(true);ResetIndex();
+  if(inside){
+   recent.Remove("1|仙逆");
+   sub=new Source{Category="all",Section=CzSection,Name="仙",Url="仙",IndexVideos=new List<Entry>()};
+   ShowList(1);await WaitShelf();
+  }
   query.Text="仙逆";
   var timer=System.Diagnostics.Stopwatch.StartNew();
   Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   if(indexRequest==null||indexedTerm!="仙逆")throw new Exception("未并行发起片目检索");
   var request=indexRequest;
   await WaitShelf();
-  var matches=list.Where(x=>Canon(x.Title)=="仙逆"&&x.Site!=null).ToArray();
+  if(inside){
+   if(!InIndex||sub.Url!="仙逆"||list.Any(x=>x.IndexId==null)||sub.IndexVideos==null)throw new Exception("厂长再搜时列表或关键词错误");
+   var original=list;
+   var first=original.Single(x=>x.Title=="仙逆");
+   for(int n=0;n<300&&sub.Searching&&first.IndexMatch==null&&first.IndexOptions==null;n++)await Task.Delay(50);
+   if(first.IndexMatch==null&&first.IndexOptions==null)throw new Exception("厂长页内未匹配到影视来源");
+   Log("厂长再搜首个可选版本 "+timer.ElapsedMilliseconds+"ms，后台检索"+(sub.Searching?"进行中":"已完成"));
+   for(int n=0;n<150&&sub.Searching;n++)await Task.Delay(100);
+   if(list!=original||sub.Searching)throw new Exception("后到的片库替换了厂长片目或未完成检索");
+   Log("PASS 厂长页内重新搜索，保留 "+list.Count+" 个片目，并行返回 "+sub.IndexVideos.Count+" 个影视候选");
+  }
+  var matches=(inside?sub.IndexVideos:list).Where(x=>Canon(x.Title)=="仙逆"&&x.Site!=null).ToArray();
   var expected=matches.Single(x=>x.Year=="2023"&&!x.ShortForm&&x.Versions!=null);
   var titles=await request;
   if(titles==null||titles.Count==0||!IndexCaption().EndsWith(" "+titles.Count))throw new Exception("未取得厂长片目");
   Log("统一检索完成 "+timer.ElapsedMilliseconds+"ms，"+IndexCaption());
   timer.Restart();
-  Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Content,IndexCaption()))
+  if(!inside)Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Content,IndexCaption()))
    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   await WaitShelf();
   if(request!=indexRequest||!InIndex)throw new Exception("未复用厂长检索请求");
