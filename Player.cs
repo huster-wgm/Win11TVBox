@@ -534,9 +534,10 @@ partial class TV {
    }
   }
   string lastRoomStream;
-  public void VerifyRelay(Entry entry){
-   if(!testingDeck||queue[current]!=entry||Actual!=entry.Room||lastRoomStream==null||!episodes.Items.Cast<Entry>().SequenceEqual(tv.liveQueue))
-    throw new Exception("房间或直播队列发生变化");
+  public void VerifyRelay(Entry entry,bool original=false){
+   if(!testingDeck||queue[current]!=entry||Actual!=entry.Room||lastRoomStream==null||original&&lastRoomStream!=entry.RelayUrl)
+    throw new Exception("房间或轮播线路发生变化");
+   if(!episodes.Items.Cast<Entry>().SequenceEqual(tv.liveQueue))throw new Exception("直播队列发生变化");
    Log("重连 "+Actual+" 房间 "+entry.Id+(lastRoomStream==entry.RelayUrl?" 订阅线路":" 平台线路"));
   }
   GzStandby gzStandby;
@@ -592,6 +593,29 @@ partial class TV {
     await PlayPlatform(match.Item1,recovering,match.Item2);
     if(!closed)Get<TextBlock>("sourceName").Text=BallLabel+" · 吃瓜同场";
   }
+  static async Task DrainRelay(Task pending){
+   try{await pending;}catch{ /* The expired generation cannot update the player. */ }
+  }
+  public async Task CheckRelayDeadline(Entry room){
+   if(!testingDeck||room.RelayUrl==null)throw new InvalidOperationException();
+   try{await LoadRelay(room,1);}
+   catch(TimeoutException){
+    if(engine!=null||preview!=null)throw new Exception("超时后轮播组件未释放");
+    Log("PASS 轮播启动超时释放");
+    return;
+   }
+   throw new Exception("轮播启动未遵守超时设置");
+  }
+  async Task LoadRelay(Entry room,int timeout){
+   var pending=LoadTrack(room,room.RelayUrl);
+   if(timeout>0&&await Task.WhenAny(pending,Task.Delay(timeout))!=pending&&!pending.IsCompleted){
+    var drain=DrainRelay(pending);
+    if(closed)throw new OperationCanceledException();
+    generation++;Stop();
+    throw new TimeoutException("轮播线路超过订阅等待时间");
+   }
+   await pending;
+  }
   async Task PlayRelay(Entry room,bool recovering){
    if(room.RelayUrl!=null){
     bool alternateFirst=recovering&&tv.autoSwitch&&lastRoomStream==room.RelayUrl;
@@ -602,7 +626,7 @@ partial class TV {
      generation++;Stop();
     }
     try{
-     await LoadTrack(room,room.RelayUrl);
+     await LoadRelay(room,room.PlaylistSource==null?0:room.PlaylistSource.RelayTimeoutMs);
      lastRoomStream=room.RelayUrl;
      if(testingDeck)Log(room.Room+" 轮播原线路 "+room.Id);
      return;
@@ -874,7 +898,15 @@ partial class TV {
       bool readPlaylist=replayHls||feedHls&&option!=null&&ExtraEndpoint(target);
       bool customHls=verifiedGateway&&CanShareHlsHeaders(target,agent,referer)||HeaderStation(ep,target,agent,referer)||feedHls||replayHls||
        Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
-      bool flv=RoomFlv(ep,target,agent,referer);
+      string relayFlv=null;
+      if(ep.RelayUrl!=null&&target==ep.RelayUrl){
+       try{relayFlv=await RelayFlv(ep);}
+       catch(System.Net.Http.HttpRequestException){}catch(OperationCanceledException){}catch(FormatException){}
+       if(closed||generation!=run)return;
+       if(relayFlv!=null&&!FramesReady(relayFlv))relayFlv=null;
+       if(test&&relayFlv!=null)Log(ep.Room+" 轮播 FLV "+new Uri(relayFlv).IdnHost);
+      }
+      bool flv=relayFlv!=null||RoomFlv(ep,target,agent,referer);
       bool adaptive=customHls||vodPlaylist!=null&&TryFrames(ep,target,agent,referer)||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
        new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
       var audioUri=audioOnly&&!live&&(ep.DirectInput&&target==ep.Url&&agent==null&&referer==null||
@@ -887,7 +919,7 @@ partial class TV {
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
-        var mediaTarget=target;
+        var mediaTarget=relayFlv??target;
         if(StationGateway(ep,target)){
          mediaTarget=await GatewayTarget(ep);
          if(closed||generation!=run)return;
@@ -898,7 +930,7 @@ partial class TV {
         var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,audio:nativeAudio);
         engine=frames;
         if(flv){
-         await frames.PrepareFlv(target,referer,test);
+         await frames.PrepareFlv(mediaTarget,relayFlv==null?referer:null,test);
          if(closed||generation!=run)return;
         }else if(mp4||adaptive||mp3){
          if(adaptive){
@@ -937,7 +969,7 @@ partial class TV {
         if(test&&ex is System.Net.WebException)Log(((System.Net.WebException)ex).Status.ToString());
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
         if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(target);
+        if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(relayFlv??target);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

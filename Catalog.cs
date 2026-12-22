@@ -204,6 +204,7 @@ partial class TV {
     if(name=="频道合并"){await CheckStationShelf();continue;}
     if(name=="主播搜索"){await CheckRoomSearch();continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
+    if(name=="虎牙轮播直连"||name=="斗鱼轮播直连"||name=="YY轮播直连"){await CheckRelayFlv(name=="YY轮播直连"?"YY轮播":name.Substring(0,2)+"一起看");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
     if(name=="原生直播"){await CheckStations(true);continue;}
     if(name=="直播请求头"){await CheckHeaderStation();continue;}

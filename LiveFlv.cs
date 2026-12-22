@@ -28,20 +28,30 @@ partial class TV {
    this.test=test;
    this.url=url;this.referer=referer;
   }
+  HttpWebResponse Fetch(string target,string page){
+   request=(HttpWebRequest)WebRequest.Create(target);
+   if(stopped)throw new OperationCanceledException();
+   request.UserAgent=desktop;request.Referer=page;request.Proxy=null;
+   request.KeepAlive=false;request.AllowAutoRedirect=false;request.Timeout=3000;request.ReadWriteTimeout=5000;
+   return (HttpWebResponse)request.GetResponse();
+  }
   void Connect(){
    if(reader!=null)reader.Dispose();
-   request=(HttpWebRequest)WebRequest.Create(url);
-   if(stopped)throw new OperationCanceledException();
-   request.UserAgent=desktop;request.Referer=referer;request.Proxy=null;
-   request.KeepAlive=false;request.AllowAutoRedirect=false;request.Timeout=3000;request.ReadWriteTimeout=5000;
-    var current=request;
-    using(var timer=new System.Threading.Timer(_=>current.Abort(),null,4000,-1)){
-     var response=(HttpWebResponse)request.GetResponse();
-     if(response.StatusCode!=HttpStatusCode.OK){response.Dispose();throw new IOException();}
-     reader=new BinaryReader(new BufferedStream(response.GetResponseStream(),65536));
-     var h=ReadBytes(13);
-     if(h[0]!=70||h[1]!=76||h[2]!=86||h[3]!=1||h[4]!=5||h[5]!=0||U24(h,6)!=9)throw new InvalidDataException();
+   using(var timer=new System.Threading.Timer(_=>{var r=request;if(r!=null)r.Abort();},null,4000,-1)){
+    var response=Fetch(url,referer);
+    if(response.StatusCode!=HttpStatusCode.OK&&PlatformFlv(Huya,url)==url){
+     Uri location;
+     string next=Uri.TryCreate(response.Headers["Location"],UriKind.Absolute,out location)?
+      RelayFlvLocation(Huya,(int)response.StatusCode,location,true):null;
+     response.Dispose();
+     if(next==null)throw new IOException();
+     response=Fetch(next,null);
     }
+    if(response.StatusCode!=HttpStatusCode.OK){response.Dispose();throw new IOException();}
+    reader=new BinaryReader(new BufferedStream(response.GetResponseStream(),65536));
+    var h=ReadBytes(13);
+    if(h[0]!=70||h[1]!=76||h[2]!=86||h[3]!=1||h[4]!=5||h[5]!=0||U24(h,6)!=9)throw new InvalidDataException();
+   }
   }
   public Task Open(){
    return Task.Run(()=>{

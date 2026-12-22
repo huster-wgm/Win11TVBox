@@ -12,6 +12,29 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  const string YY="YY",YyOrigin="https://www.yy.com";
+ static string RelayFlvLocation(string platform,int code,Uri location,bool edge=false){
+  if(location==null||!location.IsAbsoluteUri||!Media(location.AbsoluteUri)||!location.IsDefaultPort||location.Fragment!=""||
+     !location.AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase)||
+     (code!=301&&code!=302&&code!=303&&code!=307&&code!=308))return null;
+  var host=location.IdnHost;
+  if(edge)return platform==Huya&&location.Scheme=="https"&&host.EndsWith(".mobgslb.tbcache.com",StringComparison.OrdinalIgnoreCase)?location.AbsoluteUri:null;
+  if(platform==Huya)return PlatformFlv(Huya,location.AbsoluteUri);
+  if(platform==Douyu? !DyMediaHost(host):platform!=YY||!host.EndsWith(".yy.com",StringComparison.OrdinalIgnoreCase)||!host.Contains("flv"))return null;
+  return location.Scheme=="http"?"https"+location.AbsoluteUri.Substring(4):location.AbsoluteUri;
+ }
+ static async Task<string> RelayFlv(Entry entry){
+  if(entry.RelayUrl==null||entry.RelayUrl!=entry.Url||entry.PlaylistSource==null)return null;
+  var check=new Entry{Url=entry.RelayUrl};
+  IdentifyRelay(check);
+  if(check.RelayUrl==null||check.Id!=entry.Id||check.Room!=entry.Room)return null;
+  using(var limit=new System.Threading.CancellationTokenSource(3000))
+  using(var req=new HttpRequestMessage(HttpMethod.Get,entry.RelayUrl)){
+   req.Headers.UserAgent.ParseAdd(entry.UA??desktop);
+   using(var res=await playlistClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,limit.Token).ConfigureAwait(false)){
+    return RelayFlvLocation(entry.Room,(int)res.StatusCode,res.Headers.Location);
+   }
+  }
+ }
  static void IdentifyRelay(Entry item){
   var sport=LiveGzId(item.Url);
   if(sport!=null){MarkLiveGz(item,sport);return;}
@@ -27,6 +50,37 @@ partial class TV {
    if(item.ChannelGroup=="other")item.ChannelGroup="其他";
   }
   item.Detail=item.ChannelGroup+"   ·   "+item.Room+"   ·   房间 "+item.Id;
+ }
+ async Task CheckRelayFlv(string caption){
+  var demo=LiveSources("https://example.org/a",Json(@"{'lives':[{'name':'a','url':'https://example.org/a','timeout':10},{'name':'b','url':'https://example.org/b','timeout':-1}]}")).ToList();
+  var sample=new Uri("http://openhls-hw.douyucdn2.cn/live/a.flv?t=2");
+  if(demo.Count!=2||demo[0].RelayTimeoutMs!=10000||demo[1].RelayTimeoutMs!=0||
+     RelayFlvLocation(Douyu,302,sample)!="https://openhls-hw.douyucdn2.cn/live/a.flv?t=2"||
+     RelayFlvLocation(YY,302,sample)!=null||RelayFlvLocation(Douyu,200,sample)!=null||
+     RelayFlvLocation(YY,302,new Uri("https://flv.yy.com.example.org/a.flv"))!=null||
+     RelayFlvLocation(Huya,302,new Uri("https://cdn.mobgslb.tbcache.com/a.flv"))!=null||
+     RelayFlvLocation(Huya,302,new Uri("http://cdn.mobgslb.tbcache.com/a.flv"),true)!=null)
+   throw new Exception("轮播等待时间或跳转域名校验错误");
+  ChangeTab(false);
+  var src=sources.Single(x=>x.Caption==caption);
+  nav.SelectedItem=src;await WaitShelf();
+  if(section!=src||liveQueue==null||!IsLive)throw new Exception("轮播频道列表未加载");
+  var entries=liveQueue;bool swap=autoSwitch;
+  try{
+   autoSwitch=false;
+   Log(caption+" 订阅等待 "+src.RelayTimeoutMs+"ms");
+   foreach(var entry in entries.Where(x=>x.RelayUrl!=null).Take(3)){
+    var deck=new Deck(this,entry,true);
+    try{
+     if(entry.Room==Douyu)await deck.CheckRelayDeadline(entry);
+     await deck.Start(true);deck.AssertLiveFlv();deck.VerifyRelay(entry,true);
+     Log("PASS "+caption+" 订阅原线路 Windows 直连 "+entry.Id);
+     return;
+    }catch(Exception ex){Log(caption+" 直连失败 "+ex.Message);}
+    finally{deck.Close();}
+   }
+   throw new Exception(caption+" 未通过轮播原线路实播");
+  }finally{autoSwitch=swap;}
  }
  async Task CheckPlaylists(bool yyOnly=false){
   var feeds=sources.Where(x=>x.Category==null&&x.Room==null&&(!yyOnly||x.Caption=="YY轮播")).ToArray();

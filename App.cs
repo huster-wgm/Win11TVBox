@@ -123,6 +123,7 @@ class Source {
  internal D[] FeedFilters;
  internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();
  internal bool InlineChannels;
+ internal int RelayTimeoutMs;
  internal DateTime ChannelsUntil,NextStationRefresh;
  internal List<Entry> Channels;
  internal D TopicData;
@@ -212,6 +213,8 @@ partial class TV {
   foreach(var live in Items(config,"lives")){
    var headers=new PlaybackHeaders();headers.Fields(live);
    var src=new Source{Name="直播   "+Read(live,"name","频道"),UA=headers.Agent,Referer=headers.Referer};
+   int seconds;
+   if(int.TryParse(Read(live,"timeout"),out seconds)&&seconds>0&&seconds<=60)src.RelayTimeoutMs=seconds*1000;
    int n=0;
    var seen=new HashSet<string>();
    var entries=new List<Entry>();

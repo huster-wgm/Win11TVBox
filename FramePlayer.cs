@@ -359,7 +359,7 @@ partial class TV {
  static string FrameRetryKey(string url){
   var uri=new Uri(url);
   // Match and commentary are encoded in the path. A renewed token is still the same feed.
-  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"||PlatformFlv(Huya,url)!=null||PlatformFlv(BiliLive,url)!=null)return uri.IdnHost+uri.AbsolutePath;
+  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"||uri.AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase))return uri.IdnHost+uri.AbsolutePath;
   if(!Hls(url)&&(uri.AbsolutePath.EndsWith(".php",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(uri.AbsolutePath)==""))
    return FileKey(url);
   return uri.IdnHost;
