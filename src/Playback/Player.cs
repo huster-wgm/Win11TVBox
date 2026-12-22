@@ -578,21 +578,6 @@ partial class TV
         {
             if ((string)cmd[0] == "seek" || cmd.Length > 1 && Equals(cmd[1], "pause"))
                 watch.Reset();
-            if (preview != null)
-            {
-                CancelPreviewTrial();
-                if (!preview.closed)
-                    previewCommands.Add(cmd);
-                return;
-            }
-
-            if (bookPlayer != null)
-            {
-                if (!bookPlayer.closed)
-                    audioCommands.Add(cmd);
-                return;
-            }
-
             if (engine == null)
                 return;
             try
@@ -607,32 +592,12 @@ partial class TV
             }
         }
 
-        void Stop(bool keepAlbum = false)
+        void Stop()
         {
             watch.Reset();
-            CancelPreviewTrial();
             ClearComments();
             if (opened != null)
                 opened.TrySetCanceled();
-            if (preview != null)
-            {
-                preview.Close();
-                preview = null;
-                previewCommands.Clear();
-                Get<WindowsFormsHost>("surface").Visibility = Visibility.Visible;
-            }
-
-            if (bookPlayer != null)
-            {
-                audioCommands.Clear();
-                if (!keepAlbum)
-                {
-                    bookPlayer.Close();
-                    bookPlayer = null;
-                }
-            }
-
-            playingAlbum = null;
             if (engine != null)
             {
                 engine.Dispose();
@@ -1084,6 +1049,7 @@ partial class TV
 
                 var switching = test ? System.Diagnostics.Stopwatch.StartNew() : null;
                 var initial = queue[current];
+                auditClock = switching;
                 canSwitchSeries = SwitchableSeries(initial, pool);
                 var standby = recovering ? prepared : tv.autoSwitch && (!test || verifySwitch) && ProbeHls(initial) ? new WarmRoute() : null;
                 var batch = standby ?? prepared ?? new WarmRoute();
@@ -1115,8 +1081,6 @@ partial class TV
                                     throw;
                                 }
                             }, previousGimy);
-                        else if (Pd(e.Site))
-                            await PlayPd(e);
                         else if (t4)
                             await PlayT4(e, recovering && e == initial, restored, e == initial && !recovering ? (bool? )null : initial.FeedSound);
                         else if (e.Room == null)
@@ -1160,7 +1124,16 @@ partial class TV
                 }
 
                 if (test)
-                    await VerifyControls(active);
+                {
+                    if (!(engine is MediaEngine)) throw new Exception("未使用主窗口 libmpv");
+                    AssertEmbedded();
+                    Log("AUDIT ready " + switching.ElapsedMilliseconds);
+                    Log("AUDIT engine libmpv");
+                    if (tv.auditPlayback)
+                        await ConfirmPlayback();
+                    else
+                        await VerifyControls(active);
+                }
                 else
                     tv.status.Text = (initial == active ? "正在播放   " : "已从 " + Origin(initial) + " 切换到 ") + Actual + "   ·   " + active.Detail + "   " + active.Title;
             }
@@ -1307,7 +1280,7 @@ partial class TV
             }
             catch (TimeoutException)
             {
-                if (engine != null || preview != null)
+                if (engine != null)
                     throw new Exception("超时后轮播组件未释放");
                 Log("PASS 轮播启动超时释放");
                 return;
@@ -1490,8 +1463,7 @@ partial class TV
             bool test = testingDeck;
             int run = ++generation;
             trackGeneration = run;
-            var album = Listening(ep.Site) && playingAlbum != null && playingAlbum == ep.PlayId && playingChapter != ep.ListenNumber ? bookPlayer : null;
-            Stop(album != null);
+            Stop();
             audioOnly = Music(ep.Site) || Listening(ep.Site) || ep.FeedSound || ep.DirectInput && AudioUrl(ep.Url);
             var music = Get<Grid>("musicPanel");
             music.Visibility = audioOnly ? Visibility.Visible : Visibility.Collapsed;
@@ -1535,103 +1507,16 @@ partial class TV
                 };
             }
 
-            if (Pd(ep.Site) || Wencai(ep.Site) || Gz(ep.Site) || IsMdd(ep.Site) || Wasu(ep.Site))
-            {
-                await StartPreview(ep, run);
-                return;
-            }
-
-            if (Listening(ep.Site) || Music(ep.Site))
-            {
-                string name = Music(ep.Site) ? "一听音乐网" : "听友 FM";
-                bool reused = album != null && await ReuseListening(ep, run);
-                if (closed || run != generation)
-                    return;
-                if (!reused)
-                {
-                    if (album != null)
-                        album.Close();
-                    bookPlayer = new SiteParser(tv);
-                    if (Music(ep.Site))
-                        await StartMusic(bookPlayer, ep, () => closed || generation != run);
-                    else
-                        await StartListening(bookPlayer, ep, () => closed || generation != run);
-                }
-
-                if (closed || run != generation)
-                    return;
-                opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var audio = opened.Task;
-                var monitor = ReadAudio(bookPlayer, run);
-                await Task.WhenAny(audio, monitor, Task.Delay(20000));
-                if (closed || run != generation)
-                    return;
-                if (!audio.IsCompleted)
-                    throw new Exception(name + " 音频加载超时");
-                await audio;
-                if (Listening(ep.Site))
-                {
-                    playingAlbum = ep.PlayId;
-                    playingChapter = ep.ListenNumber;
-                }
-
-                if (test)
-                    Log(name + (reused ? " 复用专辑页" : "") + " 音频就绪 " + elapsed.ElapsedMilliseconds + "ms");
-                return;
-            }
-
-            var headers = option == null ? new PlaybackHeaders
-            {
-                Agent = ep.UA,
-                Referer = ep.Referer
-            }
-
-            : option.Headers;
             if (option != null && option.Name != "")
                 Get<TextBlock>("sourceName").Text = Origin(ep) + " · " + option.Name;
-            if (ep.LocalFile == null && resolvedUrl == null && ep.PlayId != null && IsWebVod(ep.Site))
-            {
-                var webMedia = await tv.WebVideo(ep, () => closed || generation != run, test);
-                resolvedUrl = webMedia.Url;
-            }
-
-            string url = ep.LocalFile != null ? ep.LocalFile : resolvedUrl != null ? resolvedUrl : Lessons(ep.Site) ? await LessonVideo(ep) : ep.PlayId != null ? (ep.Site.Api != null ? FeedStream(ep, headers) : DirectStream(ep)) : ep.LibPath != null ? await tv.StreamFor(ep, () => closed || generation != run, test, trace) : await Resolve(ep);
-            if (trace != null)
-                trace("播放地址就绪");
-            if (closed || generation != run)
-                return;
+            var media = await ResolveMedia(ep, resolvedUrl, option, run, trace);
+            if (closed || generation != run) return;
             opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            string referer = ep.Room == LiveGzLabel ? headers.Referer : ep.Room != null ? ep.Url : ep.LibPath != null ? "https://www.libvio.pw/" : ep.EP != null || ep.Cid != null ? "https://www.bilibili.com/" : headers.Referer;
-            string agent = headers.Agent;
-            if (ep.RelayUrl != null)
-            {
-                if (resolvedUrl == ep.RelayUrl)
-                    referer = null;
-                else
-                {
-                    referer = (ep.Room == Huya ? "https://www.huya.com/" : ep.Room == YY ? YyOrigin + "/" : DyOrigin + "/") + ep.Id;
-                    agent = ep.Room == Douyu ? dyMobile : desktop;
-                }
-            }
-
-            bool standardGateway = FeedGateway(ep);
-            if (standardGateway || option != null && (option.HlsHint || HlsHint(ep.Label)) && HlsGatewayPath(url))
-            {
-                var gateway = await VodGateway(testingDeck && gatewayFixture != null ? gatewayFixture : feedProbe, url, agent, referer);
-                if (closed || generation != run)
-                    return;
-                if (url != gateway.Item1)
-                {
-                    url = gateway.Item1;
-                    agent = referer = null;
-                }
-
-                if (test)
-                    Log("点播入口定位 HLS " + new Uri(url).IdnHost);
-            }
-
-            var playbackAgent = agent ?? (ep.PlaylistSource == null ? null : "Mozilla/5.0");
+            string url = media.Url, playbackAgent = media.Agent, referer = media.Referer;
             bool bd5 = LibBd5(ep, url);
+            if (test && auditClock != null)
+                Log("AUDIT resolved " + auditClock.ElapsedMilliseconds);
+            long playerStart = elapsed.ElapsedMilliseconds;
             engine = CreateEmbeddedPlayer(playbackAgent, referer, test || muted, audioOnly, trace, bd5 ? url : null);
             if (trace != null)
                 trace("libmpv 初始化");
@@ -1651,7 +1536,7 @@ partial class TV
                 throw new Exception(streamError ?? (finished == reading ? "媒体在播放前已结束" : audioOnly ? "音频加载超时，请重试" : "视频加载超时，请尝试其他线路"));
             await playback;
             if (test)
-                Log("libmpv 就绪 " + elapsed.ElapsedMilliseconds + "ms");
+                Log("libmpv 就绪 " + (elapsed.ElapsedMilliseconds - playerStart) + "ms");
             if (closed || run != generation)
                 return;
             EnableComments(ep);

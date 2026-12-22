@@ -18,6 +18,12 @@ partial class TV
             string name = fields[0];
             try
             {
+                if (name == "实测" && fields.Length == 2)
+                {
+                    await AuditSource(fields[1]);
+                    continue;
+                }
+
                 if (name == "本地视频")
                 {
                     await CheckLocalWebm();
@@ -480,15 +486,28 @@ partial class TV
                     continue;
                 }
 
+                if (name == "片帝公开接口")
+                {
+                    var site = sources.Single(x => Pd(x.Site)).Site;
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var match = await PdPublicTitle(site, "仙逆", "", System.Threading.CancellationToken.None);
+                    if (match == null || match.Title != "仙逆" || !PdPath(match.FilmId))
+                        throw new Exception("片帝公开周表未匹配仙逆");
+                    if (await PdPublicTitle(site, "仙逆", "1901", System.Threading.CancellationToken.None) != null)
+                        throw new Exception("片帝公开周表年份检查失败");
+                    Log("PASS 片帝 C# 公开周表及年份核对 " + timer.ElapsedMilliseconds + "ms");
+                    continue;
+                }
+
                 if (name == "片帝冷启")
                 {
                     await CheckPdCold();
                     continue;
                 }
 
-                if (name == "片帝原生" || name == "片帝回退")
+                if (name == "片帝原生")
                 {
-                    await CheckPdNative(name == "片帝回退");
+                    await CheckPdNative();
                     continue;
                 }
 
@@ -578,9 +597,9 @@ partial class TV
                     continue;
                 }
 
-                if (name == "瓜子网页" || name == "瓜子详情复用")
+                if (name == "瓜子网页")
                 {
-                    await CheckGz(name == "瓜子详情复用");
+                    await CheckGz();
                     continue;
                 }
 
@@ -677,12 +696,6 @@ partial class TV
                 if (name == "网盘预览" || name == "夸克预览")
                 {
                     await CheckSharePreview(name == "夸克预览");
-                    continue;
-                }
-
-                if (name == "网盘定位")
-                {
-                    await CheckSharePreview(false, true);
                     continue;
                 }
 
@@ -851,12 +864,6 @@ partial class TV
                 if (name == "哔哩备线")
                 {
                     await CheckBiliBackup();
-                    continue;
-                }
-
-                if (name == "官网停滞" || name == "官网失联" || name == "官网跳转")
-                {
-                    await CheckWebStall(name == "官网失联", name == "官网跳转");
                     continue;
                 }
 

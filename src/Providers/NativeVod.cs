@@ -432,7 +432,7 @@ partial class TV
         if (Jianpian(film.Site))
             return await JpEpisodes(film, stop);
         if (IsMdd(film.Site))
-            return await MddEpisodes(film);
+            return await MddEpisodes(film, stop);
         if (Listening(film.Site))
             return await ListenEpisodes(film);
         if (IsWebVod(film.Site))

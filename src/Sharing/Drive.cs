@@ -271,7 +271,7 @@ partial class TV
                     var core = sharePage.CoreWebView2;
                     if (core == null || !core.DocumentTitle.Contains(label) || !Find<TextBlock>("shareStatus").Text.StartsWith("隐私会话"))
                         continue;
-                    if (!ShareNavigation(new Uri(driveHomes[label]), core.Source) || !core.Profile.IsInPrivateModeEnabled || Window.GetWindow(sharePage) != w || core.Settings.IsPasswordAutosaveEnabled || shareTimer.IsEnabled || Find<Button>("shareFind").IsVisible || Find<Button>("shareCopy").IsVisible || Find<Button>("seedShares").IsVisible)
+                    if (!ShareNavigation(new Uri(driveHomes[label]), core.Source) || !core.Profile.IsInPrivateModeEnabled || Window.GetWindow(sharePage) != w || core.Settings.IsPasswordAutosaveEnabled || Find<Button>("shareFind").IsVisible || Find<Button>("shareCopy").IsVisible || Find<Button>("seedShares").IsVisible)
                         throw new IOException("网盘会话隔离异常");
                     ready = true;
                     break;
@@ -279,15 +279,6 @@ partial class TV
 
                 if (!ready)
                     throw new IOException(label + " 未取得官网标题 " + Find<TextBlock>("shareStatus").Text);
-                var controls = Find<Button>("driveControls");
-                if (!controls.IsVisible || !controls.IsEnabled)
-                    throw new IOException("网盘官网控制开关未启用");
-                controls.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (!shareTimer.IsEnabled)
-                    throw new IOException("未启动网盘控制");
-                controls.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (shareTimer.IsEnabled || Find<Slider>("sharePosition").IsVisible)
-                    throw new IOException("网盘控制未关闭");
                 Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (sharePage != null || !InDrive || !Find<Grid>("libraryView").IsVisible || Find<Grid>("shareBrowser").Children.Count != 0)
                     throw new IOException("官网返回异常");

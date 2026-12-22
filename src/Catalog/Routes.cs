@@ -107,6 +107,9 @@ partial class TV
         List<Entry> results;
         try
         {
+            if (known == null && Pd(src.Site) && !String.IsNullOrEmpty(year) &&
+                (PdSaved(src.Site, false) == null || PdSaved(src.Site, true) == null))
+                known = await PdPublicTitle(src.Site, title, year, stop);
             results = known != null ? new List<Entry>
             {
                 known

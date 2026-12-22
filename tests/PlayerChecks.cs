@@ -58,20 +58,7 @@ partial class TV
                     throw new Exception("播放列表选择不一致");
                 Capture(win, "controls.png");
                 ShowQueue();
-                Log((preview != null ? (Pd(ep.Site) ? "片帝官网 " : Wencai(ep.Site) ? "文采官网 " : Gz(ep.Site) ? "瓜子官网 " : Wasu(ep.Site) ? "华数官网 " : "官网试看 ") + width + "x" + height : bookPlayer != null ? "音频 " + ep.Label : "mpv " + ep.Label + " " + width + "x" + height) + " " + Stamp(length) + " position=" + pos);
-                if (bookPlayer != null)
-                {
-                    Send("set", "mute", true);
-                    await WaitFor(() => muted, 3000, "mute");
-                    Send("set", "mute", false);
-                    await WaitFor(() => !muted, 3000, "unmute");
-                    Send("set", "speed", 1.5);
-                    Send("set", "volume", 35);
-                    await WaitFor(() => Math.Abs(bookSpeed - 1.5) < .01 && Math.Abs(bookVolume - .35) < .01, 4000, "speed/volume");
-                    Send("set", "speed", 1.0);
-                    Send("set", "volume", volume.Value);
-                    Log("PASS 音频静音、音量和倍速");
-                }
+                Log("mpv " + ep.Label + (audioOnly ? " 音频" : " " + width + "x" + height) + " " + Stamp(length) + " position=" + pos);
 
                 Send("set", "pause", true);
                 await WaitFor(() => paused, 4000, "pause");

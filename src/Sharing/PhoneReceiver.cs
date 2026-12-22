@@ -494,7 +494,7 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
             {
                 if (index != 0)
                     await Switch(index);
-                if (!audioOnly || current != index || engine == null || preview != null || index > 0 && prior == engine || Get<Grid>("musicPanel").DataContext != queue[index] || !Get<Grid>("musicPanel").IsVisible || Get<TextBlock>("songTitle").Text != queue[index].Title || episodes.SelectedItem != queue[index])
+                if (!audioOnly || current != index || engine == null || index > 0 && prior == engine || Get<Grid>("musicPanel").DataContext != queue[index] || !Get<Grid>("musicPanel").IsVisible || Get<TextBlock>("songTitle").Text != queue[index].Title || episodes.SelectedItem != queue[index])
                     throw new IOException("原生音频队列或界面异常");
                 double at = pos;
                 await WaitFor(() => pos > at + .8 && length > 0 && !paused, 6000, "音频连续播放");

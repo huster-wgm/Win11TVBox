@@ -158,27 +158,12 @@ partial class TV
             throw new IOException("无效章节");
         await view.Start(ListenRoot);
         var core = view.web.CoreWebView2;
-        // The site's audio element may live outside the document. Keep it in the
-        // same web view so repeat listens and cached chapters also work.
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(@"(()=>{
-    if(window!==window.top||location.origin!=='https://tingyoufm.com')return;
-    const start=HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play=function(...args){
-     if(this instanceof HTMLAudioElement){
-      window.tvAudio=this;
-      if(!this.dataset.tvObserved){
-       this.dataset.tvObserved='1';
-       this.addEventListener('ended',()=>{if(window.tvAudio===this)window.tvEnded=true});
-      }
-     }
-     return start.apply(this,args);
-    }
-   })()");
+        await ObserveAudio(view, ListenRoot);
         core.Navigate(ListenRoot + "/listening/album/" + ep.PlayId);
         await SelectListening(view, ep, cancelled);
     }
 
-    static async Task SelectListening(SiteParser view, Entry ep, Func<bool> cancelled, bool reuse = false)
+    static async Task SelectListening(SiteParser view, Entry ep, Func<bool> cancelled)
     {
         var opts = new JavaScriptSerializer().Serialize(new { title = ep.Series, n = ep.ListenNumber });
         await ListenWait(view, "const opt=" + opts + @";
@@ -199,34 +184,15 @@ partial class TV
      const button=[...document.querySelectorAll('.listening-album__chapter-main')].find(b=>Number(b.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1])===n);
      if(!button||button.disabled)return false;
      document.querySelectorAll('button[data-tv-used]').forEach(x=>delete x.dataset.tvUsed);
-     window.tvEnded=false;button.click();return true})()");
+     button.click();return true})()");
         if (ok != "true")
             throw new IOException("当前章节不能播放");
-        if (reuse)
-        {
-            for (int i = 0; i < 25; i++)
-            {
-                if (cancelled() || view.closed)
-                    throw new OperationCanceledException();
-                if (await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
-       if(!a||!a.currentSrc||a.currentSrc===window.tvPrevious||a.paused||a.readyState<2)return false;
-       delete window.tvPrevious;window.tvEnded=false;return true})()") == "true")
-                    return;
-                await Task.Delay(120);
-            }
-
-            throw new IOException("未确认新章节，重新打开专辑");
-        }
     }
 
     partial class Deck
     {
-        SiteParser bookPlayer;
-        string playingAlbum;
-        int playingChapter;
         public async Task CheckChapterSwitch()
         {
-            var page = bookPlayer;
             foreach (int n in new[]
             {
                 52,
@@ -237,145 +203,21 @@ partial class TV
             )
             {
                 await Switch(Array.FindIndex(queue, e => e.ListenNumber == n));
-                if (page == null || page.closed || bookPlayer != page || playingChapter != n || queue[current].ListenNumber != n || episodes.SelectedItem != queue[current] || paused || pos <= 0 || !opened.Task.IsCompleted || opened.Task.IsFaulted)
-                    throw new IOException("未在原专辑页切换到第 " + n + " 集");
+                if (engine == null || queue[current].ListenNumber != n || episodes.SelectedItem != queue[current] || paused || pos <= 0 || !opened.Task.IsCompleted || opened.Task.IsFaulted)
+                    throw new IOException("未在主窗口切换到第 " + n + " 集");
                 AssertEmbedded();
-                Log("PASS 原专辑页切到第 " + n + " 集 " + Stamp(length));
+                Log("PASS 主窗口切到第 " + n + " 集 " + Stamp(length));
             }
 
             Send("seek", length - 3, "absolute");
-            await WaitFor(() => !changing && playingChapter == 52 && pos > 0 && length > 0 && !paused, 22000, "听书片尾自动连播");
-            if (bookPlayer != page || page.closed || queue[current].ListenNumber != 52 || episodes.SelectedItem != queue[current] || await page.web.ExecuteScriptAsync("(" + activeChapter + ")==52") != "true")
+            await WaitFor(() => !changing && queue[current].ListenNumber == 52 && pos > 0 && length > 0 && !paused, 22000, "听书片尾自动连播");
+            if (engine == null || queue[current].ListenNumber != 52 || episodes.SelectedItem != queue[current])
                 throw new IOException("听书自动连播页面或队列错误");
             AssertEmbedded();
-            Log("PASS 听书第 51 集片尾自动连播至第 52 集，复用同一专辑页");
+            Log("PASS 听书第 51 集片尾自动连播至第 52 集");
         }
 
-        const string activeChapter = @"Number(document.querySelector('.is-playing .listening-album__chapter-main')?.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1]||0)";
-        async Task<bool> ReuseListening(Entry ep, int run)
-        {
-            var view = bookPlayer;
-            if (view == null || view.closed)
-                return false;
-            try
-            {
-                view.web.CoreWebView2.IsMuted = true;
-                // The site can advance just before the browser fires 'ended'. Clicking that
-                // chapter again would toggle pause instead of adopting the new audio.
-                if (await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
-      if(!a||a.paused||a.readyState<2||(" + activeChapter + ")!==" + ep.ListenNumber + @")return false;
-      window.tvEnded=false;return true})()") == "true")
-                    return true;
-                if (await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
-      if(!a?.currentSrc)return false;
-      window.tvPrevious=a.currentSrc;a.pause();return true})()") != "true")
-                    return false;
-                var timer = System.Diagnostics.Stopwatch.StartNew();
-                await SelectListening(view, ep, () => closed || run != generation || timer.ElapsedMilliseconds > 4500, true);
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        double bookSpeed, bookVolume;
-        readonly List<object[]> audioCommands = new List<object[]>();
-        async Task ReadAudio(SiteParser player, int run)
-        {
-            var serializer = new JavaScriptSerializer();
-            bool initialized = false;
-            double initial = -1;
-            try
-            {
-                while (!closed && generation == run && !player.closed)
-                {
-                    var commands = serializer.Serialize(audioCommands);
-                    audioCommands.Clear();
-                    var result = await player.web.ExecuteScriptAsync("(()=>{const cmds=" + commands + @";
-      const a=window.tvAudio||document.querySelector('audio');
-      if(!a)return;
-      for(const [op,k,v] of cmds){
-       if(op==='seek')a.currentTime=Math.max(0,Math.min(a.duration||1e7,(v==='relative'?a.currentTime:0)+k));
-       if(k==='volume')a.volume=Math.min(1,v/100);
-       if(k==='mute')a.muted=op==='cycle'?!a.muted:v;
-       if(k==='speed')a.playbackRate=v;
-       if(k==='pause'){
-        const pause=op==='cycle'?!a.paused:v;
-        if(pause===a.paused)continue;
-        const controls=[...document.querySelectorAll('button[aria-label]')];
-        const button=controls.find(b=>b.getAttribute('aria-label')===(pause?'暂停':'播放'));
-        if(button)button.click();else if(pause)a.pause();else a.play().catch(e=>window.audioFailure=e.name);
-       }
-      }
-      return {chapter:" + activeChapter + @",rate:a.playbackRate,volume:a.volume,pos:a.currentTime,length:a.duration||0,paused:a.paused,muted:a.muted,end:!!window.tvEnded,error:!!a.error}
-     })()");
-                    if (closed || generation != run || player.closed)
-                        return;
-                    if (result != "null")
-                    {
-                        var state = Json(result);
-                        bookSpeed = Convert.ToDouble(state["rate"]);
-                        bookVolume = Convert.ToDouble(state["volume"]);
-                        if ((bool)state["error"])
-                            throw new IOException("音频未能加载");
-                        bool advanced = initialized && !changing && playingAlbum != null && current + 1 < queue.Length && queue[current + 1].PlayId == playingAlbum && queue[current + 1].ListenNumber == Convert.ToInt32(state["chapter"]) && !(bool)state["paused"] && Convert.ToDouble(state["length"]) > 0;
-                        if ((bool)state["end"] || advanced)
-                        {
-                            player.web.CoreWebView2.IsMuted = true;
-                            if (!changing && current + 1 < queue.Length)
-                            {
-                                current++;
-                                await Next();
-                            }
-                            else
-                            {
-                                clock.Text = "播放结束";
-                                if (Music(queue[current].Site))
-                                    player.Close();
-                            }
-
-                            return;
-                        }
-
-                        if (!initialized)
-                        {
-                            initialized = true;
-                            Send("set", "volume", volume.Value);
-                            Send("set", "speed", rates[rate]);
-                            Send("set", "mute", muted);
-                        }
-                        else
-                            player.web.CoreWebView2.IsMuted = testingDeck;
-                        pos = Convert.ToDouble(state["pos"]);
-                        length = Convert.ToDouble(state["length"]);
-                        paused = (bool)state["paused"];
-                        muted = (bool)state["muted"];
-                        play.Content = paused ? "\uE768" : "\uE769";
-                        mute.Content = muted ? "\uE74F" : "\uE767";
-                        if (length > 0)
-                        {
-                            seek.Maximum = length;
-                            if (!drag)
-                                seek.Value = pos;
-                            clock.Text = Stamp(pos) + "  /  " + Stamp(length);
-                            if (initial < 0)
-                                initial = pos;
-                            if (!paused && pos > initial + 0.7)
-                                opened.TrySetResult(true);
-                        }
-                    }
-
-                    await Task.Delay(160);
-                }
-            }
-            catch (Exception ex)
-            {
-                if (!closed && generation == run && !opened.TrySetException(ex))
-                    clock.Text = "音频加载失败";
-            }
-        }
+        public const string ActiveChapter = @"Number(document.querySelector('.is-playing .listening-album__chapter-main')?.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1]||0)";
     }
 
     async Task WaitForBooks()

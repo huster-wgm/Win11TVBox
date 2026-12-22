@@ -286,52 +286,7 @@ partial class TV
         }
     }
 
-    sealed class WebMedia
-    {
-        public string Url;
-        public bool Manifest;
-        public byte[] Playlist;
-    }
-
-    static async Task<byte[]> WebPlaylist(Microsoft.Web.WebView2.Core.CoreWebView2WebResourceResponseView response)
-    {
-        const int max = 1024 * 1024;
-        try
-        {
-            long size;
-            if (response.Headers.Contains("Content-Length") && (!Int64.TryParse(response.Headers.GetHeader("Content-Length"), out size) || size <= 0 || size > max))
-                return null;
-            using (var input = await response.GetContentAsync())
-                return await ReadWebPlaylist(input);
-        }
-        catch (Exception)
-        {
-            return null;
-        } // Closing the page or an unavailable response body leaves URI playback intact.
-    }
-
-    static async Task<byte[]> ReadWebPlaylist(Stream input)
-    {
-        const int max = 1024 * 1024;
-        using (var output = new MemoryStream())
-        {
-            if (input == null)
-                return null;
-            var block = new byte[16384];
-            int n;
-            while ((n = await input.ReadAsync(block, 0, block.Length)) > 0)
-            {
-                if (output.Length + n > max)
-                    return null;
-                output.Write(block, 0, n);
-            }
-
-            var bytes = output.ToArray();
-            return CompleteVodPlaylist(bytes) ? bytes : null;
-        }
-    }
-
-    async Task<WebMedia> WebVideo(Entry ep, Func<bool> cancelled, bool test)
+    async Task<string> WebVideo(Entry ep, Func<bool> cancelled, bool test)
     {
         var origin = ep.Site.Key == "bttwoo" ? BtRoot : DmRoot;
         if (!WebPath(origin == BtRoot, ep.PlayId, true))
@@ -341,8 +296,7 @@ partial class TV
         {
             await parser.Start(origin);
             var core = parser.web.CoreWebView2;
-            var found = new TaskCompletionSource<WebMedia>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<byte[]> playlist = null;
+            var found = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             core.WebResourceResponseReceived += (sender, e) =>
             {
                 if (parser.closed || found.Task.IsCompleted || cancelled())
@@ -359,12 +313,7 @@ partial class TV
                 if (test)
                     Log("页面媒体 " + u.Host + " " + mime + " " + e.Response.StatusCode + " " + u.Scheme);
                 if (e.Response.StatusCode == 200 || e.Response.StatusCode == 206)
-                {
-                    bool manifest = Hls(url) || mime.EndsWith("mpegurl", StringComparison.OrdinalIgnoreCase);
-                    if (manifest && e.Response.StatusCode == 200)
-                        playlist = WebPlaylist(e.Response);
-                    found.TrySetResult(new WebMedia { Url = url, Manifest = manifest });
-                }
+                    found.TrySetResult(url);
             };
             core.NavigationCompleted += (sender, e) =>
             {
@@ -379,18 +328,7 @@ partial class TV
                 if (cancelled() || parser.closed)
                     throw new OperationCanceledException();
                 if (found.Task.IsCompleted)
-                {
-                    var media = await found.Task;
-                    if (playlist != null)
-                    {
-                        if (await Task.WhenAny(playlist, Task.Delay(400)) == playlist)
-                            media.Playlist = await playlist;
-                        if (cancelled() || parser.closed)
-                            throw new OperationCanceledException();
-                    }
-
-                    return media;
-                }
+                    return await found.Task;
 
                 // A pending script during navigation must not stall the media timeout or cancellation.
                 if (n % 5 == 3 && (nudge == null || nudge.IsCompleted))
@@ -506,27 +444,6 @@ partial class TV
 
     async Task CheckWebVod()
     {
-        const string text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
-        foreach (string fixture in new[]
-        {
-            text,
-            text.Replace("#EXT-X-ENDLIST", ""),
-            "<html/>",
-            text + new string (' ', 1024 * 1024),
-            text.Replace("#EXTINF", "#EXT-X-KEY:METHOD=NONE\n#EXTINF")
-        }
-
-        )
-        {
-            using (var input = new MemoryStream(Encoding.UTF8.GetBytes(fixture)))
-            {
-                var result = await ReadWebPlaylist(input);
-                if (fixture == text ? result == null || Encoding.UTF8.GetString(result) != text : result != null)
-                    throw new IOException("网页清单复用范围错误");
-            }
-        }
-
-        Log("PASS 网页完整点播清单读取，排除滚动清单、网页、超限及带密钥标签的响应");
         var webSites = sources.Where(x => IsWebVod(x.Site)).ToArray();
         if (webSites.Length != 2)
             throw new Exception("缺少网页片库");

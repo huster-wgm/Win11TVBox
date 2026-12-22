@@ -189,16 +189,7 @@ partial class TV
         if (cancelled())
             return;
         var core = view.web.CoreWebView2;
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(@"(()=>{
-   if(window!==window.top||location.origin!=='https://www.1ting.com')return;
-   const play=HTMLMediaElement.prototype.play;
-   HTMLMediaElement.prototype.play=function(...args){
-    if(this instanceof HTMLAudioElement&&window.tvAudio!==this){
-     window.tvAudio=this;this.addEventListener('ended',()=>window.tvEnded=true,{once:true});
-    }
-    return play.apply(this,args);
-   };
-  })()");
+        await ObserveAudio(view, MusicRoot);
         if (cancelled())
             return;
         core.Navigate(MusicRoot + ep.PlayId);
@@ -214,14 +205,14 @@ partial class TV
     {
         public async Task VerifyNextSong()
         {
-            var prior = bookPlayer;
+            var prior = engine;
             if (!skip.IsEnabled || queue.Length < 2)
                 throw new IOException("未启用下一曲");
             await Switch(1);
-            if (current != 1 || !prior.closed || !previous.IsEnabled || bookPlayer == null || bookPlayer == prior || Get<Grid>("musicPanel").DataContext != queue[1] || !opened.Task.IsCompleted || opened.Task.IsFaulted || pos <= 0 || paused)
+            if (current != 1 || !previous.IsEnabled || engine == null || engine == prior || Get<Grid>("musicPanel").DataContext != queue[1] || !opened.Task.IsCompleted || opened.Task.IsFaulted || pos <= 0 || paused)
                 throw new IOException("切歌失败");
             AssertEmbedded();
-            Log("PASS 下一曲 " + queue[1].Title + "，已释放上首播放页");
+            Log("PASS 下一曲 " + queue[1].Title + "，已释放上首播放器");
         }
     }
 

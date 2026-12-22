@@ -50,12 +50,14 @@ partial class TV
     static async Task<List<Entry>> WasuPage(Source src, int page, CancellationToken stop)
     {
         bool search = src.Category == "catalogSearch", home = src.Category == "catalog";
-        var mode = home ? "1033" : src.Url;
+        bool movies = !search && src.Url == "free-movies";
+        var mode = home || movies ? "1033" : src.Url;
         if (!search && mode != "1033" && mode != "1034" && mode != "1037")
             throw new IOException("华数 TV 分类无效");
         string url = search ? "https://ups.5g.wasu.tv/rmp-user-suggest/1000101/hzhs/searchServlet?functionName=getServiceAndNewsSearch&keyword=" + Uri.EscapeDataString(src.Url) + "&pageSize=10&page=" + page + "&siteId=1000101" : WasuApi + "recommendServlet?functionName=getRecommond&modeId=" + mode + "&page=1&pageSize=10&siteId=1000101&platform=web";
         var site = src.Site;
-        var all = RecallWeb(site, url);
+        var cacheKey = movies ? url + "#free-movies" : url;
+        var all = RecallWeb(site, cacheKey);
         if (all == null)
         {
             var data = await WasuJson(url, stop).ConfigureAwait(false);
@@ -68,7 +70,10 @@ partial class TV
                     continue;
                 if (search && !Items(row, "vodList").Any(WasuFree))
                     continue;
-                if (!search && (Read(row, "clickType") != "4" || id.StartsWith("961,")))
+                // Only list free-package movie cards; WasuEpisodes also verifies each video's fee.
+                if (movies && (Read(row, "clickType") != "3" || !id.StartsWith("961,") || Read(row, "packageType") != "-1"))
+                    continue;
+                if (!movies && !search && (Read(row, "clickType") != "4" || id.StartsWith("961,")))
                     continue;
                 string title = RoomText(Read(row, "title")), pic = Read(row, "pPic");
                 if (title == "" || !seen.Add(id))
@@ -79,7 +84,7 @@ partial class TV
 
             if (!search && all.Count == 0)
                 throw new IOException("华数 TV 未返回推荐片目");
-            SaveWeb(site, url, all);
+            SaveWeb(site, cacheKey, all);
         }
 
         if (search)
@@ -88,6 +93,7 @@ partial class TV
         var result = all.Skip((page - 1) * PosterCount).Take(PosterCount).ToList();
         if (home)
         {
+            result.Add(new Entry { Site = site, TypeId = "free-movies", Title = "免费电影", Label = "分类", Detail = site.Name });
             result.Add(new Entry { Site = site, TypeId = "1034", Title = "电视剧", Label = "分类", Detail = site.Name });
             result.Add(new Entry { Site = site, TypeId = "1037", Title = "少儿", Label = "分类", Detail = site.Name });
         }
@@ -134,8 +140,14 @@ partial class TV
         var provider = nav.Items.Cast<Source>().Single(x => Wasu(x.Site));
         nav.SelectedItem = provider;
         await WaitShelf();
-        if (sections.Count != 3 || list.Count == 0)
+        if (sections.Count != 4 || list.Count == 0)
             throw new Exception("华数推荐页错误 " + status.Text);
+        SelectSection(sections.Single(x => x.Section == "免费电影"));
+        await WaitShelf();
+        if (list.Any(f => !f.FilmId.StartsWith("961,")))
+            throw new IOException("华数电影分类混入非电影");
+        var movies = await WasuEpisodes(list.First(), CancellationToken.None);
+        Log("华数免费电影 " + list.Count + " 部，首部 " + movies.First().Series);
         SelectSection(sections.Single(x => x.Section == "少儿"));
         await WaitShelf();
         if (list.Count == 0 || !section.MoreWasu)
@@ -173,7 +185,7 @@ partial class TV
         Back();
         if (activeDeck != null || list != previous || sub == null || sub.Url != "蓝猫")
             throw new IOException("华数未返回原搜索页");
-        Log("PASS 华数分类、翻页、统一搜索、免费分集和主窗口官网实播及返回");
+        Log("PASS 华数分类、翻页、统一搜索、免费分集和主窗口 libmpv 实播及返回");
     }
 
     async Task CheckWasuRoute()

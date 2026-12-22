@@ -21,9 +21,10 @@ partial class TV
     WebView2 shareOrigin;
     Entry originEntry;
     string originMessage;
+    int shareRevision;
     void HoldShareOrigin()
     {
-        ResetShareControls();
+        shareRevision++;
         var menu = Find<Button>("seedShares");
         if (menu.ContextMenu != null)
             menu.ContextMenu.IsOpen = false;
@@ -51,8 +52,6 @@ partial class TV
         originEntry = null;
         sharePage.Visibility = Visibility.Visible;
         ShareToolbar(previewEntry);
-        if (previewEntry.LibWebsitePath != null)
-            shareTimer.Start();
         Find<Button>("sharePrev").IsEnabled = sharePage.CoreWebView2.CanGoBack;
         Find<TextBlock>("shareStatus").Text = originMessage;
         originMessage = null;
@@ -366,139 +365,8 @@ partial class TV
     }
 
     // Only control a single visible video the site has already started. No media URL or account data leaves the page.
-    readonly System.Windows.Threading.DispatcherTimer shareTimer = new System.Windows.Threading.DispatcherTimer
-    {
-        Interval = TimeSpan.FromMilliseconds(700)
-    };
-    int shareRevision;
-    bool sharePolling, shareDragging;
-    void HideShareControls()
-    {
-        shareDragging = false;
-        Find<Slider>("sharePosition").Visibility = Visibility.Collapsed;
-        Find<StackPanel>("shareControls").Visibility = Visibility.Collapsed;
-    }
-
-    void ResetShareControls()
-    {
-        shareTimer.Stop();
-        shareRevision++;
-        sharePolling = false;
-        var drive = Find<Button>("driveControls");
-        drive.Content = "开启播放控制";
-        drive.IsEnabled = false;
-        HideShareControls();
-        Find<TextBlock>("shareClock").Text = "";
-    }
-
-    static string ShareStamp(int seconds)
-    {
-        return (seconds >= 3600 ? seconds / 3600 + ":" : "") + (seconds / 60 % 60).ToString("00") + ":" + (seconds % 60).ToString("00");
-    }
-
-    async Task ShareVideo(int command = 0, double target = 0)
-    {
-        var page = sharePage;
-        if (page == null || previewEntry.SeedQuery != null || page.CoreWebView2 == null || !shareTimer.IsEnabled)
-            return;
-        if (command == 0 && sharePolling)
-            return;
-        var timeline = Find<Slider>("sharePosition");
-        if (command == 2 && (!timeline.IsVisible || target < 0 || target > timeline.Maximum || double.IsNaN(target)))
-            return;
-        int revision = ++shareRevision;
-        sharePolling = true;
-        var controls = Find<StackPanel>("shareControls");
-        try
-        {
-            var core = page.CoreWebView2;
-            if (command == 3)
-                core.IsMuted = !core.IsMuted;
-            var json = await page.ExecuteScriptAsync(@"((cmd,target,expected)=>{
-     const videos=Array.from(document.querySelectorAll('video')).filter(v=>{
-       const r=v.getBoundingClientRect();
-       return !v.error&&!v.ended&&v.readyState>=2&&(v.currentTime>0||v.played.length>0)&&
-         Math.min(innerWidth,r.right)-Math.max(0,r.left)>=120&&Math.min(innerHeight,r.bottom)-Math.max(0,r.top)>=68&&
-         v.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
-     });
-     if(videos.length!==1)return null;
-     const v=videos[0],d=Number.isFinite(v.duration)?v.duration:0;
-     if(cmd===1){if(v.paused)v.play().catch(()=>{});else v.pause();}
-     const seek=d>0&&v.seekable.length>0;
-     if(seek&&(Math.abs(cmd)===10||cmd===2&&Math.abs(expected-d)<.001)){
-       const t=Math.min(d-0.1,Math.max(0,cmd===2?target:v.currentTime+cmd));
-       for(let i=0;i<v.seekable.length;i++){
-         if(t>=v.seekable.start(i)&&t<=v.seekable.end(i)){v.currentTime=t;break;}
-       }
-     }
-     return {p:v.paused,t:v.currentTime,d,seek};
-    })(" + String.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1:R},{2:R}", command, target, timeline.Maximum) + ")");
-            if (revision != shareRevision || page != sharePage)
-                return;
-            if (json == "null")
-            {
-                HideShareControls();
-                return;
-            }
-
-            var data = Json(json);
-            double t = Convert.ToDouble(data["t"]), d = Convert.ToDouble(data["d"]);
-            Find<TextBlock>("shareClock").Text = ShareStamp((int)t) + (d > 0 ? " / " + ShareStamp((int)d) : "");
-            Find<Button>("sharePause").Content = (bool)data["p"] ? "继续" : "暂停";
-            Find<Button>("shareMute").Content = core.IsMuted ? "取消静音" : "静音";
-            Find<Button>("shareRewind").IsEnabled = Find<Button>("shareForward").IsEnabled = (bool)data["seek"];
-            bool canSeek = (bool)data["seek"];
-            timeline.Visibility = canSeek ? Visibility.Visible : Visibility.Collapsed;
-            if (!canSeek)
-                shareDragging = false;
-            if (canSeek && !shareDragging)
-            {
-                timeline.Maximum = d;
-                timeline.Value = t;
-            }
-
-            controls.Visibility = Visibility.Visible;
-        }
-        catch (Exception)
-        {
-            if (revision == shareRevision)
-                HideShareControls();
-        }
-        finally
-        {
-            if (revision == shareRevision)
-                sharePolling = false;
-        }
-    }
-
     void SetupSharePreview()
     {
-        var drive = Find<Button>("driveControls");
-        drive.Click += async (s, e) =>
-        {
-            if (!drive.IsEnabled || sharePage == null || previewEntry == null || previewEntry.DriveHome == null)
-                return;
-            var message = Find<TextBlock>("shareStatus");
-            if (shareTimer.IsEnabled)
-            {
-                ResetShareControls();
-                drive.IsEnabled = true;
-                message.Text = "播放控制已关闭，可继续使用官网控件。";
-            }
-            else
-            {
-                drive.Content = "关闭播放控制";
-                message.Text = "请在官网播放视频，识别到单个可见视频后显示控制栏。";
-                shareTimer.Start();
-                await ShareVideo();
-            }
-        };
-        BindTimeline(Find<Slider>("sharePosition"), value => shareDragging = value, async target => await ShareVideo(2, target));
-        shareTimer.Tick += async (s, e) => await ShareVideo();
-        Find<Button>("sharePause").Click += async (s, e) => await ShareVideo(1);
-        Find<Button>("shareRewind").Click += async (s, e) => await ShareVideo(-10);
-        Find<Button>("shareForward").Click += async (s, e) => await ShareVideo(10);
-        Find<Button>("shareMute").Click += async (s, e) => await ShareVideo(3);
         rows.PreviewMouseRightButtonDown += (s, e) =>
         {
             var node = e.OriginalSource as DependencyObject;
@@ -574,6 +442,7 @@ partial class TV
 
     void CloseSharePreview(bool keepOrigin = false)
     {
+        shareRevision++;
         if (!keepOrigin && shareOrigin != null)
         {
             var hidden = shareOrigin;
@@ -587,7 +456,6 @@ partial class TV
         var page = sharePage;
         if (page == null)
             return;
-        ResetShareControls();
         sharePage = null;
         previewEntry = null;
         Find<Button>("shareFind").Visibility = Visibility.Collapsed;
@@ -626,45 +494,7 @@ partial class TV
         return null;
     }
 
-    async Task CheckShareTimeline()
-    {
-        var slider = Find<Slider>("sharePosition");
-        for (int n = 0; n < 80 && !slider.IsVisible; n++)
-            await Task.Delay(100);
-        slider.UpdateLayout();
-        if (!slider.IsVisible || slider.Maximum < 6)
-            throw new IOException("WebM 未加载可定位区间");
-        var track = (Track)slider.Template.FindName("PART_Track", slider);
-        double thumb = track.Thumb.ActualWidth;
-        Task click = null;
-        SetTimelinePoint(slider, track, new Point(thumb / 2 + (track.ActualWidth - thumb) * .75, 10), t => click = ShareVideo(2, t));
-        await click;
-        await CheckShareTime(.75);
-        track.Thumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
-        slider.Value = slider.Maximum * .25;
-        await ShareVideo();
-        if (!shareDragging || Math.Abs(slider.Value - slider.Maximum * .25) > .01)
-            throw new IOException("拖动被进度轮询覆盖");
-        track.Thumb.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
-        await CheckShareTime(.25);
-        Log("PASS 网盘预览本机 WebM 暂停中点击 75%、拖动至 25%、原窗口定位");
-    }
-
-    async Task CheckShareTime(double fraction)
-    {
-        for (int n = 0; n < 60; n++)
-        {
-            string ok = await sharePage.ExecuteScriptAsync(@"((v,f)=>v.paused&&!v.seeking&&v.readyState>=2&&
-    Math.abs(v.currentTime-v.duration*f)<.2)(document.querySelector('video')," + fraction.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
-            if (ok == "true")
-                return;
-            await Task.Delay(100);
-        }
-
-        throw new IOException("预览视频定位失败 " + fraction);
-    }
-
-    async Task CheckSharePreview(bool online, bool file = false)
+    async Task CheckSharePreview(bool online)
     {
         const string valid = "https://pan.quark.cn/s/sample";
         var origin = new Uri(valid);
@@ -751,7 +581,6 @@ partial class TV
                 rows.SelectedItem = entry;
             }
 
-            var sample = file ? await HeaderSample(true) : null;
             await OpenSharePreview(target, core =>
             {
                 core.IsMuted = true;
@@ -761,25 +590,7 @@ partial class TV
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 core.WebResourceRequested += (s, e) =>
                 {
-                    if (file && e.Request.Uri.EndsWith("/sample.webm"))
-                    {
-                        e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(sample), 200, "OK", "Content-Type: video/webm");
-                        return;
-                    }
-
-                    string html = @"<!doctype html><video autoplay muted></video><script>
-      const surface=document.createElement('canvas');surface.width=160;surface.height=90;
-      const context=surface.getContext('2d'),v=document.querySelector('video');
-      setInterval(()=>context.fillRect(0,0,160,90),80);
-      v.srcObject=surface.captureStream(12);v.play();</script>";
-                    if (file)
-                        html = @"<!doctype html><video muted></video><script>
-      const v=document.querySelector('video');
-      fetch('/sample.webm').then(r=>r.blob()).then(b=>{
-       v.onloadedmetadata=()=>{v.currentTime=Number.isFinite(v.duration)?1:1e8;};
-       v.onseeked=()=>{v.onseeked=null;if(v.currentTime>2)v.currentTime=1;};
-       v.src=URL.createObjectURL(b);
-      });</script>";
+                    const string html = "<!doctype html><video></video>";
                     e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html");
                 };
             });
@@ -811,86 +622,8 @@ partial class TV
                 if (state == "等待")
                     throw new IOException("官网返回成功但尚未显示分享界面");
             }
-            else if (file)
-            {
-                await CheckShareTimeline();
-            }
             else
             {
-                for (int i = 0; i < 60; i++)
-                {
-                    if (await sharePage.ExecuteScriptAsync("document.querySelector('video').currentTime>0.5 && document.querySelector('video').videoWidth===160") == "true")
-                        break;
-                    if (i == 59)
-                        throw new IOException("预览样片未播放");
-                    await Task.Delay(100);
-                }
-
-                for (int n = 0; n < 30 && !Find<Button>("sharePause").IsVisible; n++)
-                    await Task.Delay(50);
-                var pause = Find<Button>("sharePause");
-                var timeline = Find<Slider>("sharePosition");
-                if (!pause.IsVisible || timeline.IsVisible || Find<Button>("shareForward").IsEnabled)
-                    throw new IOException("流式控制栏状态错误");
-                pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                for (int n = 0; n < 40 && !Equals(pause.Content, "继续"); n++)
-                    await Task.Delay(50);
-                if (await sharePage.ExecuteScriptAsync("document.querySelector('video').paused") != "true" || !Equals(pause.Content, "继续"))
-                    throw new IOException("原生暂停失败");
-                pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                for (int n = 0; n < 40 && !Equals(pause.Content, "暂停"); n++)
-                    await Task.Delay(50);
-                if (await sharePage.ExecuteScriptAsync("document.querySelector('video').paused") != "false")
-                    throw new IOException("原生继续失败");
-                var mute = Find<Button>("shareMute");
-                mute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (view.IsMuted)
-                    throw new IOException("解除静音失败");
-                mute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (!view.IsMuted)
-                    throw new IOException("静音失败");
-                Log("PASS 网盘样片主窗口暂停、继续、静音、实时流禁用跳转");
-                // Keep the real video and emulate the time ranges of a seekable file.
-                await sharePage.ExecuteScriptAsync(@"(()=>{
-     const v=document.querySelector('video');
-     Object.defineProperties(v,{duration:{value:32},currentTime:{value:7,writable:true},
-      seekable:{value:{length:2,start:i=>i?16:0,end:i=>i?32:10}}});
-    })()");
-                await ShareVideo(10);
-                if (!Find<Button>("shareForward").IsEnabled || Find<TextBlock>("shareClock").Text != "00:17 / 00:32")
-                    throw new IOException("前进失败");
-                await ShareVideo(-10);
-                await ShareVideo(-10);
-                if (Find<TextBlock>("shareClock").Text != "00:00 / 00:32" || !pause.IsVisible)
-                    throw new IOException("后退起点错误");
-                timeline.UpdateLayout();
-                var track = (System.Windows.Controls.Primitives.Track)timeline.Template.FindName("PART_Track", timeline);
-                if (!timeline.IsVisible || track == null || timeline.Maximum != 32)
-                    throw new IOException("分享视频未显示进度条");
-                Task clicked = null;
-                SetTimelinePoint(timeline, track, new Point(track.Thumb.ActualWidth / 2 + (track.ActualWidth - track.Thumb.ActualWidth) * .75, 10), seconds => clicked = ShareVideo(2, seconds));
-                await clicked;
-                if (timeline.Value != 24)
-                    throw new IOException("分享视频单击 75% 未定位到 24 秒");
-                await ShareVideo(2, 13);
-                if (timeline.Value != 24)
-                    throw new IOException("越过不可定位区间");
-                await ShareVideo(2, 4);
-                if (timeline.Value != 4)
-                    throw new IOException("分享视频后退失败");
-                Log("PASS 分享进度条单击 75%、拒绝不可跳转位置并后退");
-                await sharePage.ExecuteScriptAsync(@"(()=>{
-     const v=document.querySelector('video'),other=document.createElement('video');
-     v.currentTime=31;other.muted=true;other.srcObject=v.srcObject;document.body.appendChild(other);other.play();
-    })()");
-                for (int n = 0; n < 40 && pause.IsVisible; n++)
-                    await Task.Delay(100);
-                if (pause.IsVisible || timeline.IsVisible)
-                    throw new IOException("多个视频时仍有控制栏");
-                await ShareVideo(-10);
-                if (await sharePage.ExecuteScriptAsync("document.querySelector('video').currentTime") != "31")
-                    throw new IOException("多视频页面误操作");
-                Log("PASS 模拟可跳转区间前进、后退到起点，多个可见视频时停用控制");
                 var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 view.NewWindowRequested += (s, e) => blocked.TrySetResult(e.Handled);
                 await sharePage.ExecuteScriptAsync("window.open('https://example.org/')");
@@ -899,7 +632,7 @@ partial class TV
             }
 
             Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if (sharePage != null || shareTimer.IsEnabled || !Find<Grid>("libraryView").IsVisible || rows.SelectedItem != entry || Find<Grid>("shareBrowser").Children.Count != 0)
+            if (sharePage != null || !Find<Grid>("libraryView").IsVisible || rows.SelectedItem != entry || Find<Grid>("shareBrowser").Children.Count != 0)
                 throw new IOException("预览未释放或选中项丢失");
             if (!online)
             {
@@ -912,7 +645,7 @@ partial class TV
                     throw new IOException("快速返回失效");
             }
 
-            Log(online ? "PASS 夸克公开分享回环推送、主窗口 HTTP 200 和返回，未操作文件或验证播放" : "PASS 网盘域名校验、隐私模式、主窗口样片出画、弹窗拦截、返回和快速关闭");
+            Log(online ? "PASS 夸克公开分享回环推送、主窗口 HTTP 200 和返回，未操作文件或验证播放" : "PASS 网盘域名校验、隐私模式、主窗口链接浏览、弹窗拦截、返回和快速关闭");
         }
         finally
         {
@@ -930,9 +663,6 @@ partial class TV
     void ShareToolbar(Entry entry)
     {
         bool seed = entry.SeedQuery != null;
-        var drive = Find<Button>("driveControls");
-        drive.Visibility = entry.DriveHome == null ? Visibility.Collapsed : Visibility.Visible;
-        drive.IsEnabled = false;
         string provider = entry.WoggWeb ? "玩偶" : "聚剧";
         var back = Find<Button>("shareReturn");
         back.Content = shareOrigin == null ? "‹  返回列表" : originEntry.LibWebsitePath != null ? "‹  返回立播" : originEntry.WoggWeb ? "‹  返回玩偶" : "‹  返回聚剧";
@@ -1075,8 +805,16 @@ partial class TV
             if (sharePage != page)
                 return;
             var core = page.CoreWebView2;
-            if (seed)
-                core.IsMuted = true;
+            // Link browsing is separate from playback. Media must go through ResolveMedia.
+            core.IsMuted = true;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Media);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                if (args.ResourceContext == CoreWebView2WebResourceContext.Media)
+                    args.Response = core.Environment.CreateWebResourceResponse(null, 204, "No Content", "");
+            };
+            await core.AddScriptToExecuteOnDocumentCreatedAsync("document.addEventListener('play',e=>{if(e.target instanceof HTMLMediaElement)e.target.pause()},true)");
+            if (sharePage != page) return;
             core.Settings.AreDefaultScriptDialogsEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -1146,7 +884,7 @@ partial class TV
                         czNavigation = e.NavigationId;
                     }
 
-                    ResetShareControls();
+                    shareRevision++;
                     message.Text = libPage ? "正在加载立播详情…" : drive ? "正在加载网盘官网…" : cz ? (firstPage ? "正在加载厂长官网 " + (czSite + 1) + " / " + czHosts.Length + "…" : "正在加载厂长官网…") : seed ? "正在加载" + provider + "…" : "正在加载分享页…";
                 }
             };
@@ -1170,16 +908,13 @@ partial class TV
                     return;
                 if (drive)
                 {
-                    Find<Button>("driveControls").IsEnabled = e.IsSuccess && e.HttpStatusCode < 400;
-                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "隐私会话   ·   请在官网内登录、选片和播放。返回后关闭会话。" : "网盘官网加载失败，可刷新或返回目录。";
+                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "隐私会话   ·   仅浏览链接，播放请返回片库。返回后关闭会话。" : "网盘官网加载失败，可刷新或返回目录。";
                     return;
                 }
 
-                if (!seed && e.IsSuccess && e.HttpStatusCode < 400)
-                    shareTimer.Start();
                 if (libPage)
                 {
-                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "立播官网   ·   请自行选择网盘。登录、转存和播放由网盘提供。" : "立播详情加载失败，可刷新或返回列表。";
+                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "立播官网   ·   请自行选择网盘。此处仅浏览链接。" : "立播详情加载失败，可刷新或返回列表。";
                     return;
                 }
 
@@ -1193,7 +928,7 @@ partial class TV
 
                     firstPage = false;
                     initialPage.TrySetResult(-1);
-                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "厂长官网   ·   请在页面内选集。无法播放时可搜索同名影视。" : "厂长官网暂不可用" + (e.HttpStatusCode > 0 ? "（HTTP " + e.HttpStatusCode + "）" : "") + "，可返回列表或搜索同名影视。";
+                    message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "厂长官网   ·   仅浏览片目，播放请搜索同名影视。" : "厂长官网暂不可用" + (e.HttpStatusCode > 0 ? "（HTTP " + e.HttpStatusCode + "）" : "") + "，可返回列表或搜索同名影视。";
                     return;
                 }
 
@@ -1205,7 +940,7 @@ partial class TV
                     return;
                 }
 
-                message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "仅在当前窗口预览。网盘可能要求登录或限制播放，可复制链接。" : "分享页加载失败，可刷新或复制链接。";
+                message.Text = e.IsSuccess && e.HttpStatusCode < 400 ? "仅浏览分享信息，可复制链接。" : "分享页加载失败，可刷新或复制链接。";
             };
             core.HistoryChanged += (s, e) =>
             {

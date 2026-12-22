@@ -91,6 +91,48 @@ partial class TV
         return rows;
     }
 
+    // The public weekly preview is a subset, so use it only for an exact match.
+    async Task<Entry> PdPublicTitle(Catalog site, string title, string year, CancellationToken stop)
+    {
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(stop))
+        {
+            budget.CancelAfter(3500);
+            try
+            {
+                var rows = RecallWeb(site, "public-week");
+                if (rows == null)
+                {
+                    const string calendar = PdRoot + "/v1/watch-calendar?week=current&kind=all&limit=24";
+                    var data = Json(await FetchWebText(calendar, "片帝", budget.Token));
+                    var cards = new List<D>();
+                    foreach (var day in Items(data, "days"))
+                    {
+                        object groups;
+                        if (!day.TryGetValue("groups", out groups) || !(groups is D))
+                            continue;
+                        foreach (var group in ((D)groups).Values.OfType<D>())
+                            foreach (var card in Items(group, "preview"))
+                                cards.Add(new D {
+                                    { "path", "/player/" + Read(card, "variant_id") },
+                                    { "title", Read(card, "title") }, { "year", Read(card, "year") },
+                                    { "pic", Read(card, "poster_url") }, { "note", Read(card, "latest_episode_label") }
+                                });
+                    }
+                    rows = SaveWeb(site, "public-week", PdRows(site, cards));
+                }
+
+                // Missing years are acceptable only for manual search, never for a year-specific switch.
+                var matches = rows.Where(x => x.Title == title && (year == "" || x.Year == year)).Take(2).ToArray();
+                return matches.Length == 1 ? matches[0] : null;
+            }
+            catch (Exception)
+            {
+                stop.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+    }
+
     static string PdCache(bool week)
     {
         return week ? "piandi-week.json" : "piandi-today.json";
@@ -257,6 +299,11 @@ partial class TV
                 today,
                 week
             }.Where(t => t.Status == TaskStatus.RanToCompletion).SelectMany(t => t.Result).Where(x => Canon(x.Title).Contains(term)).GroupBy(x => x.FilmId).Select(g => g.First()).ToList();
+            if (all.Count == 0 && page == 1)
+            {
+                var extra = await PdPublicTitle(src.Site, src.Url, "", stop);
+                if (extra != null) all.Add(extra);
+            }
         }
         else
             all = src.Category == "catalogCategory" ? await PdWeekRows(src.Site, stop) : await PdLoad(src.Site, false, stop);
@@ -338,7 +385,12 @@ partial class TV
                 }
 
                 if (++group >= ranges.Length)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    await KeepVideoPage(p, film.Site, film.FilmId);
+                    p = null;
                     return SaveWeb(film.Site, film.FilmId, result);
+                }
                 string tab = serializer.Serialize(ranges[group]);
                 await PdScript(p, @"[...document.querySelectorAll('button.movie-episode-range-tab')].find(x=>x.innerText.trim()===" + tab + ")?.click()", stop);
             }
@@ -347,7 +399,7 @@ partial class TV
         }
         finally
         {
-            p.Close();
+            if (p != null) p.Close();
         }
     }
 
@@ -355,7 +407,7 @@ partial class TV
     {
         return @"if(path.startsWith('/player/')){
    " + pdNavigate + @"
-   if(location.pathname!==path)return {moved:true};
+   if(location.pathname!==path)return null;
    const label=" + new JavaScriptSerializer().Serialize(ep.Title) + @",n=" + Int32.Parse(ep.PlayId.Split('#')[1]) + @";
    const tabs=[...document.querySelectorAll('button.movie-episode-range-tab')];
    const eps=[...document.querySelectorAll('button[data-directory-episode]')];
@@ -371,15 +423,24 @@ partial class TV
      return null;
     }
     if(!target.classList.contains('movie-button-primary')){
-     if(window.pdSelected)return {moved:true};
      if(!window.pdUntil||Date.now()-window.pdUntil>1200){
+      window.tvPrior=document.querySelector('.art-video-player video')?.currentSrc;
       window.pdUntil=Date.now()+900;target.click();
      }
      return null;
     }
     if(Date.now()<window.pdUntil)return null;
     const playing=document.querySelector('.art-video-player video');
-    if(playing&&playing.videoWidth>0&&playing.currentTime>0&&!playing.paused)window.pdSelected=true;
+    // An already selected episode can remain idle before the player attaches its first stream.
+    if(playing&&playing.paused&&!playing.readyState&&!playing.currentTime){
+     if(!window.pdIdleAt)window.pdIdleAt=Date.now();
+     if(!window.pdRetried&&Date.now()-window.pdIdleAt>4000){
+      window.pdRetried=true;
+      window.pdUntil=Date.now()+900;
+      target.click();
+      return null;
+     }
+    }
    }
   }";
     }
@@ -389,246 +450,11 @@ partial class TV
         if (String.IsNullOrEmpty(url) || url.Length > 4096 || !Media(url))
             return false;
         var u = new Uri(url);
-        return u.Scheme == "https" && u.IsDefaultPort && u.Fragment == "" && Regex.IsMatch(u.IdnHost, @"\A(?:lf[0-9]{1,3}-csp-sign\.bytetos\.com|v6-hs\.ixigua\.com|p[0-9]{1,3}-heycan-sign\.byteimg\.com)\z");
+        return u.Scheme == "https" && u.IsDefaultPort && u.Fragment == "" &&
+            Regex.IsMatch(u.IdnHost, @"\A(?:v3-b2\.bdxiguavod\.com|lf[0-9]{1,3}-csp-sign\.bytetos\.com|v6-hs\.ixigua\.com|p[0-9]{1,3}-heycan-sign\.byteimg\.com)\z");
     }
 
-    partial class Deck
-    {
-        IPlayerEngine previewTrial;
-        bool testPdFailure;
-        void CancelPreviewTrial()
-        {
-            var prior = previewTrial;
-            previewTrial = null;
-            if (prior != null)
-                prior.Dispose();
-        }
-
-        static async Task<string> PdCurrent(SiteParser page, Entry ep)
-        {
-            string url = null;
-            // Read the selected player's current media only. Keep the existing page for unsupported streams.
-            var serializer = new JavaScriptSerializer();
-            var js = @"(()=>{
-     const v=document.querySelector('.art-video-player video');
-     const selected=document.querySelector('[data-directory-episode].movie-button-primary');
-     const label=" + serializer.Serialize(ep.Title) + @";
-     if(!v||!v.videoWidth||v.readyState<2||v.mediaKeys||v.srcObject||
-        location.origin!==" + serializer.Serialize(PdRoot) + @"||location.pathname!==" + serializer.Serialize(ep.PlayId.Split('#')[0]) + @"||
-        document.body.innerText.includes('试看中')||(label!=='正片'&&(selected?.title||selected?.innerText.trim())!==label))return '';
-     return v.currentSrc;
-    })()";
-            try
-            {
-                var read = page.web.ExecuteScriptAsync(js);
-                if (await Task.WhenAny(read, Task.Delay(1000)) == read)
-                    url = serializer.Deserialize<string>(await read);
-            }
-            catch (Exception)
-            {
-                url = null;
-            }
-
-            return url;
-        }
-
-        async Task PlayPd(Entry ep)
-        {
-            await LoadTrack(ep);
-            var page = preview;
-            if (closed || page == null || page.closed)
-                return;
-            if (testingDeck && testPdFailure)
-            {
-                await VerifyPdFailure(page, ep);
-                return;
-            }
-
-            var url = await PdCurrent(page, ep);
-            if (closed || preview != page || page.closed)
-                return;
-            if (!PdMedia(url))
-            {
-                if (testingDeck)
-                    Log("片帝沿用官网播放，未匹配直链 " + (url != null && Media(url) ? new Uri(url).IdnHost : "未确认媒体"));
-                return;
-            }
-
-            if (testingDeck)
-                Log("片帝尝试 " + new Uri(url).IdnHost);
-            var result = await TryNativePreview(page, ep, url);
-            if (testingDeck)
-                Log("片帝原生 " + result);
-        }
-
-        async Task<string> TryNativePreview(SiteParser page, Entry ep, string url)
-        {
-            // Keep the browser playing until the muted decoder has a moving picture at the same position.
-            var timer = Stopwatch.StartNew();
-            int http = 0, w = 0, h = 0;
-            double duration = 0, position = -1, first = -1;
-            bool sought = false;
-            string failure = null;
-            long failedAt = 0;
-            IPlayerEngine trial = null;
-            try
-            {
-                trial = previewTrial = CreateEmbeddedPlayer(desktop, PdRoot + "/", true, false);
-                if (rate != 0)
-                    trial.Send("set", "speed", rates[rate]);
-                trial.Send("loadfile", url, "replace");
-                while (timer.ElapsedMilliseconds < 8500)
-                {
-                    await Task.Delay(40);
-                    if (closed || preview != page || page.closed || trial != previewTrial || drag || paused)
-                        return "取消";
-                    for (int i = 0; i < 64; i++)
-                    {
-                        object value;
-                        var name = trial.Poll(out value);
-                        if (name == null)
-                            break;
-                        switch (name)
-                        {
-                            case "log":
-                                int code = HttpFailure(value as string);
-                                if (code != 0)
-                                    http = code;
-                                break;
-                            case "error":
-                            case "eof":
-                                failure = value as string ?? "媒体已结束";
-                                failedAt = timer.ElapsedMilliseconds;
-                                break;
-                            case "width":
-                                w = Convert.ToInt32(value);
-                                break;
-                            case "height":
-                                h = Convert.ToInt32(value);
-                                break;
-                            case "duration":
-                                duration = Convert.ToDouble(value);
-                                break;
-                            case "time-pos":
-                                position = Convert.ToDouble(value);
-                                if (first < 0)
-                                    first = position;
-                                break;
-                        }
-                    }
-
-                    // libmpv can enqueue the HTTP warning just after the end-of-file event.
-                    if (failure != null)
-                    {
-                        if (http != 0)
-                            return "HTTP " + http;
-                        if (timer.ElapsedMilliseconds - failedAt >= 240)
-                            return failure;
-                        continue;
-                    }
-
-                    if (w < 1 || h < 1 || duration <= 0 || first < 0 || position - first < .25)
-                        continue;
-                    if (Math.Abs(duration - length) > 2)
-                        return "时长不匹配";
-                    if (Math.Abs(position - pos) > .65)
-                    {
-                        if (!sought && pos + 2 < duration)
-                        {
-                            trial.Send("seek", pos + .35, "absolute+exact");
-                            first = -1;
-                            sought = true;
-                        }
-
-                        continue;
-                    }
-
-                    if (await PdCurrent(page, ep) != url)
-                        return "官网已切换视频";
-                    if (closed || preview != page || page.closed || trial != previewTrial || drag || paused)
-                        return "取消";
-                    if (Math.Abs(position - pos) > .9)
-                        continue;
-                    double offset = Math.Abs(position - pos);
-                    trial.Send("set", "volume", volume.Value);
-                    page.web.CoreWebView2.IsMuted = true;
-                    engine = trial;
-                    previewTrial = null;
-                    int run = ++generation;
-                    preview = null;
-                    previewCommands.Clear();
-                    page.Close();
-                    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility = System.Windows.Visibility.Visible;
-                    Get<System.Windows.Controls.TextBlock>("sourceName").Text = "片帝  ·  libmpv";
-                    width = w;
-                    height = h;
-                    length = duration;
-                    pos = position;
-                    Send("set", "mute", testingDeck || muted);
-                    var monitor = ReadEvents(engine, run);
-                    EnableComments(ep);
-                    return "已出画 " + w + "x" + h + " 进度差 " + offset.ToString("0.00") + " 秒";
-                }
-
-                return http == 0 ? "未在时限内同步" : "HTTP " + http;
-            }
-            catch (Exception ex)
-            {
-                if (engine != null && engine == trial)
-                    throw;
-                return ex.GetType().Name;
-            }
-            finally
-            {
-                if (previewTrial == trial)
-                    CancelPreviewTrial();
-            }
-        }
-
-        async Task VerifyPdFailure(SiteParser page, Entry ep)
-        {
-            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            listener.Start();
-            var before = pos;
-            int run = generation;
-            try
-            {
-                var url = "http://127.0.0.1:" + ((System.Net.IPEndPoint)listener.LocalEndpoint).Port + "/test.mp4";
-                var probe = TryNativePreview(page, ep, url);
-                while (!probe.IsCompleted)
-                {
-                    if (!listener.Pending())
-                    {
-                        await Task.WhenAny(probe, Task.Delay(20));
-                        continue;
-                    }
-
-                    using (var client = await listener.AcceptTcpClientAsync())
-                    using (var stream = client.GetStream())
-                    {
-                        var bytes = new byte[4096];
-                        if (await stream.ReadAsync(bytes, 0, bytes.Length) == 0)
-                            continue;
-                        var response = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                        await stream.WriteAsync(response, 0, response.Length);
-                    }
-                }
-
-                string result = await probe;
-                if (result != "HTTP 403" || previewTrial != null || engine != null || page != preview || page.closed || generation != run)
-                    throw new IOException("官网保留失败 " + result);
-                await WaitFor(() => pos > before + .6, 6000, "原网页继续播放");
-                AssertEmbedded();
-                Log("PASS 片帝原生模拟 403，同一网页继续播放且未重载");
-            }
-            finally
-            {
-                listener.Stop();
-            }
-        }
-    }
-
-    async Task CheckPdNative(bool failure = false)
+    async Task CheckPdNative()
     {
         if (!PdMedia("https://lf9-csp-sign.bytetos.com/media") || PdMedia("https://lf9999-csp-sign.bytetos.com/media") || !PdMedia("https://p9-heycan-sign.byteimg.com/media") || PdMedia("https://p9-heycan-sign.byteimg.com.example.org/media") || !PdMedia("https://lf26-csp-sign.bytetos.com/media") || PdMedia("http://lf26-csp-sign.bytetos.com/") || PdMedia("https://lf26-csp-sign.bytetos.com.example.org/v") || PdMedia("https://localhost/hls") || PdMedia("https://x@lf26-csp-sign.bytetos.com/a"))
             throw new IOException("片帝媒体域名检查失败");
@@ -643,10 +469,8 @@ partial class TV
             var deck = new Deck(this, list.First(x => EpisodeKey(x.Title) == "集2"), true);
             try
             {
-                deck.TestPd(failure);
                 await deck.Start(true);
-                if (!failure)
-                    deck.AssertPdNative();
+                deck.AssertPdNative();
             }
             finally
             {
@@ -661,15 +485,9 @@ partial class TV
 
     partial class Deck
     {
-        public void TestPd(bool failure)
-        {
-            if (testingDeck)
-                testPdFailure = failure;
-        }
-
         public void AssertPdNative()
         {
-            if (engine == null || preview != null || width <= 0 || !Pd(queue[current].Site))
+            if (engine == null || width <= 0 || !Pd(queue[current].Site))
                 throw new IOException("片帝未使用原生解码");
             AssertEmbedded();
         }

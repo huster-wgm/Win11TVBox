@@ -110,6 +110,7 @@ partial class TV
         }
     }
 
+    const string SystemOrigin = "about:blank";
     string headerFixture;
     // Generate a silent test stream in the installed runtime. No downloads or third-party tools.
     async Task<byte[]> HeaderSample(bool local = false)

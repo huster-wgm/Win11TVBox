@@ -89,10 +89,7 @@ partial class TV
                 if (document)
                     visited.Add(e.Request.Uri);
                 bool ok = document && e.Request.Uri == CzWebsite(card, 2);
-                string html = ok ? @"<!doctype html><video muted autoplay></video><script>
-     const c=document.createElement('canvas'),v=document.querySelector('video');
-     c.width=160;c.height=90;setInterval(()=>c.getContext('2d').fillRect(0,0,160,90),80);
-     v.srcObject=c.captureStream(12);v.play();</script>" : "denied";
+                string html = ok ? "<!doctype html><p>选集</p>" : "denied";
                 e.Response = core.Environment.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes(html)), ok ? 200 : 403, ok ? "OK" : "Forbidden", "Content-Type: text/html");
             };
         };
@@ -105,14 +102,10 @@ partial class TV
         await OpenSharePreview(card, setup);
         if (sharePage == null || Window.GetWindow(sharePage) != w || !visited.SequenceEqual(czHosts.Select((host, i) => CzWebsite(card, i))) || sharePage.CoreWebView2.Source != CzWebsite(card, 2) || !sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled)
             throw new Exception("厂长备用官网顺序或片目编号异常 " + visited.Count);
-        for (int i = 0; i < 60 && !Find<Button>("sharePause").IsVisible; i++)
-            await Task.Delay(100);
-        if (!Find<Button>("sharePause").IsVisible || await sharePage.ExecuteScriptAsync("document.querySelector('video').videoWidth===160") != "true")
-            throw new Exception("厂长备用官网样片未播放");
         Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (sharePage != null || !InIndex || rows.SelectedItem != card)
             throw new Exception("备用官网返回时丢失片目");
-        Log("PASS 厂长手动保留第二站、自动按原编号切到第三站，主窗口样片出画和返回（模拟响应）");
+        Log("PASS 厂长手动保留第二站、自动按原编号切到第三站，主窗口片目浏览和返回（模拟响应）");
         visited.Clear();
         var delayed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool secondBeforeReply = false;
@@ -159,7 +152,7 @@ partial class TV
                 }
             };
         });
-        if (await Task.WhenAny(delayed.Task, Task.Delay(6000)) != delayed.Task || !secondBeforeReply || sharePage == null || !visited.SequenceEqual(new[] { CzWebsite(card), CzWebsite(card, 1) }) || sharePage.CoreWebView2.Source != CzWebsite(card, 1) || watch.ElapsedMilliseconds >= 10000 || !Find<TextBlock>("shareStatus").Text.Contains("选集"))
+        if (await Task.WhenAny(delayed.Task, Task.Delay(6000)) != delayed.Task || !secondBeforeReply || sharePage == null || !visited.SequenceEqual(new[] { CzWebsite(card), CzWebsite(card, 1) }) || sharePage.CoreWebView2.Source != CzWebsite(card, 1) || watch.ElapsedMilliseconds >= 10000 || !Find<TextBlock>("shareStatus").Text.Contains("仅浏览片目"))
             throw new Exception("厂长慢站未在预算内切换，或旧站影响了后续导航");
         CloseSharePreview();
         Log("PASS 厂长首站延迟响应，第二站主窗口加载后未被旧站覆盖（模拟响应）");

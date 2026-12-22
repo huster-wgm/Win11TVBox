@@ -102,7 +102,7 @@ partial class TV
 
         public void AssertFrames()
         {
-            if (!(engine is MediaEngine) || preview != null || !testingDeck)
+            if (!(engine is MediaEngine) || !testingDeck)
                 throw new Exception("未通过 libmpv 出画");
             AssertEmbedded();
         }

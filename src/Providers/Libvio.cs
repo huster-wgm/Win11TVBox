@@ -46,9 +46,9 @@ partial class TV
     }
 
     // Keep the parser in the main visual tree without a second top-level HWND.
-    sealed class SiteParser
+    sealed partial class SiteParser
     {
-        Panel host;
+        readonly Panel host;
         readonly Window main;
         public readonly WebView2 web = new WebView2
         {
@@ -58,17 +58,11 @@ partial class TV
             IsHitTestVisible = false
         };
         public bool closed;
-        public SiteParser(TV tv, Grid visible = null)
+        public SiteParser(TV tv)
         {
-            host = (Panel)visible ?? tv.Find<Canvas>("siteHost");
+            host = tv.Find<Canvas>("siteHost");
             main = tv.w;
-            if (visible == null)
-                Canvas.SetLeft(web, -1200);
-            else
-            {
-                web.Width = web.Height = Double.NaN;
-            }
-
+            Canvas.SetLeft(web, -1200);
             host.Children.Add(web);
             main.Closed += OnClosed;
         }
@@ -76,16 +70,6 @@ partial class TV
         void OnClosed(object sender, EventArgs e)
         {
             Close();
-        }
-
-        public void ShowIn(Grid target)
-        {
-            if (closed || !(host is Canvas))
-                throw new InvalidOperationException();
-            host.Children.Remove(web);
-            host = target;
-            web.Width = web.Height = Double.NaN;
-            host.Children.Add(web);
         }
 
         public void Close()
@@ -116,6 +100,8 @@ partial class TV
                 throw new OperationCanceledException();
             var core = web.CoreWebView2;
             core.IsMuted = true;
+            if (origin == GzRoot || origin == WcRoot)
+                ObservePlaylist(origin);
             core.LaunchingExternalUriScheme += (s, e) => e.Cancel = true;
             core.Settings.AreDefaultScriptDialogsEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;

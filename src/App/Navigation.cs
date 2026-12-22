@@ -105,7 +105,7 @@ partial class TV
     {
         CancelSignals();
         ClearGzSearch();
-        ClearGzDetail();
+        ClearVideoPage();
         w.Title = ConfigName(configUrl) + "  ·  WinTVBox";
         Find<Button>("settings").IsEnabled = false;
         Find<Button>("scope").IsEnabled = false;

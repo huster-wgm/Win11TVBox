@@ -495,7 +495,6 @@
                 <Button Name="shareReturn" Content="‹  返回列表" Background="#293948" Padding="14,9" ToolTip="返回分享链接 (Esc)" />
                 <Button Name="shareFind" DockPanel.Dock="Right" Content="搜索同名影视" Margin="10,0,0,0" Background="#23537A" Visibility="Collapsed" />
                 <Button Name="shareCopy" DockPanel.Dock="Right" Content="复制链接" Background="#264966" />
-                <Button Name="driveControls" DockPanel.Dock="Right" Content="开启播放控制" Visibility="Collapsed" Background="#23537A" ToolTip="只检测当前页面的可见视频。跳转到新页面时自动关闭。" />
                 <Button Name="shareRefresh" DockPanel.Dock="Right" Content="刷新" Margin="4,0,10,0" />
                 <Button Name="seedShares" DockPanel.Dock="Right" Margin="6,0,0,0" Content="本页分享" Visibility="Collapsed" ToolTip="列出当前页面显示的网盘分享链接" />
                 <Button Name="sharePrev" DockPanel.Dock="Right" Content="上一页" IsEnabled="False" />
@@ -503,14 +502,6 @@
             </DockPanel>
             <Grid Grid.Row="1" Name="shareBrowser" />
             <DockPanel Grid.Row="2" Background="#191C21" LastChildFill="True">
-                <Slider Name="sharePosition" DockPanel.Dock="Top" Visibility="Collapsed" Margin="14,6,14,0" Minimum="0" Maximum="1" IsMoveToPointEnabled="False" ToolTip="单击或拖动定位" />
-                <StackPanel Name="shareControls" Orientation="Horizontal" Visibility="Collapsed" Margin="12,7,0,7">
-                    <Button Name="sharePause" Content="暂停" Background="#23537A" MinWidth="64" />
-                    <Button Name="shareRewind" Content="−10 秒" ToolTip="后退 10 秒" />
-                    <Button Name="shareForward" Content="+10 秒" ToolTip="前进 10 秒" />
-                    <Button Name="shareMute" Content="静音" ToolTip="切换此页声音" />
-                    <TextBlock Name="shareClock" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#BFDFFF" />
-                </StackPanel>
                 <TextBlock Name="shareStatus" Foreground="#A5B8CE" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20,10" FontSize="13" />
             </DockPanel>
         </Grid>

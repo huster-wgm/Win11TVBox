@@ -155,70 +155,10 @@ partial class TV
     }
 
     // One short-lived in-private search page. Copies in the result cache share NativeRow.
-    int gzGeneration, gzReuseCount, gzDetailPlays;
+    int gzGeneration, gzReuseCount;
     int gzReadyPage, gzSearchReuses;
     string gzReadyQuery;
     SiteParser gzReady;
-    SiteParser gzDetail;
-    string gzDetailPath;
-    System.Windows.Threading.DispatcherTimer gzDetailExpiry;
-    void ClearGzDetail()
-    {
-        if (gzDetailExpiry != null)
-            gzDetailExpiry.Stop();
-        if (gzDetail != null)
-            gzDetail.Close();
-        gzDetail = null;
-        gzDetailPath = null;
-        gzDetailExpiry = null;
-    }
-
-    async Task<SiteParser> TakeGzDetail(Entry ep, Grid host, Func<bool> cancelled)
-    {
-        if (gzDetail == null || gzDetailPath != ep.PlayId.Split('?')[0])
-            return null;
-        var page = gzDetail;
-        gzDetail = null;
-        ClearGzDetail();
-        bool attached = false;
-        try
-        {
-            var args = new JavaScriptSerializer().Serialize(new { path = ep.PlayId.Split('?')[0], title = ep.Series, number = new Uri(GzRoot + ep.PlayId).Query.Replace("?episode=", "") });
-            var read = page.web.ExecuteScriptAsync(@"(()=>{
-    const opt=" + args + @";
-    if(location.origin!=='https://gz360.tv'||location.pathname!==opt.path||!document.title.includes(opt.title))return false;
-    const v=document.querySelector('.xgplayer video');
-    if(!v)return false;
-    window.tvHold=false;
-    if(opt.number){
-     const button=[...document.querySelectorAll('.episode .episode-label')].find(e=>e.textContent.trim()===opt.number);
-     if(!button)return false;
-     if(!button.closest('.episode').classList.contains('select')){
-      window.tvPrior=v.currentSrc;
-      window.tvGzStart=performance.now();
-      button.click();
-      return true;
-     }
-    }
-    v.play().catch(()=>{});return true;
-   })()");
-            if (await Task.WhenAny(read, Task.Delay(900)) != read || await read != "true" || cancelled())
-                return null;
-            page.ShowIn(host);
-            attached = true;
-            return page;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-        finally
-        {
-            if (!attached)
-                page.Close();
-        }
-    }
-
     HashSet<D> gzRows;
     System.Windows.Threading.DispatcherTimer gzExpiry;
     void ClearGzSearch()
@@ -445,40 +385,9 @@ partial class TV
                 if (count < 1 || count > 3000)
                     throw new IOException("瓜子分集编号异常");
                 var result = SaveWeb(film.Site, cache, Enumerable.Range(1, count).Select(i => new Entry { Title = single ? "正片" : "第" + i + "集", Series = film.Title, Year = film.Year, Site = film.Site, Label = "瓜子官网", Detail = film.Title, PlayId = single ? path : path + "?episode=" + i }).ToList());
-                // The listing remains usable even if this optional page reuse fails.
-                bool held = false;
-                try
-                {
-                    var hold = parser.web.ExecuteScriptAsync(@"(()=>{
-     window.tvHold=true;
-     document.addEventListener('play',e=>{if(window.tvHold&&e.target instanceof HTMLVideoElement)e.target.pause()},true);
-     document.querySelector('.xgplayer video')?.pause();return true;
-    })()");
-                    held = await Task.WhenAny(hold, Task.Delay(600)) == hold && await hold == "true";
-                }
-                catch (Exception)
-                {
-                }
-
                 stop.ThrowIfCancellationRequested();
-                if (held && !parser.closed)
-                {
-                    ClearGzDetail();
-                    gzDetail = parser;
-                    gzDetailPath = path;
-                    parser = null;
-                    gzDetailExpiry = new System.Windows.Threading.DispatcherTimer
-                    {
-                        Interval = TimeSpan.FromSeconds(25)
-                    };
-                    gzDetailExpiry.Tick += (s, e) =>
-                    {
-                        if (s == gzDetailExpiry)
-                            ClearGzDetail();
-                    };
-                    gzDetailExpiry.Start();
-                }
-
+                await KeepVideoPage(parser, film.Site, path);
+                parser = null;
                 return result;
             }
 
@@ -563,41 +472,6 @@ partial class TV
         }
     }
 
-    async Task CheckWebStall(bool missing, bool moved)
-    {
-        var original = sources;
-        var prior = list;
-        var originalSwitch = autoSwitch;
-        try
-        {
-            autoSwitch = true;
-            var src = Providers("仙逆", false).Single(x => Gz(x.Site));
-            var eps = await Equivalent(src, "仙逆", "2023", () => false);
-            var ep = eps.Single(x => EpisodeKey(x.Title) == "集2");
-            list = moved ? eps : new List<Entry>
-            {
-                ep
-            };
-            sources = original.Where(x => x.Site != null && x.Site.Key == "光影").ToList();
-            var deck = new Deck(this, ep, true);
-            try
-            {
-                await deck.Start(true);
-                await deck.VerifyWebStall(missing, moved);
-            }
-            finally
-            {
-                deck.Close();
-            }
-        }
-        finally
-        {
-            sources = original;
-            list = prior;
-            autoSwitch = originalSwitch;
-        }
-    }
-
     async Task CheckGzSearches()
     {
         var src = sources.Single(x => Gz(x.Site));
@@ -648,7 +522,7 @@ partial class TV
         await Watch(prior[1], true);
     }
 
-    async Task CheckGz(bool reuse = false, int index = 1)
+    async Task CheckGz(int index = 1)
     {
         var src = sources.Single(x => Gz(x.Site));
         var timer = Stopwatch.StartNew();
@@ -662,10 +536,7 @@ partial class TV
         Log("瓜子官网 " + film.Title + " " + list.Count + " 集 " + timer.ElapsedMilliseconds + "ms");
         if (list.Count < 100 || EpisodeKey(list[index].Title) != EpisodeKey((index + 1).ToString()))
             throw new IOException("分集不完整");
-        int starts = gzDetailPlays;
         await Watch(list[index], true);
-        if (reuse && gzDetailPlays == starts)
-            throw new IOException("瓜子未复用详情页出画");
         Log("PASS 瓜子官网检索、同名区分、分集、" + list[index].Title + "主窗口实播和控制");
     }
 }

@@ -27,7 +27,7 @@ partial class TV
             if (signalScan != null)
                 signalScan.Cancel();
             ClearGzSearch();
-            ClearGzDetail();
+            ClearVideoPage();
             if (subscriptionSearch != null)
                 subscriptionSearch.Cancel();
             if (activeDeck != null)

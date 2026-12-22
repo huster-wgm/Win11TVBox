@@ -921,29 +921,33 @@ partial class TV
                 continue;
             if (playback)
             {
-                var live = list.Where(e => !e.Upcoming).OrderByDescending(e => e.Detail.Contains("· NBA")).ThenByDescending(e => e.Detail.Contains("· NCAA")).FirstOrDefault();
-                if (live == null)
-                    continue;
-                try
+                // A listed match can have no signal. Try a bounded sample of distinct fixtures.
+                var candidates = list.Where(e => !e.Upcoming).OrderByDescending(e => e.GzTeams)
+                    .ThenByDescending(e => e.Detail.Contains("· NBA")).ThenByDescending(e => e.MatchStart)
+                    .GroupBy(e => e.Id).Select(g => g.First()).Take(3).ToArray();
+                foreach (var live in candidates)
                 {
-                    var deck = new Deck(this, live, true);
                     try
                     {
-                        await deck.Start(true);
-                        Log("PASS 吃瓜赛事入口主窗口出画，实际来源 " + deck.Actual + "，已核对队名 " + list.Count(x => x.GzTeams) + " 场");
-                    }
-                    finally
-                    {
-                        deck.Close();
-                    }
+                        var deck = new Deck(this, live, true);
+                        try
+                        {
+                            await deck.Start(true);
+                            Log("PASS 吃瓜赛事入口主窗口出画，实际来源 " + deck.Actual + "，已核对队名 " + list.Count(x => x.GzTeams) + " 场");
+                        }
+                        finally
+                        {
+                            deck.Close();
+                        }
 
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Log(gzTabs[i] + " 实播未通过 " + ex.GetType().Name);
-                    if (activeDeck != null)
-                        throw new IOException("播放失败未恢复列表");
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(gzTabs[i] + " 实播未通过 " + ex.GetType().Name);
+                        if (activeDeck != null)
+                            throw new IOException("播放失败未恢复列表");
+                    }
                 }
 
                 continue;
