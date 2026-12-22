@@ -91,7 +91,9 @@ partial class TV {
    using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
     if(referer!=null)req.Headers.Referrer=new Uri(referer);
     if(agent!=null)req.Headers.UserAgent.ParseAdd(agent);
-    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,start+block-1);
+    // After the first 206 we know the exact final byte, including a partial tail block.
+    long end=size>0?Math.Min(size-1,start+block-1):start+block-1;
+    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,end);
     using(var response=await client.SendAsync(req,cancel).ConfigureAwait(false)){
      int status=(int)response.StatusCode;
      if(status>=400)HttpError=status;

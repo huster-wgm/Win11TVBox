@@ -1014,6 +1014,10 @@ partial class TV {
         }
         if(test&&ex is System.Net.WebException)Log(((System.Net.WebException)ex).Status.ToString());
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
+        if(test&&mp4&&engine is FramePlayer){
+         var stream=(FramePlayer)engine;
+         Log("MP4 原生读取 "+stream.Received+" / "+stream.FileSize+" 字节 HTTP "+stream.HttpError+" "+stream.PlaybackDiagnostic);
+        }
         if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
         if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(relayFlv??target,nativeVod&&ex is TimeoutException);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);

@@ -79,7 +79,8 @@ partial class TV {
  });
  const last=[...document.querySelectorAll('a[href]')].find(x=>x.textContent.trim()==='尾页');
  const pages=last?.pathname.match(/-(\d+)(?:---)?\.html$/);
- return {path:location.pathname,titles,episodes,last:pages?.[1]||'',disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
+ const years=[...document.querySelectorAll('.vod-eyebrow > .vod-eyebrow__item')].map(x=>x.textContent.trim()).filter(x=>/^(19|20)\d{2}$/.test(x));
+ return {path:location.pathname,titles,episodes,years:years.join('|'),last:pages?.[1]||'',disks:!!document.querySelector('.netdisk-cta'),ready:document.title.includes('LIBVIO')&&document.readyState!='loading'};
  })()";
  // Cache only the listing. The signed media URL is always requested during playback.
  sealed class LibSnapshot {
@@ -88,6 +89,27 @@ partial class TV {
  }
  Dictionary<string,LibSnapshot> libPages=new Dictionary<string,LibSnapshot>();
  readonly HashSet<string> refreshLib=new HashSet<string>();
+ static string LibYear(string value){
+  var years=(value??"").Split('|').Distinct().ToArray();
+  return years.Length==1&&Regex.IsMatch(years[0],@"\A(?:19|20)[0-9]{2}\z")?years[0]:"";
+ }
+ static void ConfirmLibYear(Entry film,string year){
+  if(String.IsNullOrEmpty(year))return;
+  if(!SameYear(film.Year,year))throw new IOException("立播详情年份不匹配，请重新选择版本。");
+  film.Year=year;
+ }
+ List<Entry> LibYears(List<Entry> entries,Entry film){
+  if(film!=null){
+   if(entries.Count>0)ConfirmLibYear(film,entries[0].Year);
+   return entries;
+  }
+  foreach(var card in entries){
+   LibSnapshot detail;
+   if(libPages.TryGetValue(card.LibPath,out detail)&&detail.Until>DateTime.UtcNow&&detail.Items.Count>0)
+    card.Year=detail.Items[0].Year;
+  }
+  return entries;
+ }
  void ResetLibPages(){
   libPages=new Dictionary<string,LibSnapshot>();
   refreshLib.Clear();
@@ -116,10 +138,10 @@ partial class TV {
   string key=film==null?LibShelfKey(path):null;
   LibSnapshot snapshot;
   if(pages.TryGetValue(path,out snapshot)&&snapshot.Until>DateTime.UtcNow)
-   return snapshot.Items.Select(x=>x.CopyWebRow()).ToList();
+   return LibYears(snapshot.Items.Select(x=>x.CopyWebRow()).ToList(),film);
   if(key!=null&&!refreshLib.Contains(path)){
    var cached=ReadLibShelf(key);
-   if(cached!=null)return cached;
+   if(cached!=null)return LibYears(cached,null);
   }
   var entries=await FetchLibPage(path,film,stop);
   stop.ThrowIfCancellationRequested();
@@ -132,7 +154,7 @@ partial class TV {
   }
   if(pages.Count>=32)pages.Remove(pages.OrderBy(x=>x.Value.Until).First().Key);
   pages[path]=new LibSnapshot{Until=DateTime.UtcNow.AddMinutes(3),Items=entries.Select(x=>x.CopyWebRow()).ToList()};
-  return entries;
+  return LibYears(entries,film);
  }
  async Task<List<Entry>> FetchLibPage(string path,Entry film,CancellationToken stop){
   stop.ThrowIfCancellationRequested();
@@ -143,6 +165,8 @@ partial class TV {
     await Task.Delay(300,stop);
     var json=await window.web.ExecuteScriptAsync(collect);if(json=="null")continue;
     var obj=Json(json);if(Read(obj,"path")!=path.Split('?')[0]||Read(obj,"ready")!="True")continue;
+    stop.ThrowIfCancellationRequested();
+    string year=film==null?"":LibYear(Read(obj,"years"));
     int lastPage;
     Int32.TryParse(Read(obj,"last"),out lastPage);
     if(path=="/")lastPage=1;
@@ -151,6 +175,10 @@ partial class TV {
      string url=Read(x,"path"),name=Read(x,"title"),line=Read(x,"detail"),pic=Read(x,"pic");
      if(!Regex.IsMatch(url,film==null?@"^/detail/\d+\.html$":@"^/w/\d+-\d+-\d+\.html$")||!seen.Add(url))continue;
      entries.Add(new Entry{LastPage=lastPage,Title=name,Label=film==null?"立播":line,Detail=film==null?line:film.Title+"   ·   "+line,LibPath=url,Image=film==null&&pic.StartsWith("https://img.meituan.net/")?pic:null});
+    }
+    if(film!=null){
+     ConfirmLibYear(film,year);
+     foreach(var ep in entries)ep.Year=year;
     }
     if(film!=null&&Read(obj,"disks")=="True"){
      if(entries.Count==0)throw new Exception("此片只有网盘资源，可点海报上的「立播官网」查看。");
@@ -191,7 +219,10 @@ partial class TV {
     var json=await win.web.ExecuteScriptAsync(sample);if(json=="null")continue;
     var data=Json(json);
     if(test&&phase!=Read(data,"stage")){phase=Read(data,"stage");Log("立播页面 "+phase);}
-    var url=Read(data,"url");if(url.StartsWith("https://")&&Media(url))return url;
+    var url=Read(data,"url");if(url.StartsWith("https://")&&Media(url)){
+     if(test)Log("立播媒体 "+new Uri(url).IdnHost);
+     return url;
+    }
    }
    throw new Exception("立播没有返回可播放的视频地址，请切换线路。");
   }finally{if(!win.closed)win.Close();}
@@ -244,6 +275,8 @@ partial class TV {
   }finally{CloseSharePreview();list=original;parent=oldParent;Filter();}
  }
  async Task CheckLibCache(){
+  if(LibYear("2023|2023")!="2023"||LibYear("2023|2024")!=""||LibYear("更新 2026-12-22")!=""||LibYear("8.3")!="")
+   throw new IOException("立播年份提取错误");
   if(LibShelfKey("/search/-------------.html?wd=测试")!=null||LibShelfKey("/detail/1.html")!=null||
      LibShelfKey("/type/1-2.html")!=null)throw new IOException("立播缓存范围错误");
   var src=sources.Single(x=>x.Category=="lib"&&x.Url=="1");
@@ -264,21 +297,70 @@ partial class TV {
   var first=await Load(search,1);
   var selected=first.First(x=>x.Title=="第二个信号");
   var tracks=await ReadFilm(selected);
+  if(LibYear(selected.Year)==""||tracks.Any(e=>e.Year!=selected.Year))throw new IOException("立播分集缺少详情年份");
+  var wrong=tracks[0].CopyWebRow();
+  wrong.Year=selected.Year=="2020"?"2021":"2020";
+  if(MatchEpisode(tracks[0],wrong))throw new IOException("立播同名错年分集误配");
+  var different=selected.CopyWebRow();different.Year=wrong.Year;
+  bool rejected=false;
+  try{await ReadFilm(different);}catch(IOException){rejected=true;}
+  if(!rejected||different.Year!=wrong.Year)throw new IOException("立播错年片目复用详情");
+  Log("PASS 立播详情 "+selected.Title+" "+selected.Year+" 年，分集继承年份，排除同名异年版本");
   selected.Detail="changed";tracks[0].Series="changed";
   timer.Restart();
   var again=Load(search,1);
   if(!again.IsCompleted)throw new IOException("立播重复打开搜索页");
   var copy=(await again).First(x=>x.Title=="第二个信号");
+  if(copy.Year!=selected.Year)throw new IOException("立播缓存搜索未继承详情年份");
+  copy.Year="";
   var episodes=ReadFilm(copy);
-  if(!episodes.IsCompleted||copy.Detail=="changed"||episodes.Result.First().Series!="第二个信号"||
+  if(!episodes.IsCompleted||copy.Year!=selected.Year||copy.Detail=="changed"||episodes.Result.First().Series!="第二个信号"||
     !tracks.Select(x=>x.LibPath).SequenceEqual(episodes.Result.Select(x=>x.LibPath))||Find<Canvas>("siteHost").Children.Count!=0)
    throw new IOException("立播分集复用或副本隔离错误");
   Log("PASS 立播复用搜索和 "+tracks.Count+" 条分集 "+timer.ElapsedMilliseconds+"ms，未创建网页或复用媒体地址");
  }
+ async Task CheckLibSwitch(){
+  var saved=sources;var prior=list;var oldParent=parent;bool enabled=autoSwitch;
+  try{
+   sources=saved.Where(s=>s.Category=="lib").ToList();parent=null;autoSwitch=true;
+   const string title="第二个信号";
+   var provider=Providers(title,false).Single(x=>x.Category=="libquery");
+   var hits=await SearchProvider(provider,1,CancellationToken.None);
+   var film=hits.Single(x=>x.Title==title);
+   var unknown=film.CopyWebRow();unknown.Year="";
+   if(await Equivalent(provider,title,"2016",()=>false,unknown)!=null||unknown.Year!="2026")
+    throw new IOException("立播详情未排除错年来源");
+   Log("PASS 立播同名候选从详情确认 2026 年，拒绝匹配 2016 年");
+   var first=new Entry{Site=new Catalog{Key="test-lib",Name="模拟失效源"},PlayId="offline",
+    Title="第02集",Series=title,Year="2026",WorkType="剧集",Label="测试"};
+   list=new List<Entry>{first};
+   var deck=new Deck(this,first,true);
+   try{
+    await deck.Start(true,true,true);
+    deck.VerifyLibSwitch(first);
+   }finally{deck.Close();}
+  }finally{sources=saved;list=prior;parent=oldParent;autoSwitch=enabled;}
+ }
+ partial class Deck {
+  public void VerifyLibSwitch(Entry first){
+   var ep=queue[current];
+   if(Actual!="立播"||ep.Year!=first.Year||!MatchEpisode(first,ep)||queue.Length<2||
+      queue.Any(e=>e.Year!=ep.Year||e.Label!=ep.Label||e.Series!=first.Series))
+    throw new IOException("立播同年选集或队列错误");
+   AssertEmbedded();
+   if(systemVideo){
+    if(!DecoderActive||width<=0||height<=0||pos<=0)throw new IOException("立播内嵌播放未出画");
+   }else if(!HasMpv)AssertMp4();
+   Log("PASS 模拟首选线路中断，立播 "+ep.Year+" "+ep.Series+" "+ep.Title+" "+ep.Label+" 主窗口实播，同线队列 "+queue.Length);
+  }
+ }
  async Task CheckLibPlayer(bool native=false){
   const string host="https://media-snxa-fy-corp.sn8oss.ctyunxs.cn";
+  const string second="https://media-sxty-fy-corp.sx3oss.ctyunxs.cn";
   var fixture=new Entry{LibPath="/w/1-2-3.html",Label="BD播放"};
   if(!DirectMp4(fixture,null,host+"/sample",null,lib+"/")||
+     DirectMp4(fixture,null,second+"/sample",null,lib+"/")||
+     DirectMp4(fixture,null,second+".example.org/sample",null,lib+"/")||
      new[]{host+".example.org/file.mp4",host+":1234/file.mp4",host+"/file.mp4#anchor",host.Replace("https:","http:")+"/file.mp4"}
      .Any(u=>DirectMp4(fixture,null,u,null,lib+"/"))||
      DirectMp4(fixture,null,host+"/sample",desktop,lib+"/")||DirectMp4(fixture,null,host+"/sample",null,lib+"/other"))

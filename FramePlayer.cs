@@ -621,7 +621,9 @@ partial class TV {
    get{return player.IsMuted&&Math.Abs(player.Volume-.25)<.01&&Math.Abs(player.PlaybackSession.PlaybackRate-1.5)<.01;}
   }
   public bool LiveControlsReady{get{return player.IsMuted&&Math.Abs(player.Volume-.25)<.01;}}
-  void OnFailure(NativePlayer sender,Windows.Media.Playback.MediaPlayerFailedEventArgs e){failure=e.Error.ToString();}
+  void OnFailure(NativePlayer sender,Windows.Media.Playback.MediaPlayerFailedEventArgs e){
+   failure=e.Error.ToString()+(e.ExtendedErrorCode==null?"":" "+e.ExtendedErrorCode.HResult.ToString("X"));
+  }
   void OnEnd(NativePlayer sender,object e){ended=true;}
   void CopyFrame(int w,int h){
    if(bitmap==null||bitmap.PixelWidth!=w||bitmap.PixelHeight!=h){

@@ -261,6 +261,7 @@ partial class TV {
     if(name=="全源耗时"){await CheckSearchTiming();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="立播原生"){await CheckLibPlayer(true);continue;}
+    if(name=="立播换源"){await CheckLibSwitch();continue;}
     if(name=="立播缓存"){await CheckLibCache();continue;}
     if(name=="立播网盘"){await CheckLibShares();continue;}
     if(name=="资源翻页"){await CheckSixPages();continue;}
