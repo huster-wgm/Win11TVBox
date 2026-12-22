@@ -149,7 +149,7 @@ partial class TV {
   sources.AddRange(LiveSources(configUrl,obj));
   foreach(var item in sites.Where(x=>RoomRule(x)!=null).GroupBy(RoomRule).Select(g=>g.First())){
    string name=RoomRule(item);
-   sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=name!=BallLabel&&name!=AllLive&&Read(item,"searchable","1")!="0"});
+   sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=name!=BallLabel&&name!=AllLive&&AllowsSearch(item)});
   }
   if(ConfigName(configUrl)=="饭太硬"&&sites.Any(GzSite)&&PluginPackage.Available)
    sources.Add(new Source{Name="直播   "+LiveGzLabel,Room=LiveGzLabel});
@@ -173,7 +173,7 @@ partial class TV {
   var plan=Scan(configUrl,sites);
   AddSupplements(plan,SavedSupplements(configUrl));
   indexAvailable=plan.Indexes>0;hasSeed=plan.Seed;hasWoggWeb=plan.WoggWeb;ReadScope(plan);
-  if(rabbit!=null)suggestedScope[RabbitKey]=Read(rabbit,"searchable","1")=="0"?0:1;
+  if(rabbit!=null)suggestedScope[RabbitKey]=!AllowsSearch(rabbit)?0:1;
   AddVod(sites);AddLib(sites);AddCatalogs(plan);Find<Button>("scope").IsEnabled=true;if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};

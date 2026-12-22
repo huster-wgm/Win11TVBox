@@ -81,7 +81,7 @@ partial class TV {
    string label=pair.Item1;
    for(int n=2;!used.Add(label);n++)label=pair.Item1+" ("+n+")";
    plan.Resources.Add(new Catalog{Key=FileKey("1|"+pair.Item2),Name=label,Api=pair.Item2,Format="1",LineGroup=FyLabel,
-    Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
+    Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)});
   }
  }
  async Task CheckFyLines(){

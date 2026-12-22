@@ -217,13 +217,13 @@ partial class TV {
     continue;
    }
    if(type=="3"&&key=="皮蛋"&&ConfigName(address)=="饭太硬"&&(api=="csp_PianDi"||api=="csp_PianDiGuard")&&!site.ContainsKey("ext")){
-    if(used.Add(PdLabel))plan.Resources.Add(new Catalog{Key=PdKey,Name=PdLabel,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
+    if(used.Add(PdLabel))plan.Resources.Add(new Catalog{Key=PdKey,Name=PdLabel,Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)});
     plan.Unsupported++;
     plan.Details.Add(name+"    /    原站待确认 · 懂片帝推荐与周表（替代）");
     continue;
    }
    if(type=="3"&&key=="AiDj"&&ConfigName(address)=="饭太硬"&&(api=="csp_AiDj"||api=="csp_AiDjGuard")&&!site.ContainsKey("ext")){
-    if(used.Add(ShortLabel))plan.Resources.Add(ShortSource(Read(site,"searchable","1")!="0"));
+    if(used.Add(ShortLabel))plan.Resources.Add(ShortSource(AllowsSearch(site)));
     plan.Unsupported++;
     plan.Details.Add(name+"    /    原站未适配 · 360 合集与三条短剧分集片库（替代） · 仅分集短剧间换源");
     continue;
@@ -241,7 +241,7 @@ partial class TV {
    }
    if(type=="3"&&key=="ZPan"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&ConfigName(address)=="饭太硬"&&
       Read(Field(site,"ext"),"siteUrl").TrimEnd('/')+"/"==ZPanRoot&&Read(Field(site,"ext"),"login")==""&&Read(Field(site,"ext"),"searchApi")==""){
-    bool enabled=Read(site,"searchable","1")!="0";
+    bool enabled=AllowsSearch(site);
     if(urls.Add(ZPanRoot)&&used.Add(key))plan.Resources.Add(new Catalog{Key=ZPanSection,Name=key,PanRoot=ZPanRoot,Cloud=true,Searchable=enabled,Changeable=false});
     plan.Pending++;
     plan.Details.Add(name+"    /    ZPan · 已接入 PanSou，原站待验证"+(enabled?" · 仅手动明文 HTTP":" · 已关闭搜索"));
@@ -249,7 +249,7 @@ partial class TV {
    }
    if(type=="3"&&(rule=NativeLabel(key,api))!=null&&(nativeRules.ContainsKey(key)||ConfigName(address)=="饭太硬")){
     string label=rule;
-    int mode=Read(site,"searchable","1")=="0"?0:Read(site,"changeable","1")=="0"?1:2;
+    int mode=!AllowsSearch(site)?0:!AllowsSwitch(site,true)?1:2;
     plan.NativeScope[label]=mode;
     reason="内置片库 · "+label+" · 订阅建议"+(mode==0?"仅浏览":mode==1?"仅搜索":"搜索和换源");
    }
@@ -261,7 +261,7 @@ partial class TV {
    }
    else if(type=="3"&&api=="csp_SixVGuard"&&Read(site,"ext").TrimEnd('/')==SixRoot){
     if(used.Add("新6V")){
-     var resource=new Catalog{Key=SixKey,Name="新6V",Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     var resource=new Catalog{Key=SixKey,Name="新6V",Cloud=true,Searchable=AllowsSearch(site),Changeable=false};
      plan.Resources.Add(resource);
      reason="新6V · 资源目录"+(resource.Searchable?"和检索":"")+" · 复制链接或预览网盘";
     }else reason="重复片源，已合并";
@@ -270,7 +270,7 @@ partial class TV {
    else if(BiliSource(site)!=null)reason="B 站专题";
    else if(IsLibSite(site))reason="立播片库";
    else if(RoomRule(site)!=null)reason="原生直播间 · "+RoomRule(site);
-   else if(IsRabbit(site))reason="兔小贝分类、原窗连播"+(Read(site,"searchable","1")=="0"?" · 默认仅浏览":" · 支持检索");
+   else if(IsRabbit(site))reason="兔小贝分类、原窗连播"+(!AllowsSearch(site)?" · 默认仅浏览":" · 支持检索");
    else if(SeedSite(address,site)){
     plan.Seed=true;
     plan.Unsupported++;
@@ -281,14 +281,14 @@ partial class TV {
     var endpoints=WoggRoots(site,wogg??CachedText(WoggSetting(address),5256000));
     string endpoint=endpoints.FirstOrDefault(),label=key==""?name:key;
     if(endpoint==null){
-     bool web=NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&Read(site,"searchable","1")!="0";
+     bool web=NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&AllowsSearch(site);
      plan.WoggWeb|=web;
      plan.Unsupported++;
      plan.Details.Add(name+"    /    "+(web?"可手动搜索玩偶公开站点，原插件未适配":NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
      continue;
     }
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
-     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Wogg=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Wogg=true,Searchable=AllowsSearch(site),Changeable=false};
      if(endpoints.Length>1)pan.WoggMirrors=endpoints.Select(root=>new Catalog{Key=MacShareKey+FileKey(root),Name=label,PanRoot=root,Cloud=true,Wogg=true,Searchable=pan.Searchable,Changeable=false}).ToArray();
      plan.Resources.Add(pan);
      reason="玩偶 · "+String.Join(" → ",endpoints.Select(x=>new Uri(x).Host))+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
@@ -298,7 +298,7 @@ partial class TV {
     string endpoint=ShareMirror(address,api,site),label=key==""?name:key;
     if(endpoint==UcOrigin)label="优汐";
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
-     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=AllowsSearch(site),Changeable=false};
      plan.Resources.Add(pan);
      reason="原生盘搜 · "+label+" · "+new Uri(endpoint).Host+(pan.Searchable?(ManualShare(pan)?" · 手动搜索 · 明文 HTTP":" · 仅搜索"):" · 已关闭搜索");
     }else reason="重复盘搜或名称无效";
@@ -306,7 +306,7 @@ partial class TV {
    else if(type=="3"&&(api=="csp_S_zpsGuard"||api=="csp_S_zps")&&PanEndpoint(site)!=null){
     string endpoint=PanEndpoint(site),label=key==""?name:key;
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
-     var pan=new Catalog{Key=FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+     var pan=new Catalog{Key=FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Searchable=AllowsSearch(site),Changeable=false};
      plan.Resources.Add(pan);
      reason="原生盘搜 · "+label+(pan.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜或名称无效";
@@ -316,21 +316,21 @@ partial class TV {
     string label=quark?"YpanSo":"BpanSo";
     if(used.Add(label)){
      var disk=new Catalog{Key=label,Name=label,PanRoot=DiskRoot,DiskType=quark?"QUARK":"BDY",
-      Cloud=true,Searchable=Read(site,"searchable","1")!="0",Changeable=false};
+      Cloud=true,Searchable=AllowsSearch(site),Changeable=false};
      plan.Resources.Add(disk);
      reason="原生盘搜 · "+label+(disk.Searchable?" · 仅搜索":" · 已关闭搜索");
     }else reason="重复盘搜，已合并";
    }
    else if(type=="3"&&ConfigName(address)=="饭太硬"&&(adapter=siteRules.FirstOrDefault(x=>x.Matches(key,api)))!=null){
     if(used.Add(adapter.Label)){
-     var web=new Catalog{Key=adapter.Id,Name=adapter.Label,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     var web=new Catalog{Key=adapter.Id,Name=adapter.Label,Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)};
      plan.Resources.Add(web);
      reason=adapter.Label+" · "+adapter.Description+(web.Searchable?(web.Changeable?" · 搜索和换源":" · 仅搜索"):" · 仅浏览");
     }else reason="重复片源，已合并";
    }
    else if(type=="3"&&(api=="csp_JPJGuard"||api=="csp_JPJ")&&ConfigName(address)=="饭太硬"){
     if(used.Add("荐片")){
-     var jp=new Catalog{Key=JpKey,Name="荐片",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     var jp=new Catalog{Key=JpKey,Name="荐片",Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)};
      plan.Resources.Add(jp);
      reason="荐片 · 原生 HLS 多线"+(jp.Searchable?(jp.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
     }else reason="重复片源，已合并";
@@ -339,7 +339,7 @@ partial class TV {
     bool bt=api=="csp_BttwooGuard";
     string label=bt?"比特":"巴士动漫";
     if(used.Add(label)){
-     var web=new Catalog{Key=bt?"bttwoo":"dm84",Name=label,Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+     var web=new Catalog{Key=bt?"bttwoo":"dm84",Name=label,Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)};
      plan.Resources.Add(web);
      reason="原生片库 · "+label+(web.Searchable?(web.Changeable?" · 搜索和换源":" · 搜索"):" · 仅浏览");
     }else reason="重复片源，已合并";
@@ -351,16 +351,16 @@ partial class TV {
     }else reason="重复片源，已合并";
    }
    if(type=="3"&&(api=="csp_MaiDuiDuiGuard"||api=="csp_MaiDuiDui")){
-    if(used.Add("粤迷"))plan.Resources.Add(new Catalog{Key="mdd-preview",Name="粤迷",Changeable=false,Searchable=Read(site,"searchable","1")!="0"});
+    if(used.Add("粤迷"))plan.Resources.Add(new Catalog{Key="mdd-preview",Name="粤迷",Changeable=false,Searchable=AllowsSearch(site)});
     reason="埋堆堆官网试看 · 仅手动选择";
     plan.Previews++;
    }
    else if(type=="3"&&(api=="csp_MyDriveGuard"||api=="csp_MyDrive")){
     plan.Mounted++;
-    plan.DriveSearch|=Read(site,"searchable","1")!="0";
+    plan.DriveSearch|=AllowsSearch(site);
     reason="Windows 目录模式 · 已同步或挂载的网盘"+(plan.DriveSearch?" · 可在本机检索":" · 仅浏览");
    }
-   else if(type=="3"&&(api=="csp_NewCzGuard"||api=="csp_NewCz")&&Read(site,"searchable","1")!="0"&&ConfigName(address)=="饭太硬"){
+   else if(type=="3"&&(api=="csp_NewCzGuard"||api=="csp_NewCz")&&AllowsSearch(site)&&ConfigName(address)=="饭太硬"){
     plan.Indexes++;
     reason="仅检索 · 厂长片目 · 由其他来源播放";
    }
@@ -374,7 +374,7 @@ partial class TV {
     reason="公开替代 · 一听音乐网专辑和曲风试听";
    }
    else if(type=="3"&&(api=="csp_HuashuGuard"||api=="csp_Huashu")&&ConfigName(address)=="饭太硬"){
-    if(used.Add("花生 · 华数"))plan.Resources.Add(new Catalog{Key="wasu",Name="花生 · 华数",Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"});
+    if(used.Add("花生 · 华数"))plan.Resources.Add(new Catalog{Key="wasu",Name="花生 · 华数",Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)});
     plan.Alternatives++;
     reason="公开替代 · 华数 TV 官网免费分集";
    }

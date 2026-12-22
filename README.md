@@ -136,8 +136,9 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 - 已知的 type 3 插件可用原类名或带 Guard 后缀的类名。饭太硬配置里的文采、瓜子、剧迷、热播、韩迷和糯米可以按唯一插件类名识别改名条目。光影、奶酪共用 T4 类名，继续要求匹配站点标识。不会加载远程插件代码。
 - 插件的 ext 对象支持直接声明、JSON 字符串和以左花括号开头的 Base64 编码 JSON。B 站专题支持在 ext 或 ext.json 对象内直接声明 class 和 filters。远程专题继续仅接受已有的网易 HTTPS 地址，首次有效加载后在内存中复用，刷新配置时清除。运行 `--test 插件别名` 对比当前订阅切换类名写法前后的映射和开关，验证改名、冲突及内嵌专题。
 - type 3 优先识别明确声明的 MacCMS 接口，再匹配内置规则。支持直接接口地址、CSP 的 ext 文本、JSON 对象或数组、Base64 编码的 JSON 对象或地址。可识别 api、url、urls、host、site、siteUrl、siteUrls、lines、sites 字段中的标准路径，例如 `/api.php/provide/vod/`、`/api.php/provide/vod/at/xml/`、`/inc/apijson.php`。每个条目最多取 8 个标准接口，按地址去重并区分同名来源，分集编号仅在对应来源内使用。普通网页、远程脚本和不含标准地址的插件名不会自动推断为片库。
-- MacCMS 支持路径中的 t/xml、t/json 和 rom/线路名 组合，也识别 ?at=xml。路径和查询参数指定的格式冲突时，不自动推断格式。标准 MacCMS XML 搜索使用 c=videolist 获取分集，并保留节目类别。
-- 当 CSP 的 xt 是线路数组，或包含 lines、sites 时，线路对象中的 	ype 和 pi 可明确声明 XML（0）、JSON（1）或 T4（4），例如 `{"type":4,"name":"高清","api":"https://example.org/service?site=A"}`。这些线路只接受默认端口的 HTTPS 域名地址，主订阅也可用相对路径。运行 --test 混合接口 T4多线 检查真实 XML 与 JSON 同片合并、主窗口换源，以及本机模拟的 T4 播放接口和真实短剧续播。
+- MacCMS 支持路径中的 at/xml、at/json 和 from/线路名 组合，也识别 ?at=xml。路径和查询参数指定的格式冲突时，不自动推断格式。标准 MacCMS XML 搜索使用 ac=videolist 获取分集，并保留节目类别。
+- 订阅中的 searchable 和 changeable 支持数字、布尔值及其字符串形式。上层禁用的权限不会被内嵌线路重新开启。主配置和补充片库均可读取带缩进的 Base64 JSON 数组。
+- 当 CSP 的 ext 是线路数组，或包含 lines、sites 时，线路对象中的 type 和 api 可明确声明 XML（0）、JSON（1）或 T4（4），例如 `{"type":4,"name":"高清","api":"https://example.org/service?site=A"}`。这些线路只接受默认端口的 HTTPS 域名地址，主订阅也可用相对路径。运行 --test 混合接口 T4多线 检查真实 XML 与 JSON 同片合并、主窗口换源，以及本机模拟的 T4 播放接口和真实短剧续播。
 - type 3 内嵌线路可以声明自己的名称、User-Agent、Referer 和搜索、换源开关。子线路可以收紧上级开关，不能重新打开上级关闭的功能。导入本地补充片库时也会保留这些设置。
 - 标准 JSON 和 XML 结果含有可直播放的分集时，客户端在内存中保留分集用于选片和换源。编号重复、没有有效直链或从磁盘恢复的片目仍按编号查询详情。
 - 运行 `--test 扩展接口` 用构造的配置和两个在线片库检查扩展字段、相对地址、搜索和换源开关、同片聚合和主窗口实播。该测试独立于默认订阅。

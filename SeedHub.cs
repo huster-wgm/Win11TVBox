@@ -300,7 +300,7 @@ partial class TV {
  static bool SeedSite(string address,D site){
   var api=Read(site,"api");
   return ConfigName(address)=="饭太硬"&&Read(site,"type")=="3"&&Read(site,"key")=="seed"&&
-   (api=="csp_SeedhubGuard"||api=="csp_Seedhub")&&Read(site,"searchable","1")!="0";
+   (api=="csp_SeedhubGuard"||api=="csp_Seedhub")&&AllowsSearch(site);
  }
  static string SeedUrl(string word,bool wogg=false){
   if(String.IsNullOrWhiteSpace(word)||word.Length>100||word=="."||word==".."||

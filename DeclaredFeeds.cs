@@ -7,6 +7,16 @@ using System.Threading.Tasks;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ static string SiteFlag(D row,string name){
+  string value=Read(row,name,"1").Trim();
+  bool enabled;
+  return Boolean.TryParse(value,out enabled)?(enabled?"1":"0"):value;
+ }
+ static bool AllowsSearch(D row){return SiteFlag(row,"searchable")!="0";}
+ static bool AllowsSwitch(D row,bool nativeSuggestion=false){
+  var value=SiteFlag(row,"changeable");
+  return nativeSuggestion?value!="0":value=="1";
+ }
  // A type 3 declaration is only a data source here. Never execute the site's api or ext.
  sealed class FeedEndpoint {
   public string Url,Name,Format;
@@ -15,8 +25,8 @@ partial class TV {
   public FeedEndpoint(D row,FeedEndpoint parent=null){
    Headers=parent==null?new PlaybackHeaders():parent.Headers.Copy();
    Headers.Fields(row);
-   Searchable=(parent==null||parent.Searchable)&&Read(row,"searchable","1")!="0";
-   Changeable=(parent==null||parent.Changeable)&&Read(row,"changeable","1")=="1";
+   Searchable=(parent==null||parent.Searchable)&&AllowsSearch(row);
+   Changeable=(parent==null||parent.Changeable)&&AllowsSwitch(row);
    Name=parent==null?null:parent.Name;
    string title=Read(row,"name").Trim();
    if(parent!=null&&title.Length>0&&title.Length<=40&&!title.Any(Char.IsControl))Name=title;
@@ -56,7 +66,7 @@ partial class TV {
   string text=field as string;
   if(String.IsNullOrWhiteSpace(text)||text.Length>32768)yield break;
   text=text.Trim();
-  if(depth==0&&Regex.IsMatch(text,@"^(?:eyJ|aHR0c|W3s|WyJ)")){
+  if(depth==0&&Regex.IsMatch(text,@"^(?:[eW][w-z]|aHR0c)")){
    try{text=new UTF8Encoding(false,true).GetString(Convert.FromBase64String(text)).Trim();}
    catch(FormatException){text="";}
    catch(DecoderFallbackException){text="";}
@@ -65,7 +75,9 @@ partial class TV {
    object parsed=null;
    try{parsed=Json("{\"value\":"+text+"}")["value"];}
    catch(ArgumentException){}catch(InvalidOperationException){}
-   foreach(var value in EndpointFields(parsed,options,depth+1,line||depth==0&&text.StartsWith("[")))yield return value;
+   // A serialized container has the same nesting depth as its inline equivalent.
+   if(parsed is D||parsed is System.Collections.IEnumerable&&!(parsed is string))
+    foreach(var value in EndpointFields(parsed,options,depth,line))yield return value;
    yield break;
   }
   foreach(var part in Regex.Split(text,@"\s*[$,|;]\s*(?=https?://)|\s+(?=https?://)",RegexOptions.IgnoreCase).Take(24))
@@ -119,7 +131,7 @@ partial class TV {
   string label=name;
   for(int n=2;!used.Add(label);n++)label=name+" ("+n+")";
   var item=new Catalog{Key=FileKey(type+"|"+link),Name=label,Api=link,Format=type,
-   Searchable=Read(site,"searchable","1")!="0",Changeable=Read(site,"changeable","1")=="1"};
+   Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)};
   var headers=new PlaybackHeaders();
   headers.Fields(site);item.Agent=headers.Agent;item.Referer=headers.Referer;
   plan.Feeds.Add(item);
@@ -145,6 +157,25 @@ partial class TV {
     {'name':'甲','siteUrl':'https://example.org/inc/apijson.php','ua':'First/1','changeable':1},
     {'name':'乙','url':'https://example.org/inc/api.php','searchable':0}]}}");
   var variants=new List<D>{nested};
+  var serialized=Json(@"{'name':'数组','type':3,'api':'csp_Example','changeable':true}");
+  var external=new[]{new D{{"type",1},{"api","https://example.org/data"},{"searchable",false}},
+    new D{{"type",4},{"api","https://example.org/t4"},{"changeable"," False "}}};
+  var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+  serialized["ext"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(serializer.Serialize(external).Insert(1,"\n  ")));
+  var sampleList=new List<D>{serialized};
+  var arrayFeeds=Scan(url,sampleList).Feeds;
+  var arrayImport=ParseSupplements(SupplementJson(sampleList));
+  if(arrayFeeds.Count!=2||arrayFeeds[0].Searchable||!arrayFeeds[0].Changeable||
+     !arrayFeeds[1].Searchable||arrayFeeds[1].Changeable||arrayImport.Count!=2||
+     Read(arrayImport[0],"searchable")!="0"||Read(arrayImport[1],"changeable")!="0")
+   throw new Exception("Base64 数组或布尔权限错误");
+  serialized["searchable"]=false;
+  serialized["ext"]=serializer.Serialize(new D{{"lines",new[]{new D{{"url",first},{"searchable",true}},new D{{"url",next}}}}});
+  var serialImport=ParseSupplements(SupplementJson(sampleList));
+  if(serialImport.Count!=2||serialImport.Any(x=>Read(x,"searchable")!="0")||
+     Scan(url,sampleList).Feeds.Count!=2||Scan(url,sampleList).Feeds.Any(x=>x.Searchable))
+   throw new Exception("序列化多线或上层检索限制错误");
+  Log("PASS 带缩进的 Base64 数组、内嵌多线字符串、布尔权限和补充片库导入");
   var typed=Scan(url,variants).Feeds;
   var imported=ParseSupplements(SupplementJson(variants));
   var restored=new ImportPlan();
@@ -195,8 +226,11 @@ partial class TV {
     plan.Feeds[2].Searchable||plan.Feeds[3].Changeable||plan.Feeds[4].Format!="0")throw new Exception("扩展字段识别错误");
   Log("PASS 多接口、去重、相对路径、Base64、XML、搜索权限、拒绝脚本及无效地址");
   if(mixed){
+   var endpoints=new[]{new D{{"url",first+"at/json/"},{"changeable",true}},
+     new D{{"url",next+"?at=xml"},{"searchable",true}}};
+   var ext=Convert.ToBase64String(Encoding.UTF8.GetBytes(serializer.Serialize(endpoints).Insert(1,"\n  ")));
    plan=Scan(url,new List<D>{new D{{"type",3},{"name","双接口"},{"api","csp_Example"},
-    {"ext",new D{{"siteUrls",new[]{first+"at/json/",next+"?at=xml"}}}}}});
+    {"ext",ext}}});
    if(plan.Feeds.Count!=2||plan.Feeds[0].Format!="1"||plan.Feeds[1].Format!="0")throw new Exception("MacCMS 格式错误");
   }
   var original=sources;var savedCloud=cloudSites;var savedManual=manualSites;var savedList=list;
