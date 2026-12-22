@@ -116,6 +116,12 @@ partial class TV {
    req.Headers.Add("Accept","application/json");req.Headers.Add("User-Agent",desktop);
    var client=site.PanRoot==ZPanRoot?shareClient:http;
    using(var res=await client.SendAsync(req,stop).ConfigureAwait(false)){
+    if(!res.IsSuccessStatusCode&&site.PanRoot==JPanRoot){
+     int code=(int)res.StatusCode;
+     if(Environment.GetCommandLineArgs().Contains("--test"))Log("JPan HTTP "+code);
+     if(res.Headers.Contains("Retry-After")||code!=500&&code!=502&&code!=503&&code!=504)
+      throw new IOException("JPan HTTP "+code);
+    }
     res.EnsureSuccessStatusCode();
     var data=Json(Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false)));
     var payload=data.ContainsKey("data")?Field(data,"data"):data;
@@ -129,16 +135,24 @@ partial class TV {
  // Retry one stalled, read-only request within SearchAll's existing 12 s deadline.
  static async Task<List<Entry>> PanPage(Source src,int page,CancellationToken stop){
   if(!stop.CanBeCanceled||src.Site.DiskType!=null||src.Site.WoggMirrors!=null||ManualShare(src.Site))return await ReadPanPage(src,page,stop);
+  bool reconnect=false;
   using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
    // PanSou aggregates remote providers and can legitimately take over five seconds.
    // Leave enough of the shared 12 s budget for one retry.
    attempt.CancelAfter(src.Site.PanRoot==JPanRoot?6400:5200);
    try{return await ReadPanPage(src,page,attempt.Token);}
+   catch(HttpRequestException){
+    // FetchPan reports non-retryable HTTP responses as IOException.
+    if(src.Site.PanRoot!=JPanRoot)throw;
+    if(Environment.GetCommandLineArgs().Contains("--test"))Log("JPan 连接或网关错误，重试一次");
+    reconnect=true;
+   }
    catch(OperationCanceledException){
     stop.ThrowIfCancellationRequested();
     if(!attempt.IsCancellationRequested)throw;
    }
   }
+  if(reconnect)await Task.Delay(250,stop);
   stop.ThrowIfCancellationRequested();
   return await ReadPanPage(src,page,stop);
  }

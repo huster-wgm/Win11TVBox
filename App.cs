@@ -99,6 +99,7 @@ public class Catalog {
 }
 class Source {
  internal TV.SeedPages SeedCache;
+ internal Catalog PanAlternative;
  internal string CategoryParent;
  internal D[] FeedFilters;
  internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();

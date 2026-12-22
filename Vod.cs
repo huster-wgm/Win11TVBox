@@ -157,5 +157,7 @@ partial class TV {
    var scroll=ResultsScroll(rows);if(scroll!=null)scroll.ScrollToVerticalOffset(sub.IndexOffset);
   }
   Find<TextBlock>("heading").Text=(sub??section).Caption;status.Text=OnResults&&sub.SearchSummary!=null?sub.SearchSummary:InIndex?CzHint:InMusic?MusicHint:CloudResults?"选择节目查看资源链接":"选择节目查看分集";
+  if(sub!=null&&sub.Section==ZPanSection&&sub.PanAlternative!=null)
+   Find<TextBlock>("heading").Text=sub.Caption+"   ·   JPan";
  }
 }

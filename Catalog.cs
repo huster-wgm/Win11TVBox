@@ -237,6 +237,7 @@ partial class TV {
     if(name=="资源翻页"){await CheckSixPages();continue;}
     if(name=="新6V"){await CheckSix();continue;}
     if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}
+    if(name=="盘搜换源"||name=="盘搜在线换源"){await CheckPanSwitch(name=="盘搜在线换源");continue;}
     if(name=="优汐"){await CheckManualShare();continue;}
     if(name=="玩偶原生"){await CheckPublicWogg();continue;}
     if(name=="玩偶"){await CheckWogg();continue;}
