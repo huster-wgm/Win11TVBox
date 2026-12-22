@@ -16,9 +16,59 @@ partial class TV {
  string indexTiming;
  bool hasCz{get{return indexAvailable&&ScopeLevel("index",1)>0;}}
  bool InIndex{get{return parent==null&&sub!=null&&sub.Category=="all"&&sub.Section==CzSection;}}
- string CzWebsite(Entry card){
-  if(!hasCz||!InIndex||card==null||!list.Contains(card)||!Regex.IsMatch(card.IndexId??"",@"\A[1-9][0-9]{0,11}\z"))return null;
-  return "https://www.4kcz.com/movie/"+card.IndexId+".html";
+ static readonly string[] czHosts={"www.4kcz.com","czzy.top","www.cz4k.com"};
+ string CzWebsite(Entry card,int site=0){
+  if(site<0||site>=czHosts.Length||!hasCz||!InIndex||card==null||!list.Contains(card)||!Regex.IsMatch(card.IndexId??"",@"\A[1-9][0-9]{0,11}\z"))return null;
+  return "https://"+czHosts[site]+"/movie/"+card.IndexId+".html";
+ }
+ void ChooseCzWebsite(Button button){
+  var card=button.DataContext as Entry;
+  if(CzWebsite(card)==null)return;
+  var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+  for(int i=0;i<czHosts.Length;i++){
+   int index=i;
+   var item=new MenuItem{Header=czHosts[i],ToolTip="手动打开此站，保留官网响应，本次不自动换源"};
+   item.Click+=async(s,e)=>{
+    if(button.DataContext==card&&CzWebsite(card,index)!=null)await OpenSharePreview(card,null,true,index);
+   };
+   menu.Items.Add(item);
+  }
+  menu.IsOpen=true;
+ }
+ async Task CheckCzMirrors(Entry card){
+  var visited=new List<string>();
+  var ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+  Action<Microsoft.Web.WebView2.Core.CoreWebView2> setup=core=>{
+   core.IsMuted=true;
+   core.NavigationCompleted+=(s,e)=>ready.TrySetResult(e.HttpStatusCode);
+   core.AddWebResourceRequestedFilter("*",Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
+   core.WebResourceRequested+=(s,e)=>{
+    bool document=e.ResourceContext==Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Document;
+    if(document)visited.Add(e.Request.Uri);
+    bool ok=document&&e.Request.Uri==CzWebsite(card,2);
+    string html=ok?@"<!doctype html><video muted autoplay></video><script>
+     const c=document.createElement('canvas'),v=document.querySelector('video');
+     c.width=160;c.height=90;setInterval(()=>c.getContext('2d').fillRect(0,0,160,90),80);
+     v.srcObject=c.captureStream(12);v.play();</script>":"denied";
+    e.Response=core.Environment.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes(html)),
+     ok?200:403,ok?"OK":"Forbidden","Content-Type: text/html");
+   };
+  };
+  autoSwitch=true;
+  await OpenSharePreview(card,setup,true,1);
+  if(await Task.WhenAny(ready.Task,Task.Delay(5000))!=ready.Task||ready.Task.Result!=403||sharePage==null||
+     !visited.SequenceEqual(new[]{CzWebsite(card,1)})||!autoSwitch)throw new Exception("厂长手动选择异常");
+  CloseSharePreview();visited.Clear();
+  await OpenSharePreview(card,setup);
+  if(sharePage==null||Window.GetWindow(sharePage)!=w||!visited.SequenceEqual(czHosts.Select((host,i)=>CzWebsite(card,i)))||
+     sharePage.CoreWebView2.Source!=CzWebsite(card,2)||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled)
+   throw new Exception("厂长备用官网顺序或片目编号异常 "+visited.Count);
+  for(int i=0;i<60&&!Find<Button>("sharePause").IsVisible;i++)await Task.Delay(100);
+  if(!Find<Button>("sharePause").IsVisible||await sharePage.ExecuteScriptAsync("document.querySelector('video').videoWidth===160")!="true")
+   throw new Exception("厂长备用官网样片未播放");
+  Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sharePage!=null||!InIndex||rows.SelectedItem!=card)throw new Exception("备用官网返回时丢失片目");
+  Log("PASS 厂长手动保留第二站、自动按原编号切到第三站，主窗口样片出画和返回（模拟响应）");
  }
  async Task CheckCzWeb(bool fixture=false){
   ChangeTab(true);ResetIndex();
@@ -46,6 +96,7 @@ partial class TV {
     Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     if(sharePage!=null||!InIndex||rows.SelectedItem!=card||CzWebsite(card.CopyWebRow())!=null)throw new Exception("未正确返回厂长列表");
     Log("PASS 厂长官网模拟 403，关闭换源时保留原页、手动返回和旧片目隔离");
+    await CheckCzMirrors(card);
     return;
    }
    Log("厂长官网首次响应 HTTP "+done.Task.Result);

@@ -56,7 +56,7 @@
      <TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#D9BD83" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
     <Button Grid.Column="2" Tag="czWebsite" Content="官网" Foreground="#9AD2FF" Background="#273648" Padding="9,5" Margin="6,0,4,0" FontSize="12" VerticalAlignment="Center"
-            ToolTip="在主窗口尝试访问厂长官网。首次访问失败时按自动换源设置处理。">
+            ToolTip="点击打开厂长官网。右键或 Shift + 点击可手动选择官网并保留网页。">
      <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Visibility" Value="Collapsed"/>
       <Style.Triggers><DataTrigger Binding="{Binding IsIndexCard}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
