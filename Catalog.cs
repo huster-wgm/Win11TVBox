@@ -261,6 +261,7 @@ partial class TV {
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="全源耗时"){await CheckSearchTiming();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
+    if(name=="立播补集MPV"){if(!HasMpv)throw new Exception("需要 libmpv");await CheckLibPlayer(false,true);continue;}
     if(name=="立播原生"){await CheckLibPlayer(true);continue;}
     if(name=="立播换源"||name=="立播补集"){await CheckLibSwitch(name=="立播补集");continue;}
     if(name=="立播缓存"){await CheckLibCache();continue;}

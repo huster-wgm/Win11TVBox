@@ -401,7 +401,7 @@ partial class TV {
    Log("PASS 立播缺集 "+target.Title+" 由 "+target.Label+" 补齐，主窗口连续出画 "+width+"x"+height);
   }
  }
- async Task CheckLibPlayer(bool native=false){
+ async Task CheckLibPlayer(bool native=false,bool bd5=false){
   const string host="https://media-snxa-fy-corp.sn8oss.ctyunxs.cn";
   const string second="https://media-sxty-fy-corp.sx3oss.ctyunxs.cn";
   var fixture=new Entry{LibPath="/w/1-2-3.html",Label="BD播放"};
@@ -418,13 +418,14 @@ partial class TV {
   list=await ReadFilm(film);
   if(list.Count==0)throw new Exception("立播无分集");
   Exception last=null;
-  foreach(var ep in list.GroupBy(e=>e.Label).Select(g=>g.First()).Take(3)){
-   if(native&&ep.Label!="BD播放")continue;
+  string line=bd5?"BD5播放":native?"BD播放":null;
+  if(line!=null&&!list.Any(x=>x.Label==line))throw new IOException("没有立播线路 "+line);
+  foreach(var ep in list.Where(x=>line==null||x.Label==line).GroupBy(e=>e.Label).Select(g=>bd5?g.Last():g.First()).Take(3)){
+   Log("立播实播 "+ep.Label+" "+ep.Title);
    var deck=new Deck(this,ep,true);
    try{await deck.Start(true);if(native)deck.AssertMp4();last=null;break;}catch(Exception err){last=err;}
    finally{deck.Close();}
   }
-  if(native&&!list.Any(x=>x.Label=="BD播放"))throw new IOException("没有立播 BD 线路");
   if(last!=null)throw last;
   if(Find<Canvas>("siteHost").Children.Count!=0)throw new Exception("解析组件未释放");
   Log("PASS 立播主窗口解析和实播");

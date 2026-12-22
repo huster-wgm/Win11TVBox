@@ -1,7 +1,7 @@
 param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv,[switch]$LiveGz)
 if ($SystemMedia -and $WithMpv) { throw 'SystemMedia cannot be combined with WithMpv.' }
 if (($Diagnostics -or $LiveGz) -and $NoPlugins) { throw 'Diagnostics and LiveGz require the optional plugin tools.' }
-$SystemMedia = !$WithMpv
+if (!$NoPlugins -and !$SystemMedia) { $LiveGz = $true }
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force deps | Out-Null
