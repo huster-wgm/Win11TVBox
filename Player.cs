@@ -42,7 +42,8 @@ partial class TV {
   T Get<T>(string id)where T:class{return (T)view.FindName(id);}
   public Deck(TV owner,Entry ep,bool test){
    testingDeck=test;tv=owner;queue=owner.list.Where(x=>x.Site==ep.Site&&(Listening(ep.Site)||x.Label==ep.Label)&&(x.PlayId!=null||(x.LibPath!=null&&x.LibPath.StartsWith("/w/")))).ToArray();
-   if(ep.Cid!=null||ep.EP!=null)queue=owner.list.Where(x=>ep.EP!=null?x.EP!=null:x.Cid!=null&&x.BV==ep.BV).ToArray();
+   if(ep.Cid!=null||ep.EP!=null)queue=owner.list.Where(x=>ep.EP!=null?x.EP!=null:
+    ep.IsBiliCollection?x.IsBiliCollection&&x.Label==ep.Label:!x.IsBiliCollection&&x.Cid!=null&&x.BV==ep.BV).ToArray();
    live=ep.LiveInput||ep.Label=="LIVE";
    if(live)queue=(owner.liveQueue??owner.list).Where(x=>x.Label=="LIVE").ToArray();
    pool=live?(owner.channelSearch==null?owner.list:owner.channelSearch.Hits).ToArray():owner.list.Where(x=>x.PlayId!=null||x.LibPath!=null&&x.LibPath.StartsWith("/w/")).ToArray();
@@ -743,7 +744,11 @@ partial class TV {
    {
     AssertEmbedded();
     if(Clips(ep.Site)&&!queue.SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("短视频队列未遵循筛选");
-    if(!Clips(ep.Site)&&(ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");
+    if(!Clips(ep.Site)&&(ep.Cid!=null||ep.EP!=null)){
+     var expected=ep.DirectParts??tv.list.Where(x=>x.Label==ep.Label).ToArray();
+     if(!queue.SequenceEqual(expected)||queue.Any(x=>x.IsBiliCollection!=ep.IsBiliCollection))
+      throw new Exception("B 站队列与所选分组不符");
+    }
     if(audioOnly){
      if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
      Capture(win,"music-player.png");

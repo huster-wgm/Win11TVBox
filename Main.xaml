@@ -77,7 +77,12 @@
   </StackPanel>
  </DataTemplate>
  <DataTemplate x:Key="Episode">
-  <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Width="100" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4"/>
+  <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4">
+   <TextBlock.Style><Style TargetType="TextBlock">
+    <Setter Property="Width" Value="100"/>
+    <Style.Triggers><DataTrigger Binding="{Binding IsBiliCollection}" Value="True"><Setter Property="Width" Value="276"/></DataTrigger></Style.Triggers>
+   </Style></TextBlock.Style>
+  </TextBlock>
  </DataTemplate>
  <Style x:Key="EpisodeItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
   <Setter Property="Margin" Value="3"/>

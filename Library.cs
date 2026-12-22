@@ -157,13 +157,23 @@ partial class TV {
     strip.Children.Add(select);
    }
    var lines=list.Select(x=>x.Label).Distinct().ToList();
+   bool collection=list.Any(x=>x.IsBiliCollection);
+   if(collection&&lines.Count==2){
+    foreach(var group in list.GroupBy(x=>x.Label)){
+     var choose=new Button{Content=group.Key+"  "+group.Count(),ToolTip=group.Key,Tag=group.Key,
+      Background=line==group.Key?selected:clear,MaxWidth=260,Margin=new Thickness(0,0,6,0)};
+     choose.Click+=(s,e)=>{line=group.Key;query.Clear();Filter();};
+     strip.Children.Add(choose);
+    }
+    return;
+   }
    bool audio=Listening(list.First().Site);
-   var route=new Button{Content=(audio?"章节    ":"播放线路    ")+line+"  ▾",Background=selected,ToolTip=audio?"切换章节范围":"切换线路"};
+   var route=new Button{Content=(audio?"章节    ":collection?"选集    ":"播放线路    ")+line+"  ▾",Background=selected,ToolTip=audio?"切换章节范围":collection?"切换分集或合集":"切换线路"};
    route.Click+=(s,e)=>{
-    var menu=new ContextMenu{PlacementTarget=route,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+    var menu=new ContextMenu{PlacementTarget=route,MaxHeight=440,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
     foreach(var name in lines){
      var item=new MenuItem{Header=name,IsChecked=line==name};
-     item.Click+=(sender,ev)=>{line=name;Filter();};menu.Items.Add(item);
+     item.Click+=(sender,ev)=>{line=name;if(collection)query.Clear();Filter();};menu.Items.Add(item);
     }
     menu.IsOpen=true;
    };

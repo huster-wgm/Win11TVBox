@@ -12,6 +12,39 @@ using System.Web.Script.Serialization;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ static List<Entry> BiliCollection(D video,string selectedBv){
+  var result=new List<Entry>();
+  var season=Field(video,"ugc_season");
+  string id=Read(season,"id"),name=RoomText(Read(season,"title"));
+  if(Read(video,"bvid")!=selectedBv||!Regex.IsMatch(id,@"\A[1-9][0-9]{0,17}\z")||
+     id!=Read(video,"season_id")||!video.ContainsKey("is_season_display")||SiteFlag(video,"is_season_display")!="1"||name=="")return result;
+  int sectionNumber=0;
+  var sections=Items(season,"sections").Take(100).ToList();
+  foreach(var section in sections){
+   string group=RoomText(Read(section,"title"));
+   string label=sections.Count==1?"合集 · "+name:"合集 "+(++sectionNumber)+" · "+(group==""?name:group);
+   var seen=new HashSet<string>();
+   foreach(var ep in Items(section,"episodes").Take(1000)){
+    string bv=Read(ep,"bvid"),title=RoomText(Read(ep,"title"));
+    if(!Regex.IsMatch(bv,@"\ABV[A-Za-z0-9]{10}\z")||title==""||Read(ep,"season_id",id)!=id||
+       Read(ep,"section_id",Read(section,"id"))!=Read(section,"id"))continue;
+    var pages=Items(ep,"pages").Take(500).ToList();
+    if(pages.Count==0)pages.Add(Field(ep,"page"));
+    foreach(var part in pages){
+     string cid=Read(part,"cid"),p=Read(part,"page");
+     if(!Regex.IsMatch(cid,@"\A[1-9][0-9]{0,17}\z")||!Regex.IsMatch(p,@"\A[1-9][0-9]{0,4}\z")||!seen.Add(bv+":"+cid))continue;
+     result.Add(new Entry{IsBiliCollection=true,Label=label,Number=seen.Count.ToString(),
+      Title=title+(pages.Count>1?"   P"+p+" "+RoomText(Read(part,"part")):""),Detail=name,
+      BV=bv,Cid=cid,Part=p,UA=desktop});
+     if(result.Count>=2000)break;
+    }
+    if(result.Count>=2000)break;
+   }
+   if(result.Count>=2000)break;
+  }
+  if(!result.Any(x=>x.BV==selectedBv)||!result.Any(x=>x.BV!=selectedBv))result.Clear();
+  return result;
+ }
  // Read only the public page's serialized data. Never evaluate script expressions.
  const string BiliString=@"""(?:[^""\\]|\\.)*""";
  static readonly Regex BiliArguments=new Regex(@"\G("+BiliString+@"|void 0|null|true|false|-?[0-9.]+(?:[eE][+-]?\d+)?)(?:,|$)",RegexOptions.None,TimeSpan.FromSeconds(1));
@@ -236,6 +269,42 @@ partial class TV {
   show();Back();await WaitShelf();
   if(Find<Grid>("topicPanel").Visibility!=Visibility.Collapsed)throw new IOException("返回后仍显示分类选择器");
   Log("PASS 长分类本地筛选、歌手搜索、还原关键词与返回");
+ }
+ async Task CheckBiliCollection(){
+  var sample=Json(@"{'bvid':'BV1234567890','season_id':7,'is_season_display':true,'ugc_season':{'id':7,'title':'示例','sections':[
+   {'id':8,'title':'同名','episodes':[
+    {'bvid':'BV1234567890','title':'当前','pages':[{'page':1,'cid':11},{'page':2,'cid':12},{'page':1,'cid':11}]},
+    {'bvid':'BV1234567891','title':'错组','section_id':9,'page':{'page':1,'cid':13}}]},
+   {'id':9,'title':'同名','episodes':[
+    {'bvid':'BV1234567891','title':'下一条','page':{'page':1,'cid':14}},
+    {'bvid':'BV1234567892','title':'无效','page':{'page':1,'cid':'-1'}}]}]}}");
+  var groups=BiliCollection(sample,"BV1234567890");
+  if(!groups.Select(x=>x.Cid).SequenceEqual(new[]{"11","12","14"})||groups[0].Label==groups[2].Label||
+     groups[1].Part!="2"||BiliCollection(sample,"BV1234567891").Count!=0)throw new IOException("合集分区或去重错误");
+  sample["is_season_display"]=false;
+  if(BiliCollection(sample,"BV1234567890").Count!=0)throw new IOException("错误显示隐藏合集");
+  Log("PASS 同名合集分区、分集去重、视频归属与隐藏状态");
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>x.Name=="B 站");
+  SelectSection(sections.Single(x=>x.Section=="明星 MV"));await WaitShelf();
+  var video=new Entry{Title="葡萄成熟时",BV="BV1NwSwzWEFd"};
+  var direct=await Episodes(video);
+  if(direct.Any(x=>x.BV!=video.BV||x.IsBiliCollection))throw new IOException("合集混入单条视频");
+  var old=list;Play(video);
+  for(int i=0;i<150&&parent==null;i++)await Task.Delay(100);
+  if(parent!=old||rows.Items.Count!=direct.Count||!list.Any(x=>x.IsBiliCollection))throw new IOException("未加载独立合集 "+status.Text);
+  var first=list.First(x=>x.IsBiliCollection);
+  Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Tag,first.Label))
+   .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  var shown=rows.Items.Cast<Entry>().ToArray();
+  if(shown.Length<2||shown.Any(x=>!x.IsBiliCollection||x.Label!=first.Label)||shown[0].BV==shown[1].BV)
+   throw new IOException("合集队列或分区异常");
+  Log("B 站 "+first.Label+" "+shown.Length+" 项，原分集 "+direct.Count+" 项");
+  var deck=new Deck(this,shown[0],true);
+  try{await deck.Start(true);await deck.VerifyBiliNext();}finally{deck.Close();}
+  if(line!=first.Label||rows.Items.Count!=shown.Length)throw new IOException("未保留合集");
+  Back();if(list!=old)throw new IOException("未返回专题");
+  Log("PASS B 站合集跨 BV 主窗连播、弹幕切换、原分集隔离与返回");
  }
  async Task CheckBiliTopics(){
   var topics=sources.Where(s=>s.Category=="bv").ToList();

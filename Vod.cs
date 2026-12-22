@@ -45,13 +45,15 @@ partial class TV {
   }
   return await BiliSearch(src,p,System.Threading.CancellationToken.None);
  }
- static async Task<List<Entry>> Episodes(Entry e){
+ static async Task<List<Entry>> Episodes(Entry e,bool collection=false){
   if(e.Season!=null){
    var season=await Request("pgc/view/web/season?season_id="+Uri.EscapeDataString(e.Season),"result");
    return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Number=Read(x,"title"),Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),Cid=Read(x,"cid"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
   }
   var video=await Request("x/web-interface/view?bvid="+e.BV,"data");
-  return Items(video,"pages").Select(x=>new Entry{Label="分集",Number="P"+Read(x,"page"),Title="P"+Read(x,"page")+"   "+Read(x,"part"),Detail=e.Title,BV=e.BV,Cid=Read(x,"cid"),Part=Read(x,"page"),UA=desktop}).ToList();
+  var parts=Items(video,"pages").Select(x=>new Entry{Label="分集",Number="P"+Read(x,"page"),Title="P"+Read(x,"page")+"   "+Read(x,"part"),Detail=e.Title,BV=e.BV,Cid=Read(x,"cid"),Part=Read(x,"page"),UA=desktop}).ToList();
+  if(collection&&parts.Count>0)parts.AddRange(BiliCollection(video,e.BV));
+  return parts;
  }
  static async Task<string> BiliUrl(Entry e){
   var data=await Request((e.EP!=null?"pgc/player/web/playurl?ep_id="+e.EP:"x/player/playurl?bvid="+e.BV+"&cid="+Uri.EscapeDataString(e.Cid))+"&qn=64&fnval=0",e.EP!=null?"result":"data");

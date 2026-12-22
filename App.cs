@@ -63,6 +63,7 @@ public class Entry {
  internal Entry[] DirectParts,DirectRoutes;
  public string ShareLink,IndexId;
  public bool IsIndexCard{get{return IndexId!=null;}}
+ public bool IsBiliCollection{get;set;}
  internal string SeedQuery;
  internal bool WoggWeb;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
@@ -358,7 +359,7 @@ partial class TV {
   if(e.Keyword!=null){sub=new Source{Name=e.Title,Url=e.Keyword,Category="search",BiliFilters=e.BiliFilters};ShowList(1);return;}
   if(e.PlayId!=null||(e.LibPath!=null&&e.LibPath.StartsWith("/w/"))){try{await Watch(e,false);}catch(Exception ex){status.Text=ex.Message;}return;}
   if(e.FilmId!=null||e.LibPath!=null||e.Season!=null||(e.BV!=null&&e.Cid==null)){
-   status.Text=InMusic?"正在读取专辑…":"正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=PickSearchResult(e).Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=InMusic?"选择歌曲试听   ·   输入歌名筛选当前专辑":Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
+   status.Text=InMusic?"正在读取专辑…":"正在读取分集…";try{var eps=e.FilmId!=null||e.LibPath!=null?await OpenFilm(e,()=>v!=version||id!=playing):await Episodes(e,true);if(v!=version||id!=playing)return;if(eps.Count==0)throw new Exception("暂无分集");loading=false;versions=PickSearchResult(e).Versions;parent=list;oldFilter=query.Text;list=eps;query.Clear();Filter();Adjust();Find<TextBlock>("heading").Text=e.Title;status.Text=InMusic?"选择歌曲试听   ·   输入歌名筛选当前专辑":Wasu(eps[0].Site)?WasuHint:IsMdd(e.Site)?MddHint:eps[0].Site!=null?eps[0].Site.Name+"   ·   选择分集播放":eps[0].LibPath!=null?"立播   ·   选择线路和分集，在主窗口内播放。":"选择分集播放   ·   如有会员或地区限制，请使用官网。";}catch(Exception ex){if(v==version&&id==playing){status.Text=ex.Message;}}return;
   }
   try{await Watch(e,false);}
   catch(Exception ex){if(id==playing&&v==version){status.Text=ex.Message;}}
