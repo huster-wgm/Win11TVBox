@@ -82,8 +82,25 @@ partial class TV {
      !child.IsDefaultPort||child.Fragment!=""||!Hls(child.AbsoluteUri))return url;
   return child.AbsoluteUri;
  }
+ sealed class GimyTrack {public string Url;public byte[] Playlist;}
+ static async Task<byte[]> GimyPlaylist(string url,CancellationToken stop){
+  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
+   req.Headers.UserAgent.ParseAdd(desktop);
+   req.Headers.Referrer=new Uri(GimyRoot+"/");
+   using(var response=await feedProbe.SendAsync(req,stop)){
+    response.EnsureSuccessStatusCode();
+    return await response.Content.ReadAsByteArrayAsync();
+   }
+  }
+ }
+ static bool GimyVod(byte[] bytes){
+  if(!HlsManifest(bytes))return false;
+  string text=Encoding.UTF8.GetString(bytes);
+  return Regex.IsMatch(text,@"(?m)^#EXT-X-ENDLIST[ \t]*\r?$")&&text.Contains("#EXTINF:")&&
+   !text.Contains("#EXT-X-STREAM-INF:")&&!text.Contains("#EXT-X-KEY:")&&!text.Contains("#EXT-X-SESSION-KEY:");
+ }
  // Only follow the site's numeric player frames and publicly declared HTTPS playlists.
- static async Task<string> GimyLine(string frame,CancellationToken stop,bool test){
+ static async Task<GimyTrack> GimyLine(string frame,CancellationToken stop,bool test){
   string host="gimytw.cc";
   for(int attempt=0;attempt<2&&!stop.IsCancellationRequested;attempt++){
    using(var timer=CancellationTokenSource.CreateLinkedTokenSource(stop)){
@@ -94,10 +111,16 @@ partial class TV {
      if(!Hls(url))return null;
      host=new Uri(url).Host;
      if(!Regex.IsMatch(host,@"\.(?:qqqrst|suonizy-youku|gsuus|bfvvs|jisuzyv|rstu\d+|feifei-play|cdnlz\d+|lzcdn\d+)\.com$"))return null;
-     var bytes=await Get(url,desktop,timer.Token,GimyRoot+"/");
+     var bytes=await GimyPlaylist(url,timer.Token);
      var resolved=GimyManifest(url,bytes);
-     if(test&&resolved!=null&&url!=resolved)Log("橘猫已定位同站单画质播放清单 "+host);
-     return resolved;
+     if(resolved==null)return null;
+     if(url!=resolved){
+      if(test)Log("橘猫已定位同站单画质播放清单 "+host);
+      try{bytes=await GimyPlaylist(resolved,timer.Token);}
+      catch(System.Net.Http.HttpRequestException){bytes=null;}
+      catch(OperationCanceledException){if(stop.IsCancellationRequested)return null;bytes=null;}
+     }
+     return new GimyTrack{Url=resolved,Playlist=bytes!=null&&GimyVod(bytes)?bytes:null};
     }catch(IOException){return null;}
     catch(System.Net.Http.HttpRequestException ex){
      var status=Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;
@@ -111,13 +134,13 @@ partial class TV {
   return null;
  }
  static string GimyPath(string url){return new Uri(url).GetLeftPart(UriPartial.Path);}
- static async Task PlayGimy(Entry ep,Func<bool> cancelled,bool test,Func<string,Task> open,string previous=null){
+ static async Task PlayGimy(Entry ep,Func<bool> cancelled,bool test,Func<string,byte[],Task> open,string previous=null){
   if(!Regex.IsMatch(ep.PlayId??"",@"\A/eps/[0-9]{5,12}-[a-z0-9-]{1,48}\.html\z"))throw new IOException("橘猫分集地址无效");
   using(var limit=new CancellationTokenSource(11000)){
    try{
     var html=await GimyText(ep.PlayId,limit.Token);
     var frames=new Queue<string>(Regex.Matches(html,@"(?:src|href)=""(/_watch/[0-9]{1,12})""").Cast<Match>().Select(x=>x.Groups[1].Value).Distinct().Take(12));
-    var running=new List<Task<string>>();
+    var running=new List<Task<GimyTrack>>();
     var tried=new HashSet<string>();
     while(frames.Count>0||running.Count>0){
      if(cancelled())throw new OperationCanceledException();
@@ -126,11 +149,12 @@ partial class TV {
      while(running.Count<3&&frames.Count>0)running.Add(GimyLine(frames.Dequeue(),limit.Token,test));
      var ready=await Task.WhenAny(running);
      running.Remove(ready);
-     string url=await ready;
+     var track=await ready;
+     string url=track==null?null:track.Url;
      if(cancelled())throw new OperationCanceledException();
      if(url!=null&&GimyPath(url)!=previous&&tried.Add(GimyPath(url))){
       if(test)Log("橘猫站内线路 "+new Uri(url).Host);
-      try{await open(url);return;}
+      try{await open(url,track.Playlist);return;}
       catch(OperationCanceledException){throw;}
       catch(Exception error){
        if(test)Log("橘猫站内线路失败 "+error.Message);
@@ -176,7 +200,7 @@ partial class TV {
    var start=(await ReadFilm(gy)).First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
    var target=(await ReadFilm(series)).Single(x=>MatchEpisode(start,x));
    string rejected=null;
-   await PlayGimy(target,()=>false,true,url=>{
+   await PlayGimy(target,()=>false,true,(url,playlist)=>{
     if(rejected==null){rejected=url;throw new IOException("模拟首条线路无法出画");}
     if(url==rejected)throw new IOException("重复播放失败地址");
     return Task.FromResult(true);
@@ -205,6 +229,12 @@ partial class TV {
  async Task CheckGimySeason(){
   const string master="https://example.org/master.m3u8";
   string simple="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nvideo/main.m3u8\n";
+  const string media="#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n";
+  const string vod=media+"#EXT-X-ENDLIST\n";
+  if(!GimyVod(Encoding.UTF8.GetBytes(vod))||GimyVod(Encoding.UTF8.GetBytes(media))||
+     GimyVod(Encoding.UTF8.GetBytes(simple))||GimyVod(Encoding.UTF8.GetBytes(vod.Replace("#EXTINF:","#EXT-X-KEY:METHOD=NONE\n#EXTINF:"))))
+   throw new IOException("点播清单复用范围异常");
+  Log("PASS 剧迷仅复用完整点播清单，排除滚动清单、主清单和带密钥标签的清单");
   if(GimyManifest(master,Encoding.UTF8.GetBytes(simple))!="https://example.org/video/main.m3u8"||
      GimyManifest(master,Encoding.UTF8.GetBytes(simple+simple.Substring(8)))!=master||
      GimyManifest(master,Encoding.UTF8.GetBytes(simple.Replace("video/","https://other.example/")))!=master||

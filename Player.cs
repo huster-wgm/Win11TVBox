@@ -392,8 +392,8 @@ partial class TV {
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
      try{
       if(bili)await PlayBili(e,restored);
-      else if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async url=>{
-       try{await LoadTrack(e,url);lastGimy=GimyPath(url);}
+      else if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async (url,playlist)=>{
+       try{await LoadTrack(e,url,gimyPlaylist:playlist);lastGimy=GimyPath(url);}
        catch{generation++;Stop();throw;}
       },previousGimy);
       else if(Pd(e.Site))await PlayPd(e);
@@ -592,7 +592,7 @@ partial class TV {
     throw;
    }
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] gimyPlaylist=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;
    var album=Listening(ep.Site)&&playingAlbum!=null&&playingAlbum==ep.PlayId&&playingChapter!=ep.ListenNumber?bookPlayer:null;
    Stop(album!=null);
@@ -724,7 +724,7 @@ partial class TV {
         engine=frames;
         if(mp4||adaptive||mp3){
          if(adaptive){
-          await frames.PrepareHls(target,agent,referer,test,live);
+          await frames.PrepareHls(target,agent,referer,test,live,gimyPlaylist);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
          else await frames.PrepareStream(directMp4||mp3?new MediaRangeStream(target,agent,referer,mp3):new MediaRangeStream(target,false));

@@ -226,7 +226,7 @@ partial class TV {
   AdaptiveMediaSource adaptive;
   Windows.Web.Http.HttpClient hlsClient;
   IAsyncOperation<AdaptiveMediaSourceCreationResult> opening;
-  public async Task PrepareHls(string url,string agent,string referer,bool test,bool live){
+  public async Task PrepareHls(string url,string agent,string referer,bool test,bool live,byte[] playlist=null){
    player.RealTimePlayback=live;
    var filter=new HttpBaseProtocolFilter{AllowAutoRedirect=false,UseProxy=false,CookieUsageBehavior=HttpCookieUsageBehavior.NoCookies};
    // Two routes can share a URI but represent different media for different headers.
@@ -236,7 +236,12 @@ partial class TV {
    if(agent!=null)hlsClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
    if(referer!=null)hlsClient.DefaultRequestHeaders.Referer=new Uri(referer);
    var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   var op=opening=AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),hlsClient);
+   if(playlist!=null&&!live){
+    input=RandomStream(new MemoryStream(playlist,false));
+    if(test)Log("Windows HLS 复用点播清单 "+playlist.Length+" 字节");
+   }
+   var op=opening=input==null?AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),hlsClient):
+    AdaptiveMediaSource.CreateFromStreamAsync(input,new Uri(url),"application/vnd.apple.mpegurl",hlsClient);
    op.Completed=(operation,status)=>host.Dispatcher.BeginInvoke(new Action(()=>{
     opening=null;
     try{
@@ -262,9 +267,12 @@ partial class TV {
   public async Task PrepareStream(MediaRangeStream stream){
    mediaBytes=stream;
    await mediaBytes.Prime();
+   if(!disposed)input=RandomStream(mediaBytes);
+  }
+  static Windows.Storage.Streams.IRandomAccessStream RandomStream(Stream stream){
    // Framework references the SDK's combined Windows.winmd, while we build against the OS metadata.
-   if(!disposed)input=(Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
-    .GetMethod("AsRandomAccessStream",new[]{typeof(Stream)}).Invoke(null,new object[]{mediaBytes});
+   return (Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
+    .GetMethod("AsRandomAccessStream",new[]{typeof(Stream)}).Invoke(null,new object[]{stream});
   }
   public long FileSize{get{return mediaBytes==null?0:mediaBytes.Length;}}
   public long Received{get{return mediaBytes==null?0:mediaBytes.Received;}}
