@@ -9,10 +9,19 @@ partial class TV {
  // A subscription never chooses a directory, script, executable or command line.
  sealed class PluginPackage:IDisposable {
   public static string Folder{get{return Path.Combine(root,"plugins");}}
-  static readonly Dictionary<string,string> files=Manifest();
-  static Dictionary<string,string> Manifest(){
+  static readonly Dictionary<string,string> files=InstalledLayout();
+  static Dictionary<string,string> InstalledLayout(){
+   var required=Manifest("runtime.sha256");
+   // Older installations include the complete diagnostic set. Accept only
+   // the exact old or new layout and verify every installed file in either.
+   var legacy=Manifest("diagnostics.sha256");
+   if(legacy.Keys.Any(name=>File.Exists(Path.Combine(Folder,name))))
+    foreach(var pair in legacy)required.Add(pair.Key,pair.Value);
+   return required;
+  }
+  static Dictionary<string,string> Manifest(string resource){
    var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-   using(var input=typeof(TV).Assembly.GetManifestResourceStream("runtime.sha256"))
+   using(var input=typeof(TV).Assembly.GetManifestResourceStream(resource))
    using(var reader=new StreamReader(input)){
     string line;
     while((line=reader.ReadLine())!=null){

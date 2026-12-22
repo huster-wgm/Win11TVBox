@@ -1,6 +1,6 @@
-param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv)
+param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv,[switch]$LiveGz)
 if ($SystemMedia -and $WithMpv) { throw 'SystemMedia cannot be combined with WithMpv.' }
-if ($Diagnostics -and $NoPlugins) { throw 'Diagnostics requires the optional plugin tools.' }
+if (($Diagnostics -or $LiveGz) -and $NoPlugins) { throw 'Diagnostics and LiveGz require the optional plugin tools.' }
 $SystemMedia = !$WithMpv
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -24,11 +24,13 @@ tar.exe -xf deps/wv.zip -C deps lib/net462 runtimes/win-x64/native/WebView2Loade
 if ($LASTEXITCODE) {throw 'WebView2 extraction failed'}
 Copy-Item deps/lib/net462/Microsoft.Web.WebView2.Core.dll,deps/lib/net462/Microsoft.Web.WebView2.Wpf.dll,deps/runtimes/win-x64/native/WebView2Loader.dll -Destination deps -Force
 
-if (!$Diagnostics -or $NoPlugins) {return}
-# Optional developer diagnostics with pinned upstream workers and a data-only plugin snapshot.
+if (!$Diagnostics -and !$LiveGz) {return}
+# LiveGz needs only the runtime. Batch diagnostics also use the other adapters.
 $marco='https://raw.githubusercontent.com/Pilipala9919/MarcoMovie/36217989b80e7b3398a03cfcc95b1c288cd3604e/'
 New-Item -ItemType Directory -Force deps/plugins | Out-Null
-foreach ($row in Get-Content plugins.sha256) {
+$required = @(Get-Content plugins.sha256)
+if ($Diagnostics) { $required += Get-Content diagnostics.sha256 }
+foreach ($row in $required) {
     $hash,$name=$row.Split(' ')
     $url=switch ($name) {
         'node.exe' {'https://nodejs.org/dist/v24.24.0/win-x64/node.exe'}

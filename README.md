@@ -13,7 +13,9 @@
 | `out/WinTVBox-SystemMedia.zip` | 轻量版，含主程序和 WebView2 接口文件，保留 88 看球和直播直链入口 |
 | `out/WinTVBox-SystemMedia-LiveGz.zip` | 另含固定版本的 plugins 目录，打开饭太硬订阅后可进入「直播 → 吃瓜」 |
 
-本机开发时，运行 `.\dependencies.ps1 -Diagnostics` 准备固定版本的依赖，然后运行 `.\build.ps1 -LiveGz -Portable`，在 `out/system-media` 中部署可选组件并生成上述两种便携包。单用 `-Portable` 只更新轻量包。升级组件前请退出程序。使用 `-NoPlugins` 构建时，即使放入组件也不会加载。
+本机开发时，运行 `.\dependencies.ps1 -LiveGz` 准备吃瓜需要的固定版本依赖，然后运行 `.\build.ps1 -LiveGz -Portable`，在 `out/system-media` 中部署可选组件并生成上述两种便携包。单用 `-Portable` 只更新轻量包。升级组件前请退出程序。使用 `-NoPlugins` 构建时，即使放入组件也不会加载。
+
+增强版的 `plugins` 目录包含 23 个文件。旧版完整的 36 文件目录仍可使用，客户端会校验其中的全部文件。升级时建议解压到新目录。多出的 13 个脚本只用于开发批测，缺少部分旧版脚本的混合目录无法通过完整性检查。
 
 首次请求赛程或信号时，客户端在后台核对组件目录和程序内置的 SHA-256 清单。核对成功后文件保持只读打开，退出客户端时释放。仅在请求过程中使用组件内的 Node.js、MarcoMovie 适配器和固定的饭太硬插件数据，无需系统安装 Node.js、Android、WSL 或 mpv。订阅不能指定可执行文件或脚本。运行 `--test 兼容组件` 检查安装和重复使用，解压便携包至空文件夹后使用 `--test 精简组件` 验证无插件启动。
 
@@ -219,7 +221,7 @@ C# 读取公开专辑和曲目，系统 WebView2 在客户端内加载原站试�
 
 WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，默认构建不下载或加载 libmpv。比特、巴士动漫、立播、斗鱼直播间和 YY 备用直播间使用系统 WebView2 加载公开页面。对比特和巴士动漫，客户端会结合受支持站点的响应类型和路径识别 HLS 清单，优先尝试 Windows 原生解码。对 ltshwy.gtimg.com 提供的无自定义请求头 HTTPS MP4，采用分段读取。失败时在主窗口内回退到 WebView2。有声小说和音乐通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理。两者都不参与影视换源。
 
-开发者批测和吃瓜赛程组件使用 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。诊断工具与许可位于 out/diagnostics，客户端不加载该目录。
+开发者批测和吃瓜赛程组件使用 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照。运行依赖按 `plugins.sha256` 校验，批测附加脚本按 `diagnostics.sha256` 校验。诊断工具与许可位于 out/diagnostics，客户端不加载该目录。
 
 开发用的直链检测通过标准输入向客户端传递地址，在后台静音解码，不打开播放窗口。视频需要实际收到至少 3 帧且播放进度超过 0.9 秒，音频需确认时长和播放进度。支持 HLS、按需读取的 MP4 和 MP3。检测不会调用网页播放器，结果只代表此条线路在该内核下的表现。
 
