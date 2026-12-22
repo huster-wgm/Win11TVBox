@@ -412,11 +412,30 @@ partial class TV {
  }
  static bool FramesReady(string url){
   DateTime retry;
+  if(frameRetry.Count==0)return true;
+  if(frameRetry.TryGetValue("slow:"+FileKey(url),out retry)&&retry>DateTime.UtcNow)return false;
   return !frameRetry.TryGetValue(FrameRetryKey(url),out retry)||retry<=DateTime.UtcNow;
  }
- static void DelayFrames(string url){
+ static void DelayFrames(string url,bool slowVod=false){
   if(frameRetry.Count>=128)frameRetry.Clear();
-  frameRetry[FrameRetryKey(url)]=DateTime.UtcNow.AddMinutes(5);
+  if(slowVod)frameRetry["slow:"+FileKey(url)]=DateTime.UtcNow.AddSeconds(30);
+  else frameRetry[FrameRetryKey(url)]=DateTime.UtcNow.AddMinutes(5);
+ }
+ static int VodStartupGrace(long elapsed,bool progress){
+  return progress&&elapsed<8000?Math.Min(2500,8000-(int)elapsed):0;
+ }
+ static void CheckVodStartup(){
+  const string url="https://media.example.org/ep2.m3u8";
+  if(VodStartupGrace(5500,false)!=0||VodStartupGrace(5500,true)!=2500||
+     VodStartupGrace(7900,true)!=100||VodStartupGrace(8100,true)!=0)throw new IOException("点播首帧等待上限错误");
+  DelayFrames(url,true);
+  string key="slow:"+FileKey(url);
+  try{
+   if(FramesReady(url)||!FramesReady(url.Replace("ep2","ep3")))throw new IOException("单集超时影响同站其他集");
+   frameRetry[key]=DateTime.UtcNow.AddSeconds(-1);
+   if(!FramesReady(url))throw new IOException("单集超时未恢复");
+  }finally{frameRetry.Remove(key);}
+  Log("PASS 原生点播无进度不延长，缓冲中最多等待至 8 秒，超时按地址隔离及过期恢复");
  }
  // WinRT owns the audio clock. Keep at most one GPU readback outstanding.
  sealed class FramePlayer:IPlayerEngine {
@@ -536,6 +555,11 @@ partial class TV {
   double resumeAt;
   public int ResumeRetries{get;private set;}
   public void SimulateDelayedPause(){player.Pause();}
+  public bool StartupProgress(){
+   if(Finished)return false;
+   var session=player.PlaybackSession;
+   return Frames>0||session.Position>TimeSpan.Zero||session.NaturalDuration>TimeSpan.Zero||session.BufferingProgress>0;
+  }
   public string PlaybackDiagnostic{
    get{return disposed?"closed":player.PlaybackSession.PlaybackState+" frames="+Frames+" retries="+ResumeRetries+" "+failure;}
   }

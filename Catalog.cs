@@ -100,7 +100,7 @@ partial class TV {
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
     if(name=="本地视频"){await CheckLocalWebm();continue;}
-    if(name=="原生解码"){await CheckNativeFrames();continue;}
+    if(name=="原生解码"){CheckVodStartup();await CheckNativeFrames();continue;}
     if(name=="单击定位"){await CheckNativeFrames(true);continue;}
     if(name=="连续定位"){await CheckNativeFrames(false,true);continue;}
     if(name=="我的云盘"){await CheckDrive();continue;}

@@ -933,6 +933,7 @@ partial class TV {
       if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(flv||mp4||adaptive||TryFrames(ep,target,agent,referer)))){
        int nativeLimit=adaptive&&(live||Gimy(ep.Site)||readPlaylist)?8500:5500;
+       bool nativeVod=!live&&!audioOnly&&!customHls&&NativeHls(ep)&&Hls(target);
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
@@ -979,6 +980,15 @@ partial class TV {
         var start=opened.Task;
         await WaitForDecoder(start,events,Math.Max(100,nativeLimit-(int)nativeTime.ElapsedMilliseconds),warm);
         if(closed||generation!=run)return;
+        if(nativeVod&&!start.IsCompleted&&!events.IsCompleted&&(warm==null||!warm.IsCompleted)){
+         int extra=VodStartupGrace(nativeTime.ElapsedMilliseconds,frames.StartupProgress());
+         if(test)Log("原生点播首帧检查 "+nativeTime.ElapsedMilliseconds+"ms "+frames.PlaybackDiagnostic+" 追加 "+extra+"ms");
+         if(extra>0){
+          nativeLimit=8000;
+          await WaitForDecoder(start,events,extra,warm);
+          if(closed||generation!=run)return;
+         }
+        }
         if(!start.IsCompleted)throw new TimeoutException();
         await start;
        }catch(Exception ex){
@@ -986,7 +996,7 @@ partial class TV {
         if(test&&ex is System.Net.WebException)Log(((System.Net.WebException)ex).Status.ToString());
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
         if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(relayFlv??target);
+        if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(relayFlv??target,nativeVod&&ex is TimeoutException);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
