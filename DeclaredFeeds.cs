@@ -9,7 +9,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  // A type 3 declaration is only a data source here. Never execute the site's api or ext.
  sealed class FeedEndpoint {
-  public string Url,Name;
+  public string Url,Name,Format;
   public PlaybackHeaders Headers;
   public bool Searchable,Changeable;
   public FeedEndpoint(D row,FeedEndpoint parent=null){
@@ -21,28 +21,36 @@ partial class TV {
    string title=Read(row,"name").Trim();
    if(parent!=null&&title.Length>0&&title.Length<=40&&!title.Any(Char.IsControl))Name=title;
   }
-  public FeedEndpoint At(string url){
-   var copy=(FeedEndpoint)MemberwiseClone();copy.Url=url;return copy;
+  public FeedEndpoint At(string url,string format=null){
+   var copy=(FeedEndpoint)MemberwiseClone();copy.Url=url;copy.Format=format;return copy;
   }
   public D Settings(){
    return new D{{"ua",Headers.Agent},{"referer",Headers.Referer},{"searchable",Searchable?1:0},{"changeable",Changeable?1:0}};
   }
  }
- static IEnumerable<FeedEndpoint> EndpointFields(object field,FeedEndpoint options,int depth=0){
+ static IEnumerable<FeedEndpoint> EndpointFields(object field,FeedEndpoint options,int depth=0,bool line=false){
   if(field==null||depth>3)yield break;
   var map=field as D;
   if(map!=null){
    var nested=new FeedEndpoint(map,options);
-   foreach(string key in new[]{"api","url","host","site","urls","lines","sites","siteUrl"}){
+   // Only a site/line record with an explicit api can opt into a nonstandard path.
+   // A plugin's own numeric type often means something entirely different.
+   var format=Read(map,"type");
+   if(line&&map.ContainsKey("api")&&(format=="0"||format=="1"||format=="4")){
+    string api=Read(map,"api").Trim();
+    if(api.Length>0&&api.Length<=2048)yield return nested.At(api,format);
+    yield break;
+   }
+   foreach(string key in new[]{"api","url","host","site","urls","lines","sites","siteUrl","siteUrls"}){
     object value;
-    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,nested,depth+1))yield return item;
+    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,nested,depth+1,key=="sites"||key=="lines"))yield return item;
    }
    yield break;
   }
   var sequence=field as System.Collections.IEnumerable;
   if(sequence!=null&&!(field is string)){
    foreach(var value in sequence.Cast<object>().Take(24))
-    foreach(var item in EndpointFields(value,options,depth+1))yield return item;
+    foreach(var item in EndpointFields(value,options,depth+1,line||depth==0))yield return item;
    yield break;
   }
   string text=field as string;
@@ -57,7 +65,7 @@ partial class TV {
    object parsed=null;
    try{parsed=Json("{\"value\":"+text+"}")["value"];}
    catch(ArgumentException){}catch(InvalidOperationException){}
-   foreach(var value in EndpointFields(parsed,options,depth+1))yield return value;
+   foreach(var value in EndpointFields(parsed,options,depth+1,line||depth==0&&text.StartsWith("[")))yield return value;
    yield break;
   }
   foreach(var part in Regex.Split(text,@"\s*[$,|;]\s*(?=https?://)|\s+(?=https?://)",RegexOptions.IgnoreCase).Take(24))
@@ -69,15 +77,27 @@ partial class TV {
   if(uri.Fragment!=""||uri.HostNameType!=UriHostNameType.Dns||!uri.Host.Contains(".")||
      uri.Host.EndsWith(".local",StringComparison.OrdinalIgnoreCase))return null;
   string path=uri.AbsolutePath.TrimEnd('/').ToLowerInvariant();
-  if(Regex.IsMatch(path,@"/(?:api\.php/provide/vod(?:/from/[\w-]+)?|inc/apijson\.php)$"))return "1";
-  if(Regex.IsMatch(path,@"/(?:api\.php/provide/vod/at/xml|inc/api\.php)$"))return "0";
+  if(path.EndsWith("/inc/apijson.php",StringComparison.Ordinal))return "1";
+  if(path.EndsWith("/inc/api.php",StringComparison.Ordinal))return "0";
+  var mac=Regex.Match(path,@"/api\.php/provide/vod(?:/from/[\w-]+(?:/at/(xml|json))?|/at/(xml|json)(?:/from/[\w-]+)?)?$");
+  if(mac.Success){
+   string kind=mac.Groups[1].Value+mac.Groups[2].Value;
+   var at=System.Web.HttpUtility.ParseQueryString(uri.Query)["at"];
+   if(at!=null){
+    at=at.ToLowerInvariant();
+    if(kind!=""&&at!=kind)return null;
+    kind=at;
+   }
+   return kind=="xml"?"0":kind==""||kind=="json"?"1":null;
+  }
   return null;
  }
  static IEnumerable<FeedEndpoint> DeclaredFeeds(string address,string api,D site){
   var options=new FeedEndpoint(site);
   if(!api.StartsWith("csp_",StringComparison.OrdinalIgnoreCase)){
    var direct=AbsoluteUrl(address,api);
-   if(FeedFormat(direct)!=null)yield return options.At(direct);
+   var format=FeedFormat(direct);
+   if(format!=null)yield return options.At(direct,format);
    yield break;
   }
   object field;
@@ -87,7 +107,10 @@ partial class TV {
    string text=endpoint.Url;
    if(!Regex.IsMatch(text,@"^(?:https?://|/[^/]|\.{1,2}/)",RegexOptions.IgnoreCase))continue;
    string link=AbsoluteUrl(address,text);
-   if(FeedFormat(link)!=null&&seen.Add(link))yield return endpoint.At(link);
+   var format=endpoint.Format??FeedFormat(link);
+   if(format==null)continue;
+   if(endpoint.Format!=null&&(!ExtraEndpoint(link)||new Uri(link).AbsolutePath=="/"&&new Uri(link).Query==""))continue;
+   if(seen.Add(link))yield return endpoint.At(link,format);
   }
  }
  static string RegisterFeed(ImportPlan plan,HashSet<string> used,HashSet<string> urls,D site,string name,string type,string link){
@@ -102,7 +125,7 @@ partial class TV {
   plan.Feeds.Add(item);
   return (type=="0"?"XML":type=="1"?"JSON":"T4")+" 接口 · "+(item.Searchable?(item.Changeable?"搜索和换源":"仅搜索"):"仅浏览");
  }
- async Task CheckDeclared(){
+ async Task CheckDeclared(bool mixed=false){
   const string url="https://example.org/tv/config.json";
   const string first="https://bfzyapi.com/api.php/provide/vod/";
   const string next="https://api.dyttcj.com/api.php/provide/vod/";
@@ -148,10 +171,34 @@ partial class TV {
   video=CatalogFilms(typed[1],xml);AttachFeedDetails(video,xml);
   if(video.Any(x=>x.NativeRow!=null))throw new Exception("重复编号误用分集");
   Log("PASS 嵌套线路参数、上级限制、本地导入、JSON 和 XML 内存分集复用及重复编号隔离");
+  var bundled=Json(@"{'name':'组合','type':3,'api':'csp_FyGuard','changeable':0,'ext':{'sites':[
+    {'type':0,'name':'甲','api':'https://example.org/legacy'},
+    {'type':1,'name':'乙','api':'https://example.org/data','searchable':0},
+    {'type':4,'name':'丙','api':'https://example.org/service?site=A','ua':'Player/1','changeable':1},
+    {'type':4,'api':'https://example.org/service?site=A'},
+    {'type':4,'api':'https://example.org/engine.js'},
+    {'type':4,'api':'https://127.0.0.1/feed'},
+    {'type':4,'api':'https://example.org/'},
+    {'type':4,'api':'./t4'}]}}");
+  var bundle=new List<D>{bundled};
+  var feeds=Scan(url,bundle).Feeds;
+  var extras=ParseSupplements(SupplementJson(bundle));
+  if(feeds.Count!=4||String.Join("",feeds.Select(x=>x.Format))!="0144"||feeds.Any(x=>x.Changeable||x.LineGroup!="组合")||
+     feeds[1].Searchable||feeds[2].Agent!="Player/1"||feeds[3].Api!="https://example.org/tv/t4"||
+     extras.Count!=3||Read(extras[2],"type")!="4"||Read(extras[2],"changeable")!="0"||
+     FeedFormat(first+"at/json/from/a/")!="1"||FeedFormat(first+"from/a/at/xml/")!="0"||
+     FeedFormat(first+"at/xml/?at=json")!=null||FeedFormat(first+"?at=xml&at=json")!=null)
+   throw new Exception("内嵌接口类型、相对地址、参数或分组错误");
+  Log("PASS XML、JSON、T4 混合声明，配置分组与权限，过滤脚本和本地地址");
   var plan=Scan(url,sample);
   if(plan.Feeds.Count!=5||plan.Unsupported!=3||plan.FeedRows!=4||plan.Feeds[2].Api!="https://example.org/inc/api.php?token=sample"||
     plan.Feeds[2].Searchable||plan.Feeds[3].Changeable||plan.Feeds[4].Format!="0")throw new Exception("扩展字段识别错误");
   Log("PASS 多接口、去重、相对路径、Base64、XML、搜索权限、拒绝脚本及无效地址");
+  if(mixed){
+   plan=Scan(url,new List<D>{new D{{"type",3},{"name","双接口"},{"api","csp_Example"},
+    {"ext",new D{{"siteUrls",new[]{first+"at/json/",next+"?at=xml"}}}}}});
+   if(plan.Feeds.Count!=2||plan.Feeds[0].Format!="1"||plan.Feeds[1].Format!="0")throw new Exception("MacCMS 格式错误");
+  }
   var original=sources;var savedCloud=cloudSites;var savedManual=manualSites;var savedList=list;
   try{
    sources=new List<Source>();AddCatalogs(plan);
@@ -160,6 +207,7 @@ partial class TV {
    var providers=Providers("心诉",false).ToArray();
    if(providers.Length!=2||providers[0].Name==providers[1].Name)throw new Exception("扩展接口未进入换源");
    var hits=await Task.WhenAll(providers.Select(x=>FeedPage(x,1)));
+   if(mixed&&hits.Any(rows=>!rows.Any(x=>x.Title=="心诉"&&x.NativeRow!=null)))throw new Exception("混合接口缺少分集");
    var film=GroupFilms(hits.SelectMany(x=>x).Where(x=>x.Title=="心诉").ToList(),"心诉").Single();
    if(film.Versions==null||film.Versions.Length!=2)throw new Exception("同片未聚合");
    var eps=await ReadFilm(film);

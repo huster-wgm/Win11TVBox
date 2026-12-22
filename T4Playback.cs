@@ -175,7 +175,13 @@ partial class TV {
   var server=new TcpListener(IPAddress.Loopback,0);server.Start();
   try{
    var serving=ServeT4(server,body);
-   var catalog=new Catalog{Format="4",Agent=desktop,Key="t4-test",Name="测试片库",Api="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/api"};
+   var plugin=Json(@"{'type':3,'name':'测试片库','api':'csp_Demo','ext':{'lines':[{'type':4,'api':'./api'}]}}");
+   plugin["ua"]=desktop;
+   var catalog=Scan("https://example.org/config.json",new List<D>{plugin}).Feeds.Single();
+   if(catalog.Format!="4"||catalog.Api!="https://example.org/api"||catalog.Agent!=desktop)
+    throw new IOException("未识别内嵌 T4 线路");
+   // Bind the parsed catalogue to the fixture only after validating normal URL rules.
+   catalog.Api="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/api";
    var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="片库实播",Title=video.Title};
    list=new List<Entry>{ep};autoSwitch=true;
    var deck=new Deck(this,ep,true);

@@ -191,7 +191,7 @@ partial class TV {
     var links=DeclaredFeeds(address,api,site).Take(8).ToArray();
     if(links.Length>0){
      int before=plan.Feeds.Count;
-     var info=links.Select(link=>RegisterFeed(plan,used,urls,link.Settings(),link.Name==null?name:name+" · "+link.Name,FeedFormat(link.Url),link.Url)).ToArray();
+     var info=links.Select(link=>RegisterFeed(plan,used,urls,link.Settings(),link.Name==null?name:name+" · "+link.Name,link.Format,link.Url)).ToArray();
      if(plan.Feeds.Count>before)plan.FeedRows++;
      GroupFeedLines(plan.Feeds.Skip(before).ToArray(),name,used);
      plan.Details.Add(name+"    /    声明接口 · "+String.Join("、",info));
@@ -409,6 +409,7 @@ partial class TV {
   foreach(var v in doc.Descendants("video")){
    var lines=v.Descendants("dd").ToArray();
    films.Add(new D{{"vod_id",(string)v.Element("id")},{"vod_name",(string)v.Element("name")},
+    {"type_id",(string)v.Element("tid")},{"type_name",(string)v.Element("type")},
     {"vod_year",(string)v.Element("year")},{"vod_pic",(string)v.Element("pic")},{"vod_remarks",(string)v.Element("note")},
     {"vod_play_from",String.Join("$$$",lines.Select(x=>(string)x.Attribute("flag")??"默认"))},
     {"vod_play_url",String.Join("$$$",lines.Select(x=>x.Value.Trim()))}});
@@ -436,6 +437,8 @@ partial class TV {
   if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   if(search&&site.Format=="1"&&FeedFormat(site.Api)=="1")
    return "ac=detail&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
+  if(search&&site.Format=="0"&&FeedFormat(site.Api)=="0"&&new Uri(site.Api).AbsolutePath.IndexOf("/api.php/provide/vod",StringComparison.OrdinalIgnoreCase)>=0)
+   return "ac=videolist&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
   string q=home?(site.Format=="4"?"filter=true":"ac=list"):search?"wd="+Uri.EscapeDataString(src.Url):
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
   return q+"&pg="+p;

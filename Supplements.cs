@@ -41,7 +41,7 @@ partial class TV {
     }
     var label=link.Name==null?name:name+" · "+link.Name;
     row["name"]=label.Length<=80?label:name;
-    row["type"]=type=="3"?FeedFormat(link.Url):type;
+    row["type"]=type=="3"?link.Format:type;
     row["api"]=link.Url;
     rows.Add(row);
     if(rows.Count>200)throw new IOException("单次最多补充 200 个接口");
