@@ -27,6 +27,7 @@ partial class TV {
   if(cancelled())throw new OperationCanceledException();
   return await RunGzWorker(info,cancelled);
  }
+ sealed class GzUnavailable:IOException {public GzUnavailable(string message):base(message){}}
  static async Task<D> RunGzWorker(ProcessStartInfo info,Func<bool> cancelled){
   using(var worker=Process.Start(info)){
    try{
@@ -35,12 +36,12 @@ partial class TV {
     var timer=Stopwatch.StartNew();
     while(!worker.HasExited){
      if(cancelled())throw new OperationCanceledException();
-     if(timer.ElapsedMilliseconds>18000)throw new IOException("吃瓜响应超时");
+     if(timer.ElapsedMilliseconds>18000)throw new GzUnavailable("吃瓜响应超时");
      await Task.Delay(80);
     }
     if(cancelled())throw new OperationCanceledException();
     var result=await read;
-    if(worker.ExitCode!=0||result.Length>65536||result.Length==0)throw new IOException("吃瓜未返回有效数据");
+    if(worker.ExitCode!=0||result.Length>65536||result.Length==0)throw new GzUnavailable("吃瓜未返回有效数据");
     return Json(result);
    }finally{
     try{if(!worker.HasExited)worker.Kill();}catch(InvalidOperationException){}
@@ -77,10 +78,48 @@ partial class TV {
   }
   return rows.OrderBy(x=>x.Upcoming).ThenBy(x=>Math.Abs((x.MatchStart-now).TotalSeconds)).ToList();
  }
- async Task<List<Entry>> GzPage(int group){
+ static string GzHint(Source src,int count){
+  return count==0?"吃瓜暂无近期赛事":"吃瓜   ·   "+src.ScheduleNote+"北京时间   ·   点击当前分类刷新，已开赛场次可能暂无信号";
+ }
+ static string ScheduleText(D result){
+  var rows=Items(result,"list").Take(100).Select(x=>new{id=Read(x,"id"),time=Read(x,"time"),name=Read(x,"name")});
+  return new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{list=rows});
+ }
+ static List<Entry> SavedSchedule(string file,int minutes,int group){
+  var text=CachedText(file,minutes);
+  if(text==null||text.Length>65536)return null;
+  try{
+   var cards=GzCards(Json(text),DateTime.UtcNow);
+   if(cards.Count>0&&cards.Count<=100&&cards.All(x=>group==2||x.Id[0]=='1'+group))return cards;
+  }catch(Exception){}
+  return null;
+ }
+ static async Task<List<Entry>> ReadSchedule(Source src,string file,bool force,Func<Task<D>> fetch,Func<bool> stale){
+  int group=src.RoomGroup;
+  src.ScheduleNote="";
+  var cards=force?null:SavedSchedule(file,5,group);
+  if(cards!=null){src.ScheduleNote="本地赛程   ·   ";return cards;}
+  D result;
+  try{result=await fetch();}
+  catch(GzUnavailable){
+   if(stale())throw new OperationCanceledException();
+   cards=SavedSchedule(file,30,group);
+   if(cards==null)throw;
+   src.ScheduleNote="刷新失败，显示半小时内的本地赛程   ·   ";
+   return cards;
+  }
+  if(stale())throw new OperationCanceledException();
+  cards=GzCards(result,DateTime.UtcNow);
+  SaveText(file,ScheduleText(result));
+  return cards;
+ }
+ async Task<List<Entry>> GzPage(Source src){
   int request=version;
-  var result=await GzRequest(new[]{"1-0","2-0","1-hot"}[group],()=>request!=version);
-  var cards=GzCards(result,DateTime.UtcNow);
+  string key=new[]{"1-0","2-0","1-hot"}[src.RoomGroup];
+  bool force=src.RefreshSchedule;
+  src.RefreshSchedule=false;
+  Func<bool> stale=()=>request!=version;
+  var cards=await ReadSchedule(src,"livegz-"+key+".json",force,()=>GzRequest(key,stale),stale);
   if(autoSwitch)foreach(var index in gzIndex)index.Decorate(cards);
   return cards;
  }
@@ -129,6 +168,33 @@ partial class TV {
    lines.Add(new GzLine{Url=url,UA=headers.Agent,Name=path.Contains("hd-zh-")?"中文解说":path.Contains("hd-en-")?"英文解说":"赛场原声"});
   }
   return lines;
+ }
+ async Task CheckGzCache(){
+  string file="test-gz-"+Guid.NewGuid().ToString("N")+".json",path=Path.Combine(cachePath,file);
+  var src=new Source{RoomGroup=1};
+  var now=DateTime.UtcNow;
+  var row=new D{{"name","[NBA] 甲 VS 乙"},{"id","2-123456"},{"url","https://example.org/private"},
+   {"time",(long)(now.AddMinutes(20)-new DateTime(1970,1,1)).TotalSeconds}};
+  var data=new D{{"list",new object[]{row}}};
+  Func<Task<D>> unavailable=()=>{throw new GzUnavailable("模拟赛程超时");};
+  try{
+   await ReadSchedule(src,file,false,()=>Task.FromResult(data),()=>false);
+   var timer=Stopwatch.StartNew();
+   var card=(await ReadSchedule(src,file,false,()=>{throw new Exception("缓存命中仍发起请求");},()=>false)).Single();
+   if(!card.Upcoming||!card.GzTeams||card.AwayTeam!="乙"||card.ChannelGroup!="篮球 · NBA"||card.Url!=null||
+      File.ReadAllText(path).Contains("private")||SavedSchedule(file,5,0)!=null)throw new IOException("赛程缓存内容错误");
+   Log("PASS 吃瓜本地赛程 "+timer.ElapsedMilliseconds+"ms，保留联赛、对阵、开赛时间，隔离项目和播放地址");
+   await ReadSchedule(src,file,true,unavailable,()=>false);
+   if(!src.ScheduleNote.Contains("刷新失败"))throw new IOException("强制刷新未回退");
+   File.SetLastWriteTimeUtc(path,now.AddMinutes(-8));
+   await ReadSchedule(src,file,false,unavailable,()=>false);
+   if(!src.ScheduleNote.Contains("刷新失败"))throw new IOException("过期赛程未回退");
+   File.SetLastWriteTimeUtc(path,now.AddMinutes(-31));
+   try{await ReadSchedule(src,file,false,unavailable,()=>false);throw new IOException("使用过期赛程");}catch(GzUnavailable){}
+   try{await ReadSchedule(src,file,true,()=>Task.FromResult(data),()=>true);throw new IOException("取消后仍写入");}catch(OperationCanceledException){}
+   if(SavedSchedule(file,30,1)!=null)throw new IOException("取消后覆盖缓存");
+   Log("PASS 吃瓜强制刷新、超时回退、半小时过期、取消保护");
+  }finally{File.Delete(path);}
  }
  async Task CheckGzNames(){
   var now=DateTime.UtcNow;
@@ -185,13 +251,16 @@ partial class TV {
  }
  async Task CheckGzPage(bool playback=false){
   ChangeTab(false);
-  nav.SelectedItem=sources.Single(x=>x.Room==LiveGzLabel);
+  var source=sources.Single(x=>x.Room==LiveGzLabel);
+  source.RefreshSchedule=true;
+  nav.SelectedItem=source;
   int count=0;
   for(int i=0;i<3;i++){
-   if(i>0){section.RoomGroup=i;ShowList(1);}
+   if(i>0){section.RefreshSchedule=true;section.RoomGroup=i;ShowList(1);}
    for(int j=0;j<210&&loading;j++)await Task.Delay(100);
    if(loading||list.Any(e=>e.Room!=LiveGzLabel||e.Url!=null)||rows.Items.Count!=list.Count||
       status.Text.StartsWith("列表加载失败"))throw new IOException("吃瓜列表加载异常 "+status.Text);
+   if(source.ScheduleNote!="")throw new IOException("未取得实时赛程 "+status.Text);
    count+=list.Count;
    Log("吃瓜 "+gzTabs[i]+" "+list.Count+" 场，其中已开赛 "+list.Count(e=>!e.Upcoming));
    if(liveQueue.Any(e=>e.Upcoming)||liveQueue.Count!=list.Count(e=>!e.Upcoming))throw new IOException("吃瓜播放队列不符");
