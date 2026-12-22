@@ -12,8 +12,8 @@ partial class TV {
  const string AllLive="一直播",BiliLive="哔哩",LiveApi="https://api.live.bilibili.com/room/v1/Room/";
  static readonly string[] platforms={Huya,Douyu,BiliLive};
 
- static async Task<D> LiveRequest(string action){
-  var response=Json(Encoding.UTF8.GetString(await Get(LiveApi+action,desktop)));
+ static async Task<D> LiveRequest(string action,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
+  var response=Json(Encoding.UTF8.GetString(await Get(LiveApi+action,desktop,stop)));
   if(Read(response,"code")!="0")throw new Exception("哔哩直播请求失败（"+Read(response,"code")+"）");
   return response;
  }
@@ -36,8 +36,9 @@ partial class TV {
   }
   return result;
  }
- static async Task<List<string>> BiliLiveStreams(Entry room){
-  var block=Field(await LiveRequest("playUrl?cid="+room.Id+"&quality=0&platform=h5"),"data");
+ static async Task<List<string>> BiliLiveStreams(Entry room,bool flv=false,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
+  if(!Regex.IsMatch(room.Id??"",@"\A[1-9][0-9]{0,14}\z"))throw new Exception("哔哩房间编号无效");
+  var block=Field(await LiveRequest("playUrl?cid="+room.Id+"&quality=0&platform="+(flv?"web":"h5"),stop),"data");
   return Items(block,"durl").Select(x=>Read(x,"url")).Where(u=>Media(u)&&
    new Uri(u).Host.EndsWith(".bilivideo.com",StringComparison.OrdinalIgnoreCase)).Distinct().ToList();
  }
@@ -48,7 +49,7 @@ partial class TV {
   if(request==version)src.MoreRooms=child.MoreRooms;
   return result;
  }
- async Task CheckNativeRoom(string platform,bool switchLine=false){
+ async Task CheckNativeRoom(string platform,bool switchLine=false,bool requireFlv=false){
   var sample=new Entry{Id="10",Room=BiliLive,Label="LIVE"};
   const string page="https://live.bilibili.com/10";
   if(!RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8",desktop,page)||
@@ -57,16 +58,23 @@ partial class TV {
      RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8","other",page)||
      RoomHls(sample,"https://"+ballHosts[0]+"/v.m3u8",desktop,page))
    throw new Exception("直播间媒体域名或来源页校验错误");
+  const string flv="https://cdn.bilivideo.com/live/a.flv?t=1";
+  if(!RoomFlv(sample,flv,desktop,page)||RoomFlv(sample,flv,desktop,page+"1")||
+     RoomFlv(sample,flv,"other",page)||RoomFlv(sample,flv.Replace(".com/",".com.invalid/"),desktop,page)||
+     RoomFlv(sample,flv.Replace(".com/",".com:8000/"),desktop,page)||
+     RoomFlv(sample,flv.Replace(".flv",".m3u8"),desktop,page)||RoomFlv(sample,flv+"#part",desktop,page)||
+     RoomFlv(sample,flv.Replace("https:","http:"),desktop,page)||FrameRetryKey(flv)==FrameRetryKey(flv.Replace("a.flv","b.flv")))
+   throw new Exception("哔哩 FLV 房间、线路或请求参数错误");
   sample.Room=Douyu;
   if(!RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",dyMobile,DyOrigin+"/10")||
      RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",desktop,DyOrigin+"/10")||
      RoomHls(sample,"https://edge.douyucdn2.cn/v.flv",dyMobile,DyOrigin+"/10"))throw new Exception("斗鱼线路类型或请求参数错误");
   sample.Room=Huya;
   const string hu="https://hs.flv.huya.com/a.flv?x=a%2Bb&y=7";
-  if(HuyaFlv(hu.Replace("https:","http:"))!=hu||!RoomFlv(sample,hu,desktop,HuyaOrigin+"/10")||
+  if(PlatformFlv(Huya,hu.Replace("https:","http:"))!=hu||!RoomFlv(sample,hu,desktop,HuyaOrigin+"/10")||
      RoomFlv(sample,hu,desktop,HuyaOrigin+"/11")||RoomFlv(sample,hu,dyMobile,HuyaOrigin+"/10")||
-     HuyaFlv(hu.Replace(".com/",".com.invalid/"))!=null||HuyaFlv(hu.Replace(".com/",".com:8000/"))!=null||
-     HuyaFlv(hu.Replace(".flv?",".m3u8?"))!=null||FrameRetryKey(hu)==FrameRetryKey(hu.Replace("/a.","/b.")))
+     PlatformFlv(Huya,hu.Replace(".com/",".com.invalid/"))!=null||PlatformFlv(Huya,hu.Replace(".com/",".com:8000/"))!=null||
+     PlatformFlv(Huya,hu.Replace(".flv?",".m3u8?"))!=null||FrameRetryKey(hu)==FrameRetryKey(hu.Replace("/a.","/b.")))
    throw new Exception("虎牙直播地址、房间或冷却范围错误");
   const string first="https://a.bilivideo.com/live.m3u8",other="https://b.bilivideo.com/live.m3u8";
   var links=new List<string>{first+"?t=2",other};
@@ -82,6 +90,7 @@ partial class TV {
     try{
      await deck.Start(true);
      deck.AssertFrames();
+     if(requireFlv)deck.AssertLiveFlv();
      if(switchLine)await deck.CheckRoomSwitch(ep);
      Log("PASS "+ep.Room+" Windows 直播间出画");
      return;

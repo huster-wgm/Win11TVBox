@@ -158,10 +158,11 @@ partial class TV {
   if(version==request)src.MoreRooms=more;
   return result;
  }
- static string HuyaFlv(string url){
+ static string PlatformFlv(string platform,string url){
+  if(platform!=Huya&&platform!=BiliLive)return null;
   if(!Media(url)||!new Uri(url).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase))return null;
   var uri=new Uri(url);
-  if(!uri.IsDefaultPort||uri.Fragment!=""||!uri.IdnHost.EndsWith(".flv.huya.com",StringComparison.OrdinalIgnoreCase))return null;
+  if(!uri.IsDefaultPort||uri.Fragment!=""||!uri.IdnHost.EndsWith(platform==Huya?".flv.huya.com":".bilivideo.com",StringComparison.OrdinalIgnoreCase))return null;
   return uri.Scheme=="http"?"https"+url.Substring(4):url;
  }
  static async Task<List<string>> HuyaStreams(Entry room,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){

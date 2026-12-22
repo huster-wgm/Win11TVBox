@@ -342,9 +342,10 @@ partial class TV {
   return origin.Scheme=="https"&&origin.IsDefaultPort&&origin.PathAndQuery=="/";
  }
  static bool RoomFlv(Entry ep,string url,string agent,string referer){
-  return ep.Room==Huya&&ep.Label=="LIVE"&&System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[1-9][0-9]{0,14}\z")&&
-   agent==desktop&&referer==HuyaOrigin+"/"+ep.Id&&url!=null&&HuyaFlv(url)==url&&FramesReady(url);
-  }
+  return ep.Label=="LIVE"&&System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[1-9][0-9]{0,14}\z")&&
+   agent==desktop&&referer==(ep.Room==Huya?HuyaOrigin:"https://live.bilibili.com")+"/"+ep.Id&&
+   url!=null&&PlatformFlv(ep.Room,url)==url&&FramesReady(url);
+ }
  static bool RoomHls(Entry ep,string url,string agent,string referer){
   if(ep.Room==LiveGzLabel)return url==ep.Url&&referer==null&&ep.Id!=null&&LiveGzId(url)==ep.Id&&FramesReady(url);
   if((ep.Room!=BiliLive&&ep.Room!=BallLabel&&ep.Room!=Douyu)||agent!=(ep.Room==Douyu?dyMobile:desktop)||ep.Label!="LIVE"||
@@ -358,7 +359,7 @@ partial class TV {
  static string FrameRetryKey(string url){
   var uri=new Uri(url);
   // Match and commentary are encoded in the path. A renewed token is still the same feed.
-  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"||HuyaFlv(url)!=null)return uri.IdnHost+uri.AbsolutePath;
+  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"||PlatformFlv(Huya,url)!=null||PlatformFlv(BiliLive,url)!=null)return uri.IdnHost+uri.AbsolutePath;
   if(!Hls(url)&&(uri.AbsolutePath.EndsWith(".php",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(uri.AbsolutePath)==""))
    return FileKey(url);
   return uri.IdnHost;
@@ -379,6 +380,7 @@ partial class TV {
   readonly Image image=new Image{Stretch=Stretch.Uniform,IsHitTestVisible=false};
   readonly NativePlayer player=new NativePlayer();
   LiveFlv flv;
+  public bool UsingFlv{get{return flv!=null;}}
   public Task PrepareFlv(string url,string referer,bool test){flv=new LiveFlv(url,referer,test);return flv.Open();}
   MediaSource source;
   AdaptiveMediaSource adaptive;

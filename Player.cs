@@ -625,19 +625,27 @@ partial class TV {
    if(match.Room==BiliLive)AssertFrames();
    Log("PASS "+match.Room+" 同一直播间模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
   }
-  async Task<bool> NativeHuya(Entry room,bool recovering){
+  public void AssertLiveFlv(){
+   var frames=engine as FramePlayer;
+   if(frames==null||!frames.UsingFlv)throw new Exception("未通过 FLV 直连出画");
+   Log("PASS 主窗口 Windows FLV 直连");
+  }
+  async Task<bool> NativeRoomFlv(Entry room,bool recovering){
    int run=generation;
    List<string> urls;
    using(var timeout=new System.Threading.CancellationTokenSource(3000)){
-    try{urls=await HuyaStreams(room,timeout.Token);}
+    try{urls=room.Room==BiliLive?await BiliLiveStreams(room,true,timeout.Token):await HuyaStreams(room,timeout.Token);}
     catch(Exception){if(closed||run!=generation)throw new OperationCanceledException();return false;}
    }
    if(closed||run!=generation)throw new OperationCanceledException();
-   var lines=urls.Select(HuyaFlv).Where(x=>x!=null).Distinct().ToList();
-   foreach(var link in RoomOrder(lines,recovering?lastRoomStream:null).Take(tv.autoSwitch?2:1)){
-    if(!FramesReady(link))continue;
+   var lines=urls.Select(x=>PlatformFlv(room.Room,x)).Where(x=>x!=null&&FramesReady(x)).Distinct().ToList();
+   if(recovering&&room.Room==BiliLive&&lastRoomStream!=null){
+    var prior=new Uri(lastRoomStream);
+    lines.RemoveAll(x=>new Uri(x).IdnHost==prior.IdnHost);
+   }
+   foreach(var link in RoomOrder(lines,recovering?lastRoomStream:null).Take(tv.autoSwitch&&room.Room==Huya?2:1)){
     try{
-     if(testingDeck)Log("虎牙原生试播 "+room.Id+" "+new Uri(link).IdnHost);
+     if(testingDeck)Log(room.Room+"原生试播 "+room.Id+" "+new Uri(link).IdnHost);
      await LoadTrack(room,link);
      if(closed)throw new OperationCanceledException();
      lastRoomStream=link;return true;
@@ -649,9 +657,13 @@ partial class TV {
    return false;
   }
   async Task PlayPlatform(Entry room,bool recovering,List<string> verified=null){
+   if(!HasMpv&&room.Room==BiliLive){
+    if(recovering&&PlatformFlv(BiliLive,lastRoomStream)!=null)DelayFrames(lastRoomStream);
+    if(await NativeRoomFlv(room,recovering))return;
+   }
    bool embedded=!HasMpv&&(room.Room==Huya||room.Room==YY);
    if(embedded){
-    if(room.Room==Huya&&(!recovering||HuyaFlv(lastRoomStream)==null)&&await NativeHuya(room,recovering))return;
+    if(room.Room==Huya&&(!recovering||PlatformFlv(Huya,lastRoomStream)==null)&&await NativeRoomFlv(room,recovering))return;
     try{
      await LoadTrack(room,officialRoom:true);
      lastRoomStream=(room.Room==Huya?HuyaOrigin:YyOrigin)+"/"+room.Id;
@@ -938,8 +950,8 @@ partial class TV {
         return;
        }
       }
-      if(ep.Room==Huya&&HuyaFlv(resolvedUrl)!=null&&resolvedUrl!=ep.RelayUrl)
-       throw new System.IO.IOException("虎牙线路未能原生出画");
+      if(PlatformFlv(ep.Room,resolvedUrl)!=null&&resolvedUrl!=ep.RelayUrl)
+       throw new System.IO.IOException(ep.Room+"线路未能原生出画");
       systemVideo=true;
       if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
       await StartSystemVideo(ep,url,run,fallbackAgent,referer,stations,remaining,warm);
@@ -976,7 +988,7 @@ partial class TV {
      int frames=station.Frames;
      double start=pos;
      Send("set","mute",true);Send("set","volume",25);
-     await WaitFor(()=>width>0&&height>0&&station.Frames>=frames+20&&pos>=start+(ep.Room==Huya?20:5),ep.Room==Huya?32000:14000,"Windows 直播连续出画");
+     await WaitFor(()=>width>0&&height>0&&station.Frames>=frames+20&&pos>=start+(station.UsingFlv?20:5),station.UsingFlv?32000:14000,"Windows 直播连续出画");
      if(!station.LiveControlsReady||clock.Text!="LIVE")throw new Exception("直播时钟或音量控制异常");
      if(Get<Grid>("mediaHost").Children.OfType<Image>().Count()!=1)throw new Exception("直播备线未释放");
      Log("PASS Windows 原生直播 "+ep.Title+" 持续出画 "+(station.Frames-frames)+" 帧、静音与音量");
