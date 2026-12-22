@@ -125,7 +125,15 @@ partial class TV {
     var ep=list.First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
     Log(choice.Site.Name+" 分集 "+list.Count);
     versions=film.Versions;parent=new List<Entry>{film};
-    if(choice==film.Versions[0])await Watch(ep,true);
+    if(choice==film.Versions[0]){
+     var player=new Deck(this,ep,true);
+     bool enabled=autoSwitch;
+     try{
+      autoSwitch=true;
+      await player.Start(true);
+      await player.VerifyWarmStall(film.Versions[1].Site.Name);
+     }finally{player.Close();autoSwitch=enabled;}
+    }
     else{
      var start=(await ReadFilm(film.Versions[0])).First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
      var listSize=list.Count;

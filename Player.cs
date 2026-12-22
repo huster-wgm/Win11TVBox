@@ -259,6 +259,7 @@ partial class TV {
    }
   }
   void Stop(bool keepAlbum=false){
+   watch.Reset();
    CancelPdTrial();systemVideo=false;stationWinner=null;
    ClearComments();
    if(opened!=null)opened.TrySetCanceled();
@@ -275,15 +276,25 @@ partial class TV {
   sealed class ProgressWatch {
    long previous=-1,since;
    double last;
-   public void Reset(){previous=-1;}
+   public long Stalled{get;private set;}
+   public WarmRoute Standby;
+   public Task Pending;
+   public System.Threading.CancellationTokenSource Probe;
+   public void Reset(){
+    previous=-1;Stalled=0;Standby=null;Pending=null;
+    var old=Probe;Probe=null;
+    if(old!=null){old.Cancel();old.Dispose();}
+   }
    public bool Tick(long now,double position,bool enabled,bool live){
     if(!enabled){Reset();return false;}
     if(previous<0||now-previous>2500||now<previous||Math.Abs(last-position)>.05){
+     if(Probe!=null)Reset();
      since=now;last=position;
     }
     previous=now;
-    if(now-since<(live?15000:22000))return false;
-    Reset();return true;
+    Stalled=now-since;
+    if(Stalled<(live?15000:22000))return false;
+    previous=-1;return true;
    }
   }
   readonly ProgressWatch watch=new ProgressWatch();
@@ -300,12 +311,32 @@ partial class TV {
    return state.Tick(now,position,!paused&&!drag&&opened.Task.Status==TaskStatus.RanToCompletion&&
     (live||length>position+3)&&CanRecover(),live);
   }
+  async Task ProbeStall(ProgressWatch state,Entry first){
+   state.Standby=new WarmRoute();
+   state.Probe=new System.Threading.CancellationTokenSource(4000);
+   try{await tv.PrimeRoute(first,pool,state.Standby,state.Probe.Token,ReadManifest);}
+   catch(Exception){/* A failed preflight leaves the regular recovery path available. */}
+  }
+  WarmRoute SampleStandby(ProgressWatch state,long elapsed,double position,out bool due){
+   due=CheckProgress(state,elapsed,position);
+   if(!due){
+    if(!live&&state.Stalled>=14000&&state.Probe==null&&ProbeHls(queue[current]))
+     state.Pending=ProbeStall(state,queue[current]);
+    return null;
+   }
+   var ready=state.Standby;
+   state.Reset();
+   return ready!=null&&ready.Selected!=null?ready:null;
+  }
   Task CheckStallSample(Task pending,int run,long elapsed,bool simulate=false){
-   if(testingDeck&&!simulate||pending!=null&&!pending.IsCompleted||!CheckProgress(watch,elapsed,pos))return pending;
+   if(testingDeck&&!simulate||pending!=null&&!pending.IsCompleted)return pending;
+   bool due;
+   var ready=SampleStandby(watch,elapsed,pos,out due);
+   if(!due)return pending;
    // Keep reading the current player until a replacement starts. It may resume on its own.
    double stalledAt=pos;
    clock.Text="播放停滞，正在换源…";
-   return Recover(simulate,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05));
+   return Recover(simulate,()=>run==generation&&(paused||drag||Math.Abs(pos-stalledAt)>.05),ready);
   }
   async Task ReadEvents(IPlayerEngine player,int run){
    watch.Reset();
@@ -371,11 +402,11 @@ partial class TV {
    if(run==generation&&!closed&&engine==player)await Recover();
   }
   int recoveries;
-  async Task Recover(bool simulated=false,Func<bool> restored=null){
+  async Task Recover(bool simulated=false,Func<bool> restored=null,WarmRoute ready=null){
    if(!CanRecover()||testingDeck&&!simulated)return;
    recoveries++;double resume=pos;
    try{
-    await Start(false,false,true,restored);
+    await Start(false,false,true,restored,ready);
     if(!closed&&!live&&resume>4&&resume<length-3)Send("seek",resume,"absolute");
    }catch(OperationCanceledException){
     if(closed)return;
@@ -383,6 +414,40 @@ partial class TV {
     recoveries--;
     clock.Text=live?"LIVE":Stamp(pos)+"  /  "+Stamp(length);
    }catch(Exception ex){if(!closed){clock.Text="播放中断";tv.status.Text=win.Title=ex.Message;}}
+  }
+  public async Task VerifyWarmStall(string alternate){
+   if(!testingDeck||live||pos<20||paused||changing)throw new Exception("多线测试起点不正确");
+   var sample=new ProgressWatch();
+   var first=queue[current];bool due;
+   try{
+    for(int pass=0;pass<2;pass++){
+     for(int n=0;n<=14;n++){
+      SampleStandby(sample,n*1000,25,out due);
+      if(due||(sample.Pending!=null)!=(n==14))throw new Exception("预检时机错误 "+n);
+     }
+     if(pass==0){
+      var token=sample.Probe.Token;
+      SampleStandby(sample,15000,26,out due);
+      if(!token.IsCancellationRequested||sample.Standby!=null||due)throw new Exception("进度恢复后未取消预检");
+     }
+    }
+    await sample.Pending;
+    WarmRoute ready=null;
+    for(int n=15;n<=22;n++){
+     ready=SampleStandby(sample,n*1000,25,out due);
+     if(due!=(n==22))throw new Exception("停滞切换时机错误");
+    }
+    if(ready==null||Origin(ready.Selected)!=alternate||!MatchEpisode(first,ready.Selected))
+     throw new Exception("停滞预检未找到同集");
+    double before=pos;
+    await Recover(true,null,ready);
+    if(queue[current]!=ready.Selected||queue.Length<2)throw new Exception("未使用预检线路和分集");
+    await WaitFor(()=>pos>=before-2&&pos<before+6,15000,"预检换源续播");
+    double resumed=pos;
+    await WaitFor(()=>pos>resumed+.7,6000,"预检换源后出画");
+    AssertEmbedded();
+    Log("PASS 模拟停滞 14 秒预检、恢复取消、22 秒切换，实播 "+Origin(first)+" -> "+Actual+" "+Stamp(before)+" -> "+Stamp(pos));
+   }finally{sample.Reset();}
   }
   public async Task VerifyStall(){
    if(!testingDeck||live||pos<20||paused||changing)throw new Exception("测试起点不正确");
@@ -414,7 +479,7 @@ partial class TV {
     if(!closed){clock.Text="加载失败";tv.status.Text=win.Title=ex.Message;}
    }
   }
-  public async Task Start(bool test,bool verifySwitch=false,bool recovering=false,Func<bool> restored=null){
+  public async Task Start(bool test,bool verifySwitch=false,bool recovering=false,Func<bool> restored=null,WarmRoute prepared=null){
    if(closed||changing)return;
    changing=true;
    try{
@@ -422,7 +487,7 @@ partial class TV {
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
-    var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&ProbeHls(initial)?new WarmRoute():null;
+    var standby=recovering?prepared:tv.autoSwitch&&(!test||verifySwitch)&&ProbeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
      var previousGimy=recovering&&e==initial&&Gimy(e.Site)?lastGimy:null;
