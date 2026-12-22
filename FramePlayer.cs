@@ -202,13 +202,18 @@ partial class TV {
   return ep.Room==BiliLive?referer=="https://live.bilibili.com/"+ep.Id&&uri.IdnHost.EndsWith(".bilivideo.com",StringComparison.OrdinalIgnoreCase):
    referer==BallRoot+"/live/"+ep.Id+"/play"&&ballHosts.Contains(uri.IdnHost);
  }
+ static string FrameRetryKey(string url){
+  var uri=new Uri(url);
+  // A single expired sports manifest says nothing about other events on the CDN.
+  return LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"?uri.IdnHost+uri.AbsolutePath:uri.IdnHost;
+ }
  static bool FramesReady(string url){
   DateTime retry;
-  return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;
+  return !frameRetry.TryGetValue(FrameRetryKey(url),out retry)||retry<=DateTime.UtcNow;
  }
  static void DelayFrames(string url){
   if(frameRetry.Count>=128)frameRetry.Clear();
-  frameRetry[new Uri(url).IdnHost]=DateTime.UtcNow.AddMinutes(5);
+  frameRetry[FrameRetryKey(url)]=DateTime.UtcNow.AddMinutes(5);
  }
  // WinRT owns the audio clock. Keep at most one GPU readback outstanding.
  sealed class FramePlayer:IPlayerEngine {

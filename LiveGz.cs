@@ -1,0 +1,125 @@
+using System;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+partial class TV {
+ static readonly string[] gzTabs={"足球","篮球","热门赛事"};
+ static bool GzSite(D site){
+  return Read(site,"type")=="3"&&Read(site,"key")=="吃瓜"&&Read(site,"api")=="csp_LiveGzGuard";
+ }
+ static async Task<D> GzRequest(string key,Func<bool> cancelled){
+#if LIVEGZ
+  if(!Regex.IsMatch(key,@"\A(?:1-hot|[12]-(?:0|[1-9]\d{5,11}))\z"))throw new IOException("吃瓜赛事编号无效");
+  var folder=Path.Combine(root,"plugins");
+  var info=new ProcessStartInfo(Path.Combine(folder,"node.exe"),"LiveGz.cjs "+key){
+   WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
+   StandardOutputEncoding=Encoding.UTF8,RedirectStandardError=true};
+  info.EnvironmentVariables.Remove("NODE_OPTIONS");
+  info.EnvironmentVariables.Remove("NODE_PATH");
+  using(var worker=Process.Start(info)){
+   try{
+    worker.BeginErrorReadLine();
+    var read=worker.StandardOutput.ReadToEndAsync();
+    var timer=Stopwatch.StartNew();
+    while(!worker.HasExited){
+     if(cancelled())throw new OperationCanceledException();
+     if(timer.ElapsedMilliseconds>18000)throw new IOException("吃瓜响应超时");
+     await Task.Delay(80);
+    }
+    if(cancelled())throw new OperationCanceledException();
+    var result=await read;
+    if(worker.ExitCode!=0||result.Length>65536||result.Length==0)throw new IOException("吃瓜未返回有效数据");
+    return Json(result);
+   }finally{
+    try{if(!worker.HasExited)worker.Kill();}catch(InvalidOperationException){}
+   }
+  }
+#else
+  await Task.Yield();
+  throw new IOException("当前版本未包含吃瓜适配器");
+#endif
+ }
+ async Task<List<Entry>> GzPage(int group){
+  int request=version;
+  var result=await GzRequest(new[]{"1-0","2-0","1-hot"}[group],()=>request!=version);
+  var now=DateTime.UtcNow;
+  var rows=new List<Entry>();
+  var seen=new HashSet<string>();
+  foreach(var item in Items(result,"list")){
+   var id=Read(item,"id");
+   long seconds;
+   if(!Regex.IsMatch(id,@"\A[12]-[1-9]\d{5,11}\z")||!long.TryParse(Read(item,"time"),out seconds)||
+      seconds<1||seconds>4102444800||!seen.Add(id))continue;
+   var start=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(seconds);
+   if(start<now.AddMinutes(-150)||start>now.AddHours(48))continue;
+   var sport=id[0]=='1'?"足球":"篮球";
+   var league=RoomText(Read(item,"league"));
+   var title=sport+" · "+(league==""?"赛事":league);
+   var number="场次 "+id.Substring(2);
+   var time=start.AddHours(8).ToString("MM-dd HH:mm");
+   rows.Add(new Entry{Room=LiveGzLabel,Id=id,Label="LIVE",MatchStart=start,Upcoming=start>now,Number=time,
+    Title=title+"   "+number,HomeTeam=title,AwayTeam=number,ChannelGroup="吃瓜",Detail=time+"   "+title+"   "+number});
+  }
+  return rows.OrderBy(x=>x.Upcoming).ThenBy(x=>Math.Abs((x.MatchStart-now).TotalSeconds)).ToList();
+ }
+ static async Task<string> GzSignal(string id,Func<bool> cancelled){
+  var url=Read(await GzRequest(id,cancelled),"url");
+  return LiveGzId(url)==id?url:null;
+ }
+ async Task CheckGzPage(bool playback=false){
+  ChangeTab(false);
+  nav.SelectedItem=sources.Single(x=>x.Room==LiveGzLabel);
+  int count=0;
+  for(int i=0;i<3;i++){
+   if(i>0){section.RoomGroup=i;ShowList(1);}
+   for(int j=0;j<210&&loading;j++)await Task.Delay(100);
+   if(loading||list.Any(e=>e.Room!=LiveGzLabel||e.Url!=null)||rows.Items.Count!=list.Count||
+      status.Text.StartsWith("列表加载失败"))throw new IOException("吃瓜列表加载异常 "+status.Text);
+   count+=list.Count;
+   Log("吃瓜 "+gzTabs[i]+" "+list.Count+" 场，其中已开赛 "+list.Count(e=>!e.Upcoming));
+   if(liveQueue.Any(e=>e.Upcoming)||liveQueue.Count!=list.Count(e=>!e.Upcoming))throw new IOException("吃瓜播放队列不符");
+   var future=list.FirstOrDefault(e=>e.MatchStart>DateTime.UtcNow.AddMinutes(1));
+   if(future!=null){
+    Play(future);
+    if(activeDeck!=null||!status.Text.Contains("预计"))throw new IOException("待开赛误播放");
+   }
+   if(i==2)continue;
+   if(playback){
+    var live=list.Where(e=>!e.Upcoming).OrderByDescending(e=>e.HomeTeam.EndsWith("· NBA")).ThenByDescending(e=>e.HomeTeam.EndsWith("· NCAA")).FirstOrDefault();
+    if(live==null)continue;
+    try{
+     var deck=new Deck(this,live,true);
+     try{
+      await deck.Start(true);
+      Log("PASS 吃瓜赛事入口主窗口出画，实际来源 "+deck.Actual);
+     }finally{deck.Close();}
+     return;
+    }catch(Exception ex){
+     Log(gzTabs[i]+" 实播未通过 "+ex.GetType().Name);
+     if(activeDeck!=null)throw new IOException("播放失败未恢复列表");
+    }
+    continue;
+   }
+   foreach(var entry in list.Where(e=>!e.Upcoming).Take(3)){
+    string link=await GzSignal(entry.Id,()=>false);
+    if(link==null)continue;
+    Log("PASS 吃瓜原插件返回同项目、同编号的直播地址");
+    try{
+     var manifest=await Get(link,desktop);
+     if(HlsManifest(manifest))await Watch(entry,true);
+     else Log("吃瓜原站未返回 HLS 清单");
+    }catch(Exception ex){Log("吃瓜原站试播失败 "+ex.GetType().Name);}
+    break;
+   }
+  }
+  if(playback)throw new IOException("未验证到可播的吃瓜赛事");
+  if(count==0)throw new IOException("暂无可核对的吃瓜赛事");
+  Log("PASS 吃瓜原插件赛程已加载到主窗口，信号结果单列");
+ }
+}

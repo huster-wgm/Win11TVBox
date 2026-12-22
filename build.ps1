@@ -1,11 +1,14 @@
-param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv, [switch]$Portable)
+param([switch]$LiveGz,[switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv, [switch]$Portable)
 if ($SystemMedia -and $WithMpv) { throw 'SystemMedia cannot be combined with WithMpv.' }
 if ($Diagnostics -and $NoPlugins) { throw 'Diagnostics requires the optional plugin tools.' }
 $SystemMedia = !$WithMpv
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$dest = if ($env:WINTVBOX_TEST) {
+$dest = if ($LiveGz) {
+    if ($NoPlugins -or $WithMpv -or $Portable) { throw 'LiveGz is a separate local test build.' }
+    "out/livegz"
+} elseif ($env:WINTVBOX_TEST) {
     if ($SystemMedia) {"out/test-system"} else {"out/test"}
 } elseif ($NoPlugins) {
     if ($SystemMedia) {"out/standalone-system"} else {"out/standalone"}
@@ -18,13 +21,23 @@ if ($SystemMedia) {
 } else {
     Copy-Item deps\libmpv-2.dll -Destination $dest -Force
 }
+if ($LiveGz) {
+    $backend = "/define:SYSTEM_MEDIA,LIVEGZ"
+    New-Item -ItemType Directory -Path "$dest/plugins" -Force | Out-Null
+    foreach ($row in Get-Content plugins.sha256) {
+        $hash,$file=$row.Split(' ')
+        if ((Get-FileHash -LiteralPath "deps/plugins/$file" -Algorithm SHA256).Hash -ne $hash) { throw "Invalid plugin dependency $file" }
+        Copy-Item -LiteralPath "deps/plugins/$file" -Destination "$dest/plugins" -Force
+    }
+    Copy-Item PluginHost.cjs,LiveGz.cjs -Destination "$dest/plugins" -Force
+}
 if ($Diagnostics) {
     New-Item -ItemType Directory -Path "out/diagnostics/plugins" -Force | Out-Null
     Copy-Item PluginCheck.cjs -Destination out/diagnostics -Force
     Copy-Item deps/plugins/*,PluginHost.cjs -Destination out/diagnostics/plugins -Force
 }
 $mediaRefs = "/lib:$env:windir\System32\WinMetadata","/r:System.Runtime.WindowsRuntime.dll,System.Runtime.dll,System.Runtime.InteropServices.WindowsRuntime.dll,Windows.Media.winmd,Windows.Foundation.winmd,Windows.Graphics.winmd,Windows.Storage.winmd,Windows.Networking.winmd,Windows.Web.winmd,Windows.System.winmd"
-& "$framework\csc.exe" /nologo @mediaRefs $backend /target:winexe /win32icon:WinTVBox.ico /resource:WinTVBox.ico,WinTVBox.ico /optimize+ /platform:x64 /codepage:65001 /lib:"$framework\WPF" /resource:Player.xaml,Player.xaml /lib:deps /r:System.Xml.Linq.dll,WindowsFormsIntegration.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Net.Http.dll,System.Web.dll,System.Web.Extensions.dll,Microsoft.CSharp.dll /resource:Settings.xaml,Settings.xaml /resource:Main.xaml,Main.xaml /out:"$dest\WinTVBox.exe" Rabbit.cs ShortDrama.cs FeedLines.cs Clips.cs Ball.cs PianDi.cs Wencai.cs Gimy.cs Gz360.cs SportsReplay.cs SearchScope.cs FeedCategories.cs ChannelSearch.cs CommentImport.cs Danmaku.cs BiliTopics.cs Library.cs Jianpian.cs Wasu.cs Music.cs Cantonese.cs Drive.cs DriveSearch.cs TitleIndex.cs Lessons.cs Discovery.cs Listen.cs WebVod.cs Rooms.cs AllLive.cs PhoneReceiver.cs SixV.cs PanSou.cs PlaybackHeaders.cs LocalVideo.cs MacShares.cs ManualShares.cs SeedHub.cs SharePreview.cs Shares.cs MediaEngine.cs FramePlayer.cs Mp4Stream.cs Subscriptions.cs T4Playback.cs DeclaredFeeds.cs Supplements.cs ConfigMirrors.cs Settings.cs CatalogCache.cs NativeVod.cs Nuomi.cs NuomiIndex.cs Aggregate.cs App.cs Vod.cs Libvio.cs Player.cs Catalog.cs
+& "$framework\csc.exe" /nologo @mediaRefs $backend /target:winexe /win32icon:WinTVBox.ico /resource:WinTVBox.ico,WinTVBox.ico /optimize+ /platform:x64 /codepage:65001 /lib:"$framework\WPF" /resource:Player.xaml,Player.xaml /lib:deps /r:System.Xml.Linq.dll,WindowsFormsIntegration.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Net.Http.dll,System.Web.dll,System.Web.Extensions.dll,Microsoft.CSharp.dll /resource:Settings.xaml,Settings.xaml /resource:Main.xaml,Main.xaml /out:"$dest\WinTVBox.exe" Rabbit.cs ShortDrama.cs FeedLines.cs Clips.cs LiveGz.cs Ball.cs PianDi.cs Wencai.cs Gimy.cs Gz360.cs SportsReplay.cs SearchScope.cs FeedCategories.cs ChannelSearch.cs CommentImport.cs Danmaku.cs BiliTopics.cs Library.cs Jianpian.cs Wasu.cs Music.cs Cantonese.cs Drive.cs DriveSearch.cs TitleIndex.cs Lessons.cs Discovery.cs Listen.cs WebVod.cs Rooms.cs AllLive.cs PhoneReceiver.cs SixV.cs PanSou.cs PlaybackHeaders.cs LocalVideo.cs MacShares.cs ManualShares.cs SeedHub.cs SharePreview.cs Shares.cs MediaEngine.cs FramePlayer.cs Mp4Stream.cs Subscriptions.cs T4Playback.cs DeclaredFeeds.cs Supplements.cs ConfigMirrors.cs Settings.cs CatalogCache.cs NativeVod.cs Nuomi.cs NuomiIndex.cs Aggregate.cs App.cs Vod.cs Libvio.cs Player.cs Catalog.cs
 if ($LASTEXITCODE) {exit $LASTEXITCODE}
 if ($Portable) {
     $files = @("WinTVBox.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.Wpf.dll", "WebView2Loader.dll")

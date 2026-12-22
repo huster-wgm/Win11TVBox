@@ -105,6 +105,7 @@ partial class TV {
   return Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(value,"<[^>]*>","")),@"\s+"," ").Trim();
  }
  async Task<List<Entry>> RoomPage(Source src,int page){
+  if(src.Room==LiveGzLabel)return await GzPage(src.RoomGroup);
   if(src.Room==BallLabel)return await BallPage(src.RoomGroup);
   if(src.Room==AllLive)return await PlatformPage(src,page);
   int request=version;bool more;
@@ -218,7 +219,7 @@ partial class TV {
  }
  bool InRooms{get{return IsLive&&section!=null&&section.Room!=null;}}
  void RoomTabs(StackPanel strip){
-  var tabs=section.Room==BallLabel?ballTabs:section.Room==AllLive?platforms:section.Room==Huya?huGroups:dyGroups;
+  var tabs=section.Room==LiveGzLabel?gzTabs:section.Room==BallLabel?ballTabs:section.Room==AllLive?platforms:section.Room==Huya?huGroups:dyGroups;
   int current=section.RoomGroup;
   Action<int> select=n=>{
    section.RoomGroup=n;section.RoomQuery=null;ShowList(1);

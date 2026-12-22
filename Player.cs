@@ -339,7 +339,7 @@ partial class TV {
      }
     },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
     if(closed)return;
-    Actual=Origin(active);
+    Actual=active.Room==LiveGzLabel&&lastRoomStream!=active.Url?BallLabel+" · 吃瓜同场":Origin(active);
     if(active!=initial){
      if(test)Log("从首次尝试到换源就绪（含查找） "+switching.ElapsedMilliseconds+"ms");
      if(active.DirectRoutes!=null)queue=active.DirectParts;
@@ -373,7 +373,16 @@ partial class TV {
    Get<TextBlock>("trackTitle").Text=room.Title;
    Get<TextBlock>("trackInfo").Text=room.Detail;
    if(room.Room==LiveGzLabel){
-    if(!recovering||!tv.autoSwitch||lastRoomStream!=room.Url){
+    bool plugin=room.MatchStart!=default(DateTime);
+    if(plugin){
+     clock.Text="正在获取吃瓜信号…";
+     room.Url=null;
+     try{room.Url=await GzSignal(room.Id,()=>closed);}
+     catch(Exception){if(closed||!tv.autoSwitch)throw;}
+     if(closed)throw new OperationCanceledException();
+     if(room.Url==null&&!tv.autoSwitch)throw new System.IO.IOException("吃瓜暂未提供本场信号");
+    }
+    if(room.Url!=null&&(!recovering||!tv.autoSwitch||lastRoomStream!=room.Url)){
      try{await LoadTrack(room,room.Url);lastRoomStream=room.Url;return;}
      catch(Exception){if(closed||!tv.autoSwitch)throw;}
      generation++;Stop();
@@ -389,7 +398,9 @@ partial class TV {
      }
     }
     if(match==null)throw new System.IO.IOException("吃瓜线路不可用，未找到编号和项目一致的公开备线");
+    if(testingDeck)Log("吃瓜同场核对成功 "+match.Item1.ChannelGroup+"，公开信号 "+match.Item2.Count+" 条");
     await PlayPlatform(match.Item1,recovering,match.Item2);
+    if(!closed)Get<TextBlock>("sourceName").Text=BallLabel+" · 吃瓜同场";
     return;
    }
    if(room.RelayUrl!=null){

@@ -1,0 +1,45 @@
+'use strict';
+// One request per invocation. Only the bundled, pinned adapter can supply a schedule.
+const {open}=require('./PluginHost.cjs');
+const deadline=setTimeout(()=>process.exit(2),16000);
+async function read(key){
+ const match=/^([12])-([1-9]\d{5,11})$/.exec(key);
+ if(!match&&!['1-hot','1-0','2-0'].includes(key))throw Error();
+ const host=await open('livegz','');
+ try{
+  if(!match){
+   const result=await host.call('category',key,1,false,{});
+   if(!Array.isArray(result.list))throw Error();
+   const list=[];
+   for(const row of result.list.slice(0,100)){
+    const id=/^([12])###([1-9]\d{5,11})$/.exec(row.vod_id);
+    if(!id||key!=='1-hot'&&id[1]!==key[0])continue;
+    const league=/^\[([^\[\]\x00-\x1f]{1,32})\]/.exec(String(row.vod_name));
+    list.push({id:id[1]+'-'+id[2],league:league?.[1]||'',time:Number(row.vod_remarks)});
+   }
+   return {list};
+  }
+  const detail=(await host.call('detail',match[1]+'###'+match[2])).list?.[0];
+  const flags=String(detail?.vod_play_from||'').split('$$$');
+  const groups=String(detail?.vod_play_url||'').split('$$$');
+  let tries=0;
+  for(const [i,group] of groups.entries()){
+   for(const line of group.split('#')){
+    const pos=line.indexOf('$');
+    if(pos<0||!line.slice(pos+1))continue;
+    if(++tries>4)return {};
+    try{
+     const p=await host.call('play',flags[i]||'',line.slice(pos+1),[]);
+     const u=new URL(p.url);
+     if(Number(p.parse||0)===0&&Number(p.jx||0)===0&&!u.username&&!u.password&&!u.hash&&
+        u.origin==='https://pullgz721.qmuiw.com'&&u.pathname==='/live/sd-'+key&&u.href.length<=4096)
+      return {url:u.href};
+    }catch{}
+   }
+  }
+  return {};
+ }finally{host.close();}
+}
+read(process.argv[2]).then(result=>{
+ process.stdout.write(JSON.stringify(result),()=>{clearTimeout(deadline);process.exit(0);});
+}).catch(()=>process.exit(1));

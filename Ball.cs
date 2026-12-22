@@ -191,6 +191,8 @@ partial class TV {
   const string input="https://pullgz721.qmuiw.com/live/sd-2-3951446?auth_key=sample";
   const string marker="https://hello.ooo0ooo.top/live/3951446.m3u8";
   const string prefix="http://play.88player.top/m3u8.html?url=";
+  if(FrameRetryKey(input)==FrameRetryKey(input.Replace("3951446","3951447"))||
+     FrameRetryKey(input)!=FrameRetryKey(input.Replace("sample","refreshed")))throw new IOException("赛事解码冷却范围错误");
   var room=AddressEntry(input,true);
   var play=new D{{"parse",0},{"url",input},{"header",new D{{"Referer","https://example.org/"}}}};
   var json=new System.Web.Script.Serialization.JavaScriptSerializer();
