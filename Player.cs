@@ -315,7 +315,7 @@ partial class TV {
     if(!recovering)recoveries=0;
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
-    var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&NativeHls(initial)?new WarmRoute():null;
+    var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&ProbeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
      if(recovering&&e==initial&&e.Room==null&&!t4)throw new Exception("当前线路已中断");

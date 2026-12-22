@@ -128,7 +128,23 @@ partial class TV {
     if(choice==film.Versions[0])await Watch(ep,true);
     else{
      var start=(await ReadFilm(film.Versions[0])).First(x=>EpisodeKey(x.Title)==EpisodeKey("2"));
+     var listSize=list.Count;
      list=new List<Entry>{start};
+     var standby=new WarmRoute();
+     var timer=System.Diagnostics.Stopwatch.StartNew();
+     Log("预检同集 "+ProbeHls(start)+" / "+ProbeHls(ep)+" 已匹配 "+KnownNativeFilm(choice)+" 可用并发 "+manifestSlots.CurrentCount);
+     using(var deadline=new CancellationTokenSource(4000))
+      await PrimeRoute(start,list.ToArray(),standby,deadline.Token,async (entry,token)=>{
+       byte[] data;
+       try{data=await ReadManifest(entry,token);}
+       catch(Exception ex){Log("清单失败 "+entry.Site.Name+" "+ex.GetType().Name+" "+timer.ElapsedMilliseconds+"ms");throw;}
+       Log("预检响应 "+entry.Site.Name+" "+data.Length+" 字节 "+HlsManifest(data));
+       return data;
+      });
+     if(!ProbeHls(start)||standby.Selected==null||standby.Selected.Site!=ep.Site||
+        standby.Selected.PlayId!=ep.PlayId||standby.Pool.Length!=listSize||!MatchEpisode(start,standby.Selected))
+      throw new IOException("未取得标准片库同集备用清单 "+timer.ElapsedMilliseconds+"ms");
+     Log("PASS 标准片库 "+start.Site.Name+" -> "+choice.Site.Name+" 同集预检 "+timer.ElapsedMilliseconds+"ms 完整队列 "+standby.Pool.Length);
      var deck=new Deck(this,start,true);
      try{
       await deck.Start(true,true,true);

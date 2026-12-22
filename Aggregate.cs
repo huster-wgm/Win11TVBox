@@ -302,7 +302,7 @@ partial class TV {
   if(original.ShortForm||ShortDrama(original.Site)||Gz(original.Site)&&String.IsNullOrEmpty(original.Year))yield break;
   var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
    Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))
-  }).OrderByDescending(x=>x.Known!=null).ToArray();
+  }).OrderByDescending(x=>x.Known!=null).ThenByDescending(x=>x.Known!=null&&KnownNativeFilm(x.Known)).ToArray();
   foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop);
  }
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
@@ -351,25 +351,55 @@ partial class TV {
   return ep.Site!=null&&ep.Site.Api==null&&!ep.ShortForm&&ep.Label!="LIVE"&&
    (ep.Site.Key=="光影"||ep.Site.Key=="热播"||ep.Site.Key=="奶酪"||ep.Site.Key=="韩迷"||ep.Site.Key=="糯米"||Jianpian(ep.Site))&&Hls(ep.PlayId);
  }
+ static bool StandardFeed(Catalog site){
+  return site!=null&&site.Api!=null&&(site.Format=="0"||site.Format=="1");
+ }
+ static string FeedHls(Entry ep,PlaybackHeaders headers){
+  if(!StandardFeed(ep.Site)||ep.PlayId==null||!FeedMedia(ep.PlayId))return null;
+  headers.Agent=ep.UA;headers.Referer=ep.Referer;
+  string url=FeedStream(ep,headers);
+  return Hls(url)?url:null;
+ }
+ static bool ProbeHls(Entry ep){
+  if(NativeHls(ep))return true;
+  if(ep.ShortForm||ep.Label=="LIVE"||ShortDrama(ep.Site)||!StandardFeed(ep.Site))return false;
+  var url=FeedHls(ep,new PlaybackHeaders());
+  return url!=null&&ExtraEndpoint(url);
+ }
+ // A feed may specify its own HTTP headers. Never send those on to a redirect.
+ static readonly System.Net.Http.HttpClient feedProbe=new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler{
+  AllowAutoRedirect=false,UseProxy=false,UseCookies=false,AutomaticDecompression=System.Net.DecompressionMethods.GZip|System.Net.DecompressionMethods.Deflate
+ }){MaxResponseContentBufferSize=1024*1024};
+ static async Task<byte[]> ReadManifest(Entry ep,CancellationToken stop){
+  if(NativeHls(ep))return await Get(ep.PlayId,ep.UA??mobile,stop,ep.Referer);
+  var headers=new PlaybackHeaders();
+  var path=FeedHls(ep,headers);
+  if(path==null||!ExtraEndpoint(path))return new byte[0];
+  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,path)){
+   if(!req.Headers.UserAgent.TryParseAdd(headers.Agent??mobile))return new byte[0];
+   if(headers.Referer!=null)req.Headers.Referrer=new Uri(headers.Referer);
+   using(var response=await feedProbe.SendAsync(req,stop)){
+    if(!response.IsSuccessStatusCode)return new byte[0];
+    return await response.Content.ReadAsByteArrayAsync();
+   }
+  }
+ }
  // Different catalogues can publish the very same stream. Keep query and request headers distinct.
  static string HlsKey(string url,string agent,string referer){
   return "hls\n"+new Uri(url).AbsoluteUri+"\n"+agent+"\n"+referer;
  }
  static string PlaybackKey(Entry ep){
   if(NativeHls(ep))return HlsKey(ep.PlayId,ep.UA,ep.Referer);
-  if(ep.Site!=null&&ep.Site.Api!=null&&(ep.Site.Format=="0"||ep.Site.Format=="1")&&
-     ep.PlayId!=null&&FeedMedia(ep.PlayId)){
-   var headers=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
-   var path=FeedStream(ep,headers);
-   if(Hls(path))return HlsKey(path,headers.Agent,headers.Referer);
-  }
+  var headers=new PlaybackHeaders();
+  var path=FeedHls(ep,headers);
+  if(path!=null)return HlsKey(path,headers.Agent,headers.Referer);
   return Origin(ep)+"|"+ep.Label+"|"+(ep.PlayId??ep.LibPath??ep.Url)+(ep.Label=="LIVE"?"\n"+ep.UA+"\n"+ep.Referer:"");
  }
  // One budget across all catalogues, including multi-line results for a single title.
  static readonly SemaphoreSlim manifestSlots=new SemaphoreSlim(4,4);
  static async Task<Entry> FindManifest(Entry first,Entry[] pool,HashSet<string> seen,
     Func<Entry,CancellationToken,Task<byte[]>> fetch,CancellationToken stop,Func<bool> cancel){
-  var candidates=pool.Where(x=>NativeHls(x)&&MatchEpisode(first,x)).GroupBy(PlaybackKey)
+  var candidates=pool.Where(x=>MatchEpisode(first,x)&&ProbeHls(x)).GroupBy(PlaybackKey)
    .Select(g=>g.First()).Take(16).ToArray();
   Entry selected=null;
   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
@@ -394,6 +424,7 @@ partial class TV {
   return selected;
  }
  static bool KnownNativeFilm(Entry film){
+  if(StandardFeed(film.Site))return !ShortDrama(film.Site)&&!String.IsNullOrWhiteSpace(film.FilmId)&&ExtraEndpoint(film.Site.Api);
   if(film.Site==null||film.Site.Api!=null)return false;
   return Jianpian(film.Site)||film.Site.Key=="糯米"?
    Regex.IsMatch(film.FilmId??"",@"\A[1-9][0-9]{0,11}\z"):
@@ -405,14 +436,22 @@ partial class TV {
   var deferred=new List<WarmRoute>();
   var checkedUrls=attempted==null?new HashSet<string>():new HashSet<string>(attempted);
   WarmRoute winner=null;
-  var checks=jobs.Select(job=>new Func<CancellationToken,Task<WarmRoute>>(async stop=>{
+  var plans=jobs.ToArray();
+  var elapsed=System.Diagnostics.Stopwatch.StartNew();
+  var checks=plans.Select(job=>new Func<CancellationToken,Task<WarmRoute>>(async stop=>{
    var rows=await job(stop);
    if(rows==null)return null;
    stop.ThrowIfCancellationRequested();
    var pool=rows.ToArray();
    var candidate=rows.FirstOrDefault(x=>MatchEpisode(first,x));
    if(candidate==null)return null;
-   var pick=NativeHls(candidate)?await FindManifest(first,pool,checkedUrls,fetch,stop,cancel):candidate;
+   bool hls=ProbeHls(candidate);
+   // A cached web episode can arrive synchronously. Give direct manifests a short head start.
+   if(!hls&&plans.Length>1&&(Pd(candidate.Site)||Gz(candidate.Site)||Wencai(candidate.Site)||IsWebVod(candidate.Site)||candidate.LibPath!=null)){
+    var delay=500-(int)elapsed.ElapsedMilliseconds;
+    if(delay>0)await Task.Delay(delay,stop);
+   }
+   var pick=hls?await FindManifest(first,pool,checkedUrls,fetch,stop,cancel):candidate;
    return new WarmRoute{Selected=pick,Pool=pool};
   }));
   await ProbeRoutes(checks,async route=>{
@@ -435,12 +474,12 @@ partial class TV {
   if(stop.IsCancellationRequested)return;
   var jobs=new List<Func<CancellationToken,Task<WarmRoute>>>();
   var seen=new HashSet<string>(StringComparer.Ordinal);
-  if(NativeHls(first))seen.Add(PlaybackKey(first));
+  if(ProbeHls(first))seen.Add(PlaybackKey(first));
   Func<Entry[],CancellationToken,Task<WarmRoute>> check=async (pool,token)=>{
    var pick=await FindManifest(first,pool,seen,fetch,token,()=>false);
    return pick==null?null:new WarmRoute{Selected=pick,Pool=pool};
   };
-  if(local.Any(x=>x!=first&&NativeHls(x)&&MatchEpisode(first,x)))
+  if(local.Any(x=>x!=first&&MatchEpisode(first,x)&&ProbeHls(x)))
    jobs.Add(token=>check(local,token));
   if(parent!=null&&versions!=null&&!String.IsNullOrEmpty(first.Year)){
    foreach(var src in Providers(first.Series,false).Where(x=>x.Site!=null&&x.Site!=first.Site)){
@@ -451,7 +490,8 @@ partial class TV {
      var rows=await Equivalent(src,first.Series,first.Year,()=>token.IsCancellationRequested,known,token);
      return rows==null?null:await check(rows.ToArray(),token);
     });
-    if(jobs.Count==4)break;
+    // Keep four requests active, filling freed slots until the shared deadline.
+    if(jobs.Count==16)break;
    }
   }
   await ProbeRoutes(jobs,rows=>{
@@ -481,7 +521,7 @@ partial class TV {
    var minimum=Task.Delay(4500,stop);
    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
     limit.CancelAfter(4000);
-    await PrimeRoute(ep,pool,ready,limit.Token,(x,t)=>Get(x.PlayId,x.UA??mobile,t,x.Referer));
+    await PrimeRoute(ep,pool,ready,limit.Token,ReadManifest);
    }
    if(ready.Selected!=null){await minimum;return;}
   }catch(Exception){}
@@ -548,8 +588,8 @@ partial class TV {
    if(alternate!=null)return alternate;
   }else{
    var nearby=local.Where(e=>e!=first&&MatchEpisode(first,e)).ToArray();
-   if(nearby.Length>4&&nearby.All(NativeHls)){
-    var pick=await FindManifest(first,nearby,new HashSet<string>(tried),(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),CancellationToken.None,cancel);
+   if(nearby.Length>4&&nearby.All(ProbeHls)){
+    var pick=await FindManifest(first,nearby,new HashSet<string>(tried),ReadManifest,CancellationToken.None,cancel);
     if(pick!=null&&await attempt(pick)){changeQueue(local);return pick;}
    }
    foreach(var alt in nearby.Take(4)){
@@ -557,7 +597,7 @@ partial class TV {
    }
    status.Text="正在并行查找同名分集…";
    var jobs=AlternativeJobs(first,first.Series,parent!=null?versions:null,cancel);
-   var winner=await ProbeEpisodes(first,jobs,(e,t)=>Get(e.PlayId,e.UA??mobile,t,e.Referer),attempt,cancel,tried);
+   var winner=await ProbeEpisodes(first,jobs,ReadManifest,attempt,cancel,tried);
    if(winner!=null){changeQueue(winner.Pool);return winner.Selected;}
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
@@ -870,6 +910,42 @@ partial class TV {
    },e=>{opens++;return Task.FromResult(true);},()=>false,new HashSet<string>{PlaybackKey(first)});
    if(winner==null||winner.Selected!=different||checks!=1||opens!=1)throw new Exception("同地址重复检查");
    Log("PASS 不同片库共享 HLS 地址只检查和打开一次，独立请求头仍可重试");
+   declared.Title=first.Title;declared.Year=first.Year;declared.Series=first.Series;
+   declared.Site.Referer="https://example.org/";
+   var header=new PlaybackHeaders();
+   if(!ProbeHls(declared)||FeedHls(declared,header)!=first.PlayId||header.Agent!="Second"||
+      header.Referer!=declared.Site.Referer)throw new Exception("订阅清单请求参数不一致");
+   declared.Site.Format="4";
+   if(ProbeHls(declared))throw new Exception("T4 不可直接检查");
+   declared.Site.Format="0";
+   var insecure=declared.CopyWebRow();insecure.PlayId="http://example.org/live.m3u8";
+   if(ProbeHls(insecure)||!ProbeHls(declared))throw new Exception("订阅清单范围错误");
+   var page=first.CopyWebRow();page.Site=new Catalog{Key=PdKey};
+   var routes=new[]{page,declared}.Select(x=>new Func<CancellationToken,Task<List<Entry>>>(t=>Task.FromResult(new List<Entry>{x})));
+   opens=checks=0;
+   winner=await ProbeEpisodes(first,routes,async (ep,t)=>{
+    checks++;await Task.Delay(40,t);
+    return System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:4,\n2.ts");
+   },e=>{opens++;return Task.FromResult(true);},()=>false);
+   if(winner==null||winner.Selected!=declared||opens!=1||checks!=1)throw new Exception("网页抢占了已就绪的订阅线路");
+   winner=await ProbeEpisodes(first,routes,(ep,t)=>Task.FromResult(new byte[0]),e=>Task.FromResult(true),()=>false);
+   if(winner==null||winner.Selected!=page)throw new Exception("订阅清单无效时未保留网页线路");
+   Log("PASS XML、JSON 订阅清单范围和请求头，直链优先，失败后保留官网");
+   var backups=Enumerable.Range(1,6).Select(n=>{
+    var feed=new Catalog{Key="fixture"+n,Name="样例"+n,Format="1",Api="https://example.org/api/"+n,Changeable=n!=5};
+    return new Entry{FilmId="1",Site=feed,Title=first.Series,Year=first.Year,NativeRow=new Dictionary<string,object>{
+     {"vod_id","1"},{"vod_name",first.Series},{"vod_year",first.Year},
+     {"vod_play_url","01$https://example.org/1.m3u8#02$https://example.org/"+n+"/2.m3u8"}}};
+   }).ToArray();
+   versions=backups;sources=backups.Select(x=>new Source{Site=x.Site,Name=x.Site.Name}).ToList();
+   ready=new WarmRoute();checks=0;
+   await PrimeRoute(first,new[]{first},ready,CancellationToken.None,(ep,t)=>{
+    checks++;
+    return Task.FromResult(System.Text.Encoding.UTF8.GetBytes(ep.Site==backups[5].Site?"#EXTM3U\n#EXTINF:3,\n2.ts":"invalid"));
+   });
+   if(checks!=5||ready.Selected==null||ready.Selected.Site!=backups[5].Site||ready.Pool.Length!=2)
+    throw new Exception("标准片库预检补位或换源权限错误");
+   Log("PASS 前四源清单无效，跳过禁用换源的第 5 个来源，第 6 个来源补位");
    Log("PASS 同集预检跳过错年、错集和网页，优先切到其他来源完整队列");
    Log("PASS 离线复用聚合条目，分集和播放失败均切到同名片，第 2 集及完整队列一致");
   }finally{sources=original;parent=oldParent;versions=oldVersions;autoSwitch=saved;}
