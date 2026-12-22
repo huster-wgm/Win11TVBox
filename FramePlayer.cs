@@ -75,6 +75,11 @@ partial class TV {
    await WaitFor(()=>paused,3000,"pause for seek");
    Send("seek",20,"absolute");
    await WaitFor(()=>Math.Abs(pos-20)<2,10000,"seek for resume guard");
+   native.SimulateMissedSeek();
+   await WaitFor(()=>Math.Abs(pos-20)>5,4000,"simulate missed seek");
+   await WaitFor(()=>Math.Abs(pos-20)<2&&native.SeekRetries==1,15000,"correct paused seek");
+   if(!paused)throw new IOException("校正进度时意外恢复播放");
+   Log("PASS 暂停定位偏离，单次校正后保持暂停");
    Send("set","pause",false);
    Send("set","pause",true);
    await Task.Delay(900);
@@ -283,6 +288,13 @@ partial class TV {
   int pending,width,height;
   bool copying,started,paused;
   bool soughtPaused;
+  readonly System.Diagnostics.Stopwatch seekWatch=new System.Diagnostics.Stopwatch();
+  double pausedTarget;
+  public int SeekRetries{get;private set;}
+  public void SimulateMissedSeek(){
+   player.PlaybackSession.Position=TimeSpan.FromSeconds(60);
+   SeekRetries=0;seekWatch.Restart();
+  }
   int resumeStep;
   readonly System.Diagnostics.Stopwatch resumeWatch=new System.Diagnostics.Stopwatch();
   double resumeAt;
@@ -382,14 +394,18 @@ partial class TV {
     if(Equals(cmd[2],"relative"))target+=session.Position.TotalSeconds;
     if(session.CanSeek){
      resumeWatch.Reset();
-     session.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,target)));
+     seekWatch.Reset();
+     pausedTarget=Math.Max(0,Math.Min(duration,target));
+     session.Position=TimeSpan.FromSeconds(pausedTarget);
      soughtPaused=paused;
+     if(paused&&!audio)seekWatch.Restart();
     }
     return;
    }
    var key=(string)cmd[1];
    bool toggle=action=="cycle";
    if(key=="pause"){
+    seekWatch.Reset();
     paused=toggle?!paused:Convert.ToBoolean(cmd[2]);
     resumeWatch.Reset();
     if(paused)player.Pause();
@@ -422,6 +438,18 @@ partial class TV {
    double length=session.NaturalDuration.TotalSeconds;
    if(duration!=length){value=duration=length;return "duration";}
    var pos=session.Position.TotalSeconds;
+   // A second seek during HLS buffering can settle on an earlier request.
+   // Correct at most once, only while the user is still paused.
+   if(seekWatch.IsRunning){
+    long elapsed=seekWatch.ElapsedMilliseconds;
+    if(!paused||elapsed>12000)seekWatch.Reset();
+    else if(elapsed>=2000&&session.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Paused&&
+     session.CanSeek&&Math.Abs(pos-pausedTarget)>5){
+     seekWatch.Reset();
+     session.Position=TimeSpan.FromSeconds(pausedTarget);
+     SeekRetries++;
+    }
+   }
    // Position may change before the paused seek has finished fetching HLS data.
    // Retry only an explicit resume while the session remains paused, with backoff.
    if(resumeWatch.IsRunning){

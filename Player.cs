@@ -890,14 +890,19 @@ partial class TV {
      int prior=native==null?0:native.Frames;
      double x=thumb/2+(track.ActualWidth-thumb)*seconds/length;
      SeekAt(track,new Point(x,track.ActualHeight/2));
-     await WaitFor(()=>Math.Abs(pos-seconds)<(length<15?.5:3)&&(native==null||audioOnly||native.Frames>prior),18000,"click seek");
+     var stable=new Stopwatch();
+     await WaitFor(()=>{
+      if(Math.Abs(pos-seconds)>=(length<15?.5:3)||native!=null&&!audioOnly&&native.Frames<=prior)stable.Reset();
+      else stable.Start();
+      return stable.ElapsedMilliseconds>=600;
+     },22000,"click seek");
      if(!paused||drag)throw new Exception("进度条定位改变了暂停或拖动状态");
      Log("PASS 进度条按坐标定位 "+pos+" 秒并保持暂停");
     }
     Toggle();await Task.Delay(250);if(win.WindowState!=WindowState.Maximized)throw new Exception("fullscreen failed");Toggle();
     var priorFrames=native==null?0:native.Frames;
     var before=pos;Send("set","pause",false);
-    await WaitFor(()=>!paused&&pos>before+1.2&&pos<before+10,18000,"resume");
+    await WaitFor(()=>!paused&&pos>before+1.2&&pos<target+10,18000,"resume");
     if(native!=null&&!audioOnly&&native.Frames<=priorFrames+1)throw new Exception("恢复后画面未更新");
     Log("PASS pause, seek, fullscreen, resume "+pos);
    }
