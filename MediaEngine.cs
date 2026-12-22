@@ -12,88 +12,8 @@ partial class TV {
   string ReadProperty(string name);
  }
  static bool HasMpv{get{
-#if WITH_MPV
   return System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"libmpv-2.dll"));
-#else
-  return false;
-#endif
  }}
- // MediaElement owns its rendering surface. All events run on the WPF dispatcher.
- sealed class SystemPlayer:IPlayerEngine {
-  readonly System.Windows.Controls.Grid host;
-  readonly System.Windows.Controls.MediaElement video;
-  bool ready,failed,ended,paused,disposed;
-  double last=-1,speed=1;
-  bool? lastPause,lastMute;
-  int width,height;
-  double duration;
-  readonly string selectedFile;
-  public SystemPlayer(System.Windows.Controls.Grid host,double volume,bool mute,string path){
-   selectedFile=path;
-   this.host=host;
-   video=new System.Windows.Controls.MediaElement{
-    LoadedBehavior=System.Windows.Controls.MediaState.Manual,UnloadedBehavior=System.Windows.Controls.MediaState.Close,
-    Stretch=System.Windows.Media.Stretch.Uniform,IsMuted=mute,Volume=volume/100.0,ScrubbingEnabled=true
-   };
-   video.MediaOpened+=(s,e)=>{if(!disposed){ready=true;video.SpeedRatio=speed;}};
-   video.MediaFailed+=(s,e)=>{failed=true;};
-   video.MediaEnded+=(s,e)=>{ended=true;};
-   host.Children.Add(video);
-  }
-  public void Send(params object[] cmd){
-   if(disposed)return;
-   var action=(string)cmd[0];
-   if(action=="loadfile"){
-    var file=new Uri((string)cmd[1],UriKind.Absolute);
-    if(!file.IsFile||!String.Equals(file.LocalPath,selectedFile,StringComparison.OrdinalIgnoreCase))
-     throw new InvalidOperationException("只能打开选中的视频文件");
-    Action open=()=>{
-     if(disposed)return;
-     try{video.Source=file;video.Play();}catch(Exception){failed=true;}
-    };
-    if(video.IsLoaded)open();else video.Loaded+=(s,e)=>open();
-    return;
-   }
-   if(action=="seek"){
-    if(!ready||duration<=0)return;
-    double t=Convert.ToDouble(cmd[1]);
-    if(Equals(cmd[2],"relative"))t+=video.Position.TotalSeconds;
-    video.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,t)));return;
-   }
-   var key=(string)cmd[1];
-   bool toggle=action=="cycle";
-   if(key=="pause"){
-    paused=toggle?!paused:Convert.ToBoolean(cmd[2]);
-    if(paused)video.Pause();else video.Play();
-   }else if(key=="mute")video.IsMuted=toggle?!video.IsMuted:Convert.ToBoolean(cmd[2]);
-   else if(key=="volume")video.Volume=Math.Max(0,Math.Min(1,Convert.ToDouble(cmd[2])/100));
-   else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(ready)video.SpeedRatio=speed;}
-  }
-  public string ReadProperty(string name){return "";}
-  public string Poll(out object value,double timeout=0){
-   value=null;
-   if(disposed)return null;
-   if(failed)return "error";
-   if(ended)return "eof";
-   if(!ready)return null;
-   if(lastPause!=paused){lastPause=paused;value=paused;return "pause";}
-   if(lastMute!=video.IsMuted){lastMute=video.IsMuted;value=video.IsMuted;return "mute";}
-   if(width!=video.NaturalVideoWidth){value=width=video.NaturalVideoWidth;return "width";}
-   if(height!=video.NaturalVideoHeight){value=height=video.NaturalVideoHeight;return "height";}
-   var length=video.NaturalDuration;
-   if(length.HasTimeSpan&&duration!=length.TimeSpan.TotalSeconds){
-    value=duration=length.TimeSpan.TotalSeconds;return "duration";
-   }
-   double pos=video.Position.TotalSeconds;
-   if(Math.Abs(last-pos)<.02)return null;
-   value=last=pos;return "time-pos";
-  }
-  public void Dispose(){
-   if(disposed)return;
-   disposed=true;video.Close();host.Children.Remove(video);
-  }
- }
-#if WITH_MPV
  // libmpv client.h, x64. The deck owns the handle on the dispatcher thread.
  sealed class MediaEngine : IPlayerEngine {
   const string dll="libmpv-2.dll";
@@ -113,18 +33,22 @@ partial class TV {
   [DllImport(dll)] static extern IntPtr mpv_error_string(int code);
   [DllImport(dll)] static extern IntPtr mpv_get_property_string(IntPtr ctx,string name);
   [DllImport(dll)] static extern void mpv_free(IntPtr value);
-  public string ReadProperty(string name){
-   if(handle==IntPtr.Zero)return "";
-   var p=mpv_get_property_string(handle,name);
+  static string Utf8(IntPtr p){
    if(p==IntPtr.Zero)return "";
-   try{
-    int n=0;while(n<16384&&Marshal.ReadByte(p,n)!=0)n++;
-    var bytes=new byte[n];Marshal.Copy(p,bytes,0,n);
-    return Encoding.UTF8.GetString(bytes);
-   }finally{mpv_free(p);}
+   int n=0;while(n<16384&&Marshal.ReadByte(p,n)!=0)n++;
+   if(n==0)return "";
+   var bytes=new byte[n];Marshal.Copy(p,bytes,0,n);
+   return Encoding.UTF8.GetString(bytes);
+  }
+  public string ReadProperty(string name){
+   var ctx=handle;
+   if(ctx==IntPtr.Zero)return "";
+   var p=mpv_get_property_string(ctx,name);
+   if(p==IntPtr.Zero)return "";
+   try{return Utf8(p);}finally{mpv_free(p);}
   }
   static void Check(int code,string action){
-   if(code<0)throw new InvalidOperationException(action+" · "+Marshal.PtrToStringAnsi(mpv_error_string(code)));
+   if(code<0)throw new InvalidOperationException(action+" · "+Utf8(mpv_error_string(code)));
   }
   IntPtr handle;
   static byte[] Bytes(object value){
@@ -166,6 +90,8 @@ partial class TV {
    }catch{Dispose();throw;}
   }
   public void Send(params object[] command){
+   var ctx=handle;
+   if(ctx==IntPtr.Zero)return;
    if(ranges!=null&&(string)command[0]=="loadfile")command[1]=LibMpvStream.Location;
    var args=new IntPtr[command.Length+1];
    try{
@@ -174,18 +100,20 @@ partial class TV {
      args[i]=Marshal.AllocHGlobal(data.Length);
      Marshal.Copy(data,0,args[i],data.Length);
     }
-    Check(mpv_command_async(handle,(string)command[0]=="loadfile"?1UL:(string)command[0]=="sub-add"?2UL:0UL,args),"播放指令");
+    Check(mpv_command_async(ctx,(string)command[0]=="loadfile"?1UL:(string)command[0]=="sub-add"?2UL:0UL,args),"播放指令");
    }finally{foreach(var p in args)if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);}
   }
   // Copy event data before the next wait. Never block the window's message pump.
   public string Poll(out object value,double timeout=0){
    value=null;
-   var e=Marshal.PtrToStructure<Event>(mpv_wait_event(handle,timeout));
+   var ctx=handle;
+   if(ctx==IntPtr.Zero)return null;
+   var e=Marshal.PtrToStructure<Event>(mpv_wait_event(ctx,timeout));
    switch(e.Kind){
     case 0:return null;
     case 1:throw new InvalidOperationException("播放内核已退出");
     case 2:
-     value=Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(e.Data,2*IntPtr.Size));
+     value=Utf8(Marshal.ReadIntPtr(e.Data,2*IntPtr.Size));
      if(startup!=null){
       string msg=value as string??"";
       foreach(var marker in new[]{"stream opened","Trying demuxers","Detected file format","first video frame"})
@@ -198,14 +126,14 @@ partial class TV {
     }break;
     case 17:if(startup!=null)startup("视频输出配置");break;
     case 21:if(startup!=null){
-     startup("播放启动");startup=null;mpv_request_log_messages(handle,"warn");
+     startup("播放启动");startup=null;mpv_request_log_messages(ctx,"warn");
     }break;
     case 5:if(e.Token==2)return e.Error<0?"comments-error":"comments-ready";if(e.Token==1)Check(e.Error,"打开媒体");break;
     case 7:
      int reason=Marshal.ReadInt32(e.Data);
      if(reason==4){
       int code=Marshal.ReadInt32(e.Data,4);
-      value=Marshal.PtrToStringAnsi(mpv_error_string(code));
+      value=Utf8(mpv_error_string(code));
       return "error";
      }
      if(reason==0)return "eof";
@@ -219,7 +147,7 @@ partial class TV {
       case Flag:value=Marshal.ReadInt32(prop.Data)!=0;break;
       default:return "";
      }
-     return Marshal.PtrToStringAnsi(prop.Name);
+     return Utf8(prop.Name);
    }
    return "";
   }
@@ -234,7 +162,6 @@ partial class TV {
    });
   }
  }
-#endif
  // Read status codes from the decoder without exposing request URLs or headers.
  static readonly System.Text.RegularExpressions.Regex mediaHttp=new System.Text.RegularExpressions.Regex(
   @"(?i)\bHTTP(?:/\d(?:\.\d)?)?\s+(?:error\s+)?([45][0-9]{2})\b|\b(403)\s+forbidden\b");
@@ -255,7 +182,6 @@ partial class TV {
    return ProbeStream(url,Read(input,"ua"),audio);
   }catch(Exception){return 4;}
  }
-#if WITH_MPV
  static int ProbeStream(string url,string ua,bool audio){
    using(var player=new MediaEngine(IntPtr.Zero,ua,null,0,true,audio)){
     player.Send("loadfile",url,"replace");
@@ -275,44 +201,6 @@ partial class TV {
     return status!=0?status:5;
    }
  }
-#else
- static int ProbeStream(string url,string ua,bool audio){
-  // FramePlayer dispatches decoded frames on the STA. No Window or Application is needed.
-  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
-  var dispatcher=System.Windows.Threading.Dispatcher.CurrentDispatcher;
-  var frame=new System.Windows.Threading.DispatcherFrame();
-  int result=4;
-  dispatcher.BeginInvoke(new Action(async ()=>{
-   try{result=await ProbeWindows(url,String.IsNullOrWhiteSpace(ua)?null:ua,audio);}
-   catch(Exception){result=4;}
-   finally{frame.Continue=false;}
-  }));
-  System.Windows.Threading.Dispatcher.PushFrame(frame);
-  return result;
- }
- static async Task<int> ProbeWindows(string url,string ua,bool audio){
-  var timer=Stopwatch.StartNew();
-  using(var player=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false,audio)){
-   try{
-    string path=new Uri(url).AbsolutePath.ToLowerInvariant();
-    if(path.EndsWith(".m3u8")||LiveGzId(url)!=null)await player.PrepareHls(url,ua,null,false,LiveGzId(url)!=null);
-    else if(path.EndsWith(".mp4")||path.EndsWith(".mp3"))
-     await player.PrepareStream(new MediaRangeStream(url,ua,null,path.EndsWith(".mp3")));
-    else if(ua!=null)return 3;
-    player.Send("loadfile",url,"replace");
-    while(timer.ElapsedMilliseconds<15000){
-     object value;
-     var key=player.Poll(out value);
-     if(key=="eof")return 3;
-     if(key=="time-pos"&&Convert.ToDouble(value)>.9&&(audio||player.Frames>=3))return 0;
-     await Task.Delay(40);
-    }
-    return 5;
-   }catch(TimeoutException){return 5;}
-   catch(Exception){return player.HttpError!=0?player.HttpError:3;}
-  }
- }
-#endif
  async Task<int> CheckPlayerResponse(string url){
   headerFixture=url;
   try{

@@ -14,13 +14,13 @@ using System.Xml.Linq;
 
 partial class TV {
  sealed class Comment {
-  public int At,Mode,Color,End,Lane,Width;
+  public int At,Mode,Color;
   public string Text;
  }
  static string AssTime(int t){
   return (t/360000)+":"+(t/6000%60).ToString("00")+":"+(t/100%60).ToString("00")+"."+(t%100).ToString("00");
  }
- static string BiliComments(byte[] bytes,CancellationToken token,List<Comment> overlay=null){
+ static string BiliComments(byte[] bytes,CancellationToken token){
   var settings=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=3000000};
   var rows=new List<Comment>();
   using(var xml=XmlReader.Create(new MemoryStream(bytes),settings)){
@@ -65,10 +65,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
    int width=36*row.Text.Length+16;
    int end=row.At+(moving?(1280+width)*100/215:400);
    lanes[lane]=moving?row.At+width*100/215+25:end;
-   if(overlay!=null){
-    row.Lane=lane;row.End=end;row.Width=width;
-    overlay.Add(row);count++;continue;
-   }
    string place=moving?@"\move(1280,"+(66+lane*42)+",-"+width+","+(66+lane*42)+")":
     row.Mode==4?@"\an2\pos(640,585)":@"\an8\pos(640,18)";
    int rgb=row.Color,bgr=(rgb&255)<<16|(rgb&65280)|(rgb>>16);
@@ -77,65 +73,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     .AppendLine(row.Text);
    count++;
   }
-  return count==0?null:overlay==null?output.ToString():"";
+  return count==0?null:output.ToString();
  }
  partial class Deck {
   Button comments;
-  string screenText="",screenVisible="no";
-  Viewbox localLayer;
-  List<Comment> localRows;
-  readonly Dictionary<Comment,TextBlock> localBlocks=new Dictionary<Comment,TextBlock>();
-  void SetLocalOverlay(List<Comment> rows){
-   localRows=rows;localBlocks.Clear();
-   if(localLayer!=null){
-    Get<Grid>("mediaHost").Children.Remove(localLayer);localLayer=null;
-   }
-   if(rows==null){screenText="";screenVisible="no";return;}
-   localLayer=new Viewbox{IsHitTestVisible=false,Child=new Canvas{Width=1280,Height=720,ClipToBounds=true}};
-   Get<Grid>("mediaHost").Children.Add(localLayer);
-   DrawLocalComments();
-  }
-  void DrawLocalComments(){
-   if(localLayer==null)return;
-   screenVisible=localLayer.Visibility==Visibility.Visible?"yes":"no";screenText="";
-   if(screenVisible=="no")return;
-   var canvas=(Canvas)localLayer.Child;
-   double now=pos*100;
-   foreach(var item in localBlocks.Keys.Where(x=>x.At>now||x.End<=now).ToArray()){
-    canvas.Children.Remove(localBlocks[item]);localBlocks.Remove(item);
-   }
-   int lo=0,hi=localRows.Count;
-   while(lo<hi){int m=(lo+hi)/2;if(localRows[m].At<now-1900)lo=m+1;else hi=m;}
-   for(int i=lo;i<localRows.Count&&localRows[i].At<=now;i++){
-    Comment row=localRows[i];
-    if(row.End<=now)continue;
-    TextBlock label;
-    bool moving=row.Mode<4;
-    if(!localBlocks.TryGetValue(row,out label)){
-     var rgb=System.Windows.Media.Color.FromRgb((byte)(row.Color>>16),(byte)(row.Color>>8),(byte)row.Color);
-     label=new TextBlock{Text=row.Text,FontSize=31,Foreground=new System.Windows.Media.SolidColorBrush(rgb),
-      Effect=new System.Windows.Media.Effects.DropShadowEffect{ShadowDepth=1,BlurRadius=3}};
-     if(!moving){label.Width=1280;label.TextAlignment=TextAlignment.Center;}
-     localBlocks.Add(row,label);canvas.Children.Add(label);
-     Canvas.SetTop(label,moving?66+row.Lane*42:row.Mode==4?549:18);
-    }
-    Canvas.SetLeft(label,moving?1280-(now-row.At)*(1280+row.Width)/(row.End-row.At):0);
-    if(testingDeck&&screenText=="")screenText=label.Text;
-   }
-  }
   string CommentProperty(string key){
-   if(systemVideo||engine is SystemPlayer||engine is FramePlayer)return key=="sub-text"?screenText:screenVisible;
    return engine.ReadProperty(key);
   }
-  void SetTrack(string ass,List<Comment> overlay,string name){
-   if(systemVideo)previewCommands.Add(new object[]{"overlay",overlay});
-   else if(engine is SystemPlayer||engine is FramePlayer)SetLocalOverlay(overlay);
-   else engine.Send("sub-add","memory://"+ass,"select",name,"zh");
+  void SetTrack(string ass,string name){
+   engine.Send("sub-add","memory://"+ass,"select",name,"zh");
    commentTrack=true;
-   if(overlay!=null){
-    commentSources.IsEnabled=true;
-    CommentState("弹幕 开","隐藏弹幕");
-   }
   }
   string commentId;
   bool wantComments,commentTrack;
@@ -146,7 +93,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   }
   void ClearComments(){
    CancelComments();
-   SetLocalOverlay(null);screenText="";screenVisible="no";
    if(commentId==null)wantComments=false;
    ResetImport();
    commentTrack=false;commentId=null;comments.Visibility=Visibility.Collapsed;
@@ -189,11 +135,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     pendingComments=cancel;
     try{
      var bytes=sample??await TV.Get(api+"x/v1/dm/list.so?oid="+commentId,desktop,cancel.Token);
-     var overlay=systemVideo||engine is SystemPlayer||engine is FramePlayer?new List<Comment>():null;
-     var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token,overlay),cancel.Token);
+     var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token),cancel.Token);
      if(closed||generation!=run||pendingComments!=cancel||!wantComments)return;
      if(ass==null){CommentsUnavailable("本集暂无普通弹幕");return;}
-     SetTrack(ass,overlay,"B 站弹幕");
+     SetTrack(ass,"B 站弹幕");
     }catch(Exception ex){
      if(pendingComments==cancel&&generation==run&&!closed){
       if(testingDeck)Log("弹幕加载 "+ex.GetType().Name);
@@ -237,7 +182,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   try{
    list=await Episodes(new Entry{BV="BV1GJ411x7h7",Title="B 站弹幕测试"});
    var deck=new Deck(this,list.First(),true);
-   try{await deck.Start(true);if(native)deck.AssertMp4();await deck.VerifyComments();}finally{deck.Close();}
+   try{await deck.Start(true);if(native)deck.AssertFrames();await deck.VerifyComments();}finally{deck.Close();}
   }finally{list=saved;}
  }
 }

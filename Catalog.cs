@@ -100,7 +100,7 @@ partial class TV {
    var fields=request.Split(new[]{'='},2);string name=fields[0];
    try{
     if(name=="本地视频"){await CheckLocalWebm();continue;}
-    if(name=="原生解码"){CheckVodStartup();await CheckNativeFrames();continue;}
+    if(name=="原生解码"){await CheckNativeFrames();continue;}
     if(name=="在线片源"){CheckOnlineSources();continue;}
     if(name=="单击定位"){await CheckNativeFrames(true);continue;}
     if(name=="连续定位"){await CheckNativeFrames(false,true);continue;}
@@ -167,7 +167,7 @@ partial class TV {
     if(name=="哔哩直播原生"||name=="赛事原生"||name=="斗鱼原生"){await CheckNativeRoom(name=="赛事原生"?BallLabel:name=="斗鱼原生"?Douyu:BiliLive);continue;}
     if(name=="赛事开播"){await CheckBall(false,true);continue;}
     if(name=="组件异常"){await CheckRejectedPackage();continue;}
-    if(name=="兼容组件"||name=="精简组件"){await CheckPackage(name=="兼容组件");continue;}
+    if(name=="兼容组件"){await CheckPackage();continue;}
     if(name=="吃瓜换场"){await CheckGzSwitch();continue;}
     if(name=="吃瓜队名"){await CheckGzNames();continue;}
     if(name=="吃瓜播放"){await CheckGzPage(true);continue;}
@@ -183,7 +183,7 @@ partial class TV {
     if(name=="片帝换源"){await CheckPdRoute();continue;}
     if(name=="片帝日历"||name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}
     if(name=="文采换源"){await CheckWcRoute();continue;}
-    if(name=="文采网页"||name=="文采原生"){await CheckWencai(name=="文采原生");continue;}
+    if(name=="文采网页"){await CheckWencai();continue;}
     if(name=="剧迷首季"){await CheckGimySeason();continue;}
     if(name=="剧迷合并"){await CheckGimyCards();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
@@ -201,7 +201,6 @@ partial class TV {
      if(list.Count==0)throw new System.IO.IOException("未返回搜索结果");
      continue;
     }
-    if(name=="瓜子原生"||name=="瓜子首集原生"){await CheckGz(false,true,name=="瓜子首集原生"?0:1);continue;}
     if(name=="瓜子连搜"){await CheckGzSearches();continue;}
     if(name=="瓜子网页"||name=="瓜子详情复用"){await CheckGz(name=="瓜子详情复用");continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
@@ -216,8 +215,6 @@ partial class TV {
     if(name=="虎牙轮播直连"||name=="斗鱼轮播直连"||name=="YY轮播直连"){await CheckRelayFlv(name=="YY轮播直连"?"YY轮播":name.Substring(0,2)+"一起看");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
     if(name=="原生直播"){await CheckStations(true);continue;}
-    if(name=="直播请求头"){await CheckHeaderStation();continue;}
-    if(name=="直播入口"){await CheckStationGateway();continue;}
     if(name=="糯米目录"){await CheckNmMap();continue;}
     if(name=="糯米筛选"){await CheckNmFilters();continue;}
     if(name=="糯米重载"){await CheckNmStored();continue;}

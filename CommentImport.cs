@@ -99,15 +99,14 @@ partial class TV {
     pendingComments=cancel;
     try{
      var bytes=await read(cancel.Token);
-     var overlay=systemVideo||engine is SystemPlayer||engine is FramePlayer?new System.Collections.Generic.List<Comment>():null;
-     var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token,overlay),cancel.Token);
+     var ass=await Task.Run(()=>BiliComments(bytes,cancel.Token),cancel.Token);
      cancel.Token.ThrowIfCancellationRequested();
      if(closed||generation!=run||pendingComments!=cancel)return;
      if(ass==null)throw new InvalidDataException();
      if(commentTrack)Send("sub-remove");
      commentTrack=false;
      comments.Visibility=Visibility.Visible;CommentState("弹幕 …","加载中");
-     SetTrack(ass,overlay,"导入弹幕");
+     SetTrack(ass,"导入弹幕");
      wantComments=true;
      Send("set","sub-visibility",true);
      commentSources.Content=label+" ▾";commentSources.ToolTip="仅本集有效，点击更换或移除";
@@ -119,23 +118,6 @@ partial class TV {
     }finally{if(pendingComments==cancel)pendingComments=null;}
    }
   }
-  public async Task VerifyLocalOverlay(){
-   Send("set","pause",true);await WaitFor(()=>paused,3000,"暂停样片");
-   var bytes=Encoding.UTF8.GetBytes("<i><d p='23,1,25,16777215'>滚动</d><d p='25,5,25,16711680'>上方</d><d p='5,4,25,65535'>下方</d></i>");
-   await ImportComments(t=>Task.FromResult(bytes),"样片 XML");
-   await WaitFor(()=>localBlocks.Count==2&&localBlocks.Values.All(x=>x.IsVisible&&x.ActualWidth>0),3000,"本地弹幕布局");
-   var block=localBlocks.Values.Single(x=>x.Text=="滚动");
-   double x0=Canvas.GetLeft(block);
-   await Task.Delay(350);
-   if(Math.Abs(Canvas.GetLeft(block)-x0)>1)throw new IOException("暂停期间弹幕移动");
-   ToggleComments();
-   if(localLayer.IsVisible)throw new IOException("本地弹幕未隐藏");
-   ToggleComments();Send("seek",6,"absolute");
-   await WaitFor(()=>localBlocks.Count==1&&localBlocks.Values.Single().Text=="下方",4000,"弹幕定位");
-   removeComments.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-   if(localLayer!=null||localBlocks.Count!=0||commentTrack)throw new IOException("本地弹幕未移除");
-   Log("PASS "+(engine is FramePlayer?"原生 HLS":"本地 AVI")+" 弹幕滚动、顶底布局、暂停、显隐、定位与移除");
-  }
   public async Task VerifyImported(){
    string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N")+".xml");
    var bytes=Encoding.UTF8.GetBytes("<i>"+String.Concat(Enumerable.Range(0,150).Select(i=>"<d p=\""+i+",1,25,16777215\">测试弹幕</d>"))+"</i>");
@@ -144,14 +126,6 @@ partial class TV {
     await ImportComments(t=>LocalComments(path,t),"本地 XML");
     await WaitFor(()=>Equals(comments.Content,"弹幕 开")&&CommentProperty("sub-text").Contains("测试弹幕"),8000,"本地弹幕");
     AssertEmbedded();
-    if(systemVideo){
-     var pixels=await preview.web.ExecuteScriptAsync(@"(()=>{
-      const c=document.querySelector('#direct canvas');
-      return !!c&&!c.hidden&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x>0);
-     })()");
-     if(pixels!="true")throw new IOException("弹幕层没有实际像素");
-     Log("PASS 系统视频可见弹幕层已绘制像素");
-    }
     ToggleComments();await WaitFor(()=>CommentProperty("sub-visibility")=="no",3000,"隐藏");
     ToggleComments();
     var before=pos;
@@ -181,13 +155,16 @@ partial class TV {
  }
  async Task CheckImportedComments(){
   if(CommentLink("https://example.org/video/BV1GJ411x7h7")!=null||CommentLink("https://www.bilibili.com/video/BV1GJ411x7h7?p=2").Part!="2")throw new IOException("链接检查失败");
-  var saved=list;
+  // Exercise the real subtitle track without depending on a third-party video host.
+  var dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WinTVBox-"+Guid.NewGuid().ToString("N")));
+  var files=new[]{Path.Combine(dir.FullName,"1.y4m"),Path.Combine(dir.FullName,"2.y4m")};
   try{
-   var src=sources.Single(x=>ShortDrama(x.Site)&&x.Site.Key=="short-nl");
-   var films=await NativePage(src,1);
-   list=await ReadFilm(films.First(x=>x.Detail.Contains("集可选")));
-   var deck=new Deck(this,list[0],true);
-   try{await deck.Start(true);await deck.VerifyImported();}finally{deck.Close();}
-  }finally{list=saved;}
+   foreach(var file in files)WriteTestVideo(file);
+   var deck=new Deck(this,LocalSelection(files),true);
+   try{await deck.Start(false);await deck.VerifyImported();}finally{deck.Close();}
+  }finally{
+   foreach(var file in files)File.Delete(file);
+   dir.Delete();
+  }
  }
 }

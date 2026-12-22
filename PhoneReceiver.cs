@@ -222,26 +222,20 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    var prior=engine;
    for(int index=0;index<2;index++){
     if(index!=0)await Switch(index);
-    if(!audioOnly||current!=index||engine==null||!HasMpv&&!(engine is FramePlayer)||preview!=null||
+    if(!audioOnly||current!=index||engine==null||preview!=null||
        index>0&&prior==engine||Get<Grid>("musicPanel").DataContext!=queue[index]||!Get<Grid>("musicPanel").IsVisible||
        Get<TextBlock>("songTitle").Text!=queue[index].Title||episodes.SelectedItem!=queue[index])
      throw new IOException("原生音频队列或界面异常");
     double at=pos;
     await WaitFor(()=>pos>at+.8&&length>0&&!paused,6000,"音频连续播放");
-    var native=engine as FramePlayer;
-    if(native!=null){
-     if(native.Received<=0||native.Received>=native.FileSize)throw new IOException("未验证音频分段读取");
-     Log("PASS MP3 按需读取 "+native.Received+" / "+native.FileSize+" 字节");
-    }
     AssertEmbedded();
    }
    await Switch(2);
    if(audioOnly||current!=2||Get<Grid>("musicPanel").IsVisible||width<=0||episodes.SelectedItem!=queue[2])
     throw new IOException("切回视频后界面异常");
-   if(!HasMpv)AssertFrames();
    await Switch(0);
    if(!audioOnly||current!=0||!Get<Grid>("musicPanel").IsVisible||width!=0||episodes.SelectedItem!=queue[0]||
-      !HasMpv&&!(engine is FramePlayer)||pos<=0)throw new IOException("重新播放音频失败");
+      pos<=0)throw new IOException("重新播放音频失败");
    AssertEmbedded();
    Log("PASS 手机回环推送音频片单、原生播放、切曲、切换视频并返回音频");
   }

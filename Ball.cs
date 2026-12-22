@@ -292,8 +292,6 @@ partial class TV {
   const string input="https://pullgz721.qmuiw.com/live/sd-2-3951446?auth_key=sample";
   const string marker="https://hello.ooo0ooo.top/live/3951446.m3u8";
   const string prefix="http://play.88player.top/m3u8.html?url=";
-  if(FrameRetryKey(input)==FrameRetryKey(input.Replace("3951446","3951447"))||
-     FrameRetryKey(input)!=FrameRetryKey(input.Replace("sample","refreshed")))throw new IOException("赛事解码冷却范围错误");
   var room=AddressEntry(input,true);
   var zh=input.Replace("sd-","hd-zh-");
   var en=input.Replace("sd-","hd-en-");
@@ -301,7 +299,7 @@ partial class TV {
    input.Replace("sd-","hd-"),zh.Replace("zh-2","zh-1"),zh.Replace(".com/",".com.example/")}.Select(x=>new D{{"url",x}}).ToArray()}};
   if(!GzLines(offered,room.Id).Select(x=>x.Url).SequenceEqual(new[]{zh,en,input})||
      !GzLines(offered,room.Id,zh).Select(x=>x.Url).SequenceEqual(new[]{en,input})||
-     AddressEntry(en,true).Id!=room.Id||FrameRetryKey(zh)==FrameRetryKey(en))throw new IOException("吃瓜多线匹配异常");
+     AddressEntry(en,true).Id!=room.Id)throw new IOException("吃瓜多线匹配异常");
   Log("PASS 吃瓜解说线路顺序、同场隔离、去重和重连跳过原线路");
   var play=new D{{"parse",0},{"url",input},{"header",new D{{"Referer","https://example.org/"}}}};
   var json=new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -314,7 +312,6 @@ partial class TV {
   if(AddressEntry(json.Serialize(play),true)!=null)throw new IOException("错误接受二次解析");
   Log("PASS 吃瓜直播 JSON、片单及请求头隔离");
   if(room.Room!=LiveGzLabel||room.Id!="2-3951446"||AddressEntry(input,false).Room!=null||
-    !RoomHls(room,input,null,null)||RoomHls(room,input,null,input)||RoomHls(room,input+"2",null,null)||
     LiveGzId(input.Replace(".com/",".com.example/"))!=null||LiveGzId(input.Replace("sd-2","sd-3"))!=null)
    throw new IOException("吃瓜直播链接识别错误");
   var links=BallLinks(new D{{"shareStatus",0},{"links",new object[]{

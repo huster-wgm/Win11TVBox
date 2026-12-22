@@ -342,7 +342,7 @@ partial class TV {
    list=moved?eps:new List<Entry>{ep};
    sources=original.Where(x=>x.Site!=null&&x.Site.Key=="光影").ToList();
    var deck=new Deck(this,ep,true);
-   try{deck.TestWebsiteOnly=true;await deck.Start(true);await deck.VerifyWebStall(missing,moved);}finally{deck.Close();}
+   try{await deck.Start(true);await deck.VerifyWebStall(missing,moved);}finally{deck.Close();}
   }finally{sources=original;list=prior;autoSwitch=originalSwitch;}
  }
  async Task CheckGzSearches(){
@@ -372,7 +372,7 @@ partial class TV {
   list=prior;
   await Watch(prior[1],true);
  }
- async Task CheckGz(bool reuse=false,bool native=false,int index=1){
+ async Task CheckGz(bool reuse=false,int index=1){
   var src=sources.Single(x=>Gz(x.Site));
   var timer=Stopwatch.StartNew();
   var results=await NativePage(new Source{Category="catalogSearch",Site=src.Site,Name=src.Name,Url="仙逆"},1);
@@ -385,10 +385,7 @@ partial class TV {
   Log("瓜子官网 "+film.Title+" "+list.Count+" 集 "+timer.ElapsedMilliseconds+"ms");
   if(list.Count<100||EpisodeKey(list[index].Title)!=EpisodeKey((index+1).ToString()))throw new IOException("分集不完整");
   int starts=gzDetailPlays;
-  if(native){
-   var deck=new Deck(this,list[index],true);
-   try{await deck.Start(true);deck.AssertFrames();}finally{deck.Close();}
-  }else await Watch(list[index],true);
+  await Watch(list[index],true);
   if(reuse&&gzDetailPlays==starts)throw new IOException("瓜子未复用详情页出画");
   Log("PASS 瓜子官网检索、同名区分、分集、"+list[index].Title+"主窗口实播和控制");
  }

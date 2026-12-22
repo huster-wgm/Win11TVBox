@@ -119,31 +119,6 @@ partial class TV {
    }
   }
  }
- // Small uncompressed AVI for exercising Windows' installed video codecs without external tools.
- static void WriteSystemSample(string path){
-  const int w=80,h=48,size=w*h*3,frames=320;
-  using(var writer=new BinaryWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write))){
-   Action<string> tag=s=>writer.Write(Encoding.ASCII.GetBytes(s));
-   Action<int[]> ints=values=>{foreach(var n in values)writer.Write(n);};
-   tag("RIFF");writer.Write(224+frames*(size+24));tag("AVI ");
-   tag("LIST");writer.Write(192);tag("hdrl");
-   tag("avih");writer.Write(56);
-   ints(new[]{100000,size*10,0,16,frames,0,1,size,w,h,0,0,0,0});
-   tag("LIST");writer.Write(116);tag("strl");
-   tag("strh");writer.Write(56);tag("vidsDIB ");
-   ints(new[]{0,0,0,1,10,0,frames,size,-1,0,0,w|(h<<16)});
-   tag("strf");writer.Write(40);
-   ints(new[]{40,w,h,1|(24<<16),0,size,0,0,0,0});
-   tag("LIST");writer.Write(4+frames*(size+8));tag("movi");
-   var pixels=new byte[size];
-   for(int i=0;i<frames;i++){
-    for(int x=0;x<size;x++)pixels[x]=(byte)(i+x%(w*3));
-    tag("00db");writer.Write(size);writer.Write(pixels);
-   }
-   tag("idx1");writer.Write(frames*16);
-   for(int i=0;i<frames;i++){tag("00db");ints(new[]{16,4+i*(size+8),size});}
-  }
- }
  async Task CheckDriveWeb(){
   var savedRoot=driveRoot;var savedFolder=driveFolder;
   try{
@@ -187,13 +162,13 @@ partial class TV {
  }
  async Task CheckDrive(){
   var root=Path.Combine(Path.GetTempPath(),"WinTVBox-"+Guid.NewGuid().ToString("N"));
-  string ext=HasMpv?".y4m":".avi";
+  const string ext=".y4m";
   string child=Path.Combine(root,"测试目录"),file=Path.Combine(child,"样片 01"+ext),other=Path.Combine(child,"忽略.txt");
   string second=Path.Combine(child,"样片 2"+ext),tenth=Path.Combine(child,"样片 10"+ext);
   string savedRoot=driveRoot,savedFolder=driveFolder;
   Directory.CreateDirectory(child);
   try{
-   if(HasMpv)WriteTestVideo(file);else WriteSystemSample(file);
+   WriteTestVideo(file);
    File.Copy(file,tenth);File.Copy(file,second);File.WriteAllText(other,"test");
    driveRoot=driveFolder="";
    ChangeTab(true);
@@ -211,12 +186,7 @@ partial class TV {
    finally{section.DriveSearch=true;Filter();}
    query.Text="样片 01";rows.UpdateLayout();
    var selected=rows.Items.Cast<Entry>().Single();rows.SelectedItem=selected;
-   if(HasMpv)await Watch(selected,true);
-   else{
-    var deck=new Deck(this,selected,true);
-    try{await deck.Start(true);await deck.VerifyLocalOverlay();}
-    finally{deck.Close();}
-   }
+   await Watch(selected,true);
    if(!InDrive||activeDeck!=null||query.Text!="样片 01"||rows.SelectedItem!=selected)throw new Exception("播放后目录丢失");
    Back();await WaitShelf();
    if(driveFolder!=root||list.Single().FolderPath!=child)throw new Exception("上级目录错误");

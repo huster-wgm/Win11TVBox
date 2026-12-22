@@ -9,16 +9,7 @@ partial class TV {
  // A subscription never chooses a directory, script, executable or command line.
  sealed class PluginPackage:IDisposable {
   public static string Folder{get{return Path.Combine(root,"plugins");}}
-  static readonly Dictionary<string,string> files=InstalledLayout();
-  static Dictionary<string,string> InstalledLayout(){
-   var required=Manifest("runtime.sha256");
-   // Older installations include the complete diagnostic set. Accept only
-   // the exact old or new layout and verify every installed file in either.
-   var legacy=Manifest("diagnostics.sha256");
-   if(legacy.Keys.Any(name=>File.Exists(Path.Combine(Folder,name))))
-    foreach(var pair in legacy)required.Add(pair.Key,pair.Value);
-   return required;
-  }
+  static readonly Dictionary<string,string> files=Manifest("runtime.sha256");
   static Dictionary<string,string> Manifest(string resource){
    var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
    using(var input=typeof(TV).Assembly.GetManifestResourceStream(resource))
@@ -34,11 +25,7 @@ partial class TV {
    return result;
   }
   public static bool Available{get{
-#if NO_PLUGINS
-   return false;
-#else
    return Directory.Exists(Folder)&&files.Keys.All(file=>File.Exists(Path.Combine(Folder,file)));
-#endif
   }}
   readonly List<FileStream> locked=new List<FileStream>();
   public void Dispose(){
@@ -46,12 +33,21 @@ partial class TV {
    locked.Clear();
   }
   static bool Linked(string path){return (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;}
+  static bool ShellMetadata(string path){
+   string name=Path.GetFileName(path);
+   return (name.Equals("Thumbs.db",StringComparison.OrdinalIgnoreCase)||
+           name.Equals("desktop.ini",StringComparison.OrdinalIgnoreCase))&&
+          File.Exists(path)&&!Linked(path);
+  }
+  static bool UnexpectedEntry(string path){
+   return !files.ContainsKey(Path.GetFileName(path))&&!ShellMetadata(path);
+  }
   // The process holds read handles, so switching tabs never hashes the runtime again.
   static readonly Lazy<Task<PluginPackage>> verified=new Lazy<Task<PluginPackage>>(()=>Task.Run(()=>Verify()));
   public static async Task Require(){
    var package=await verified.Value;
    if(package.locked.Count!=files.Count||!Available||Linked(Folder)||
-      Directory.EnumerateFileSystemEntries(Folder).Any(path=>!files.ContainsKey(Path.GetFileName(path))))
+      Directory.EnumerateFileSystemEntries(Folder).Any(UnexpectedEntry))
     throw new IOException("组件目录已改变，请检查后重启客户端。");
   }
   public static void Release(){
@@ -63,7 +59,7 @@ partial class TV {
    const string error="兼容组件不完整或与客户端版本不一致，请重新安装配套组件。";
    var package=new PluginPackage();
    try{
-    if(!Available||Linked(folder)||Directory.EnumerateFileSystemEntries(folder).Any(path=>!files.ContainsKey(Path.GetFileName(path))))
+    if(!Available||Linked(folder)||Directory.EnumerateFileSystemEntries(folder).Any(UnexpectedEntry))
      throw new InvalidDataException();
     // Keep exact inputs open read-only until this worker has exited.
     using(var sha=new SHA256Cng()){
@@ -92,11 +88,11 @@ partial class TV {
   }
   throw new IOException("未拒绝异常组件");
  }
- async Task CheckPackage(bool installed){
-  if(PluginPackage.Available!=installed||sources.Any(x=>x.Room==LiveGzLabel)!=installed)
+ async Task CheckPackage(){
+  if(!PluginPackage.Available||!sources.Any(x=>x.Room==LiveGzLabel))
    throw new IOException("组件识别与直播入口不一致");
   if(!sources.Any(x=>x.Room==BallLabel))throw new IOException("基础赛程入口丢失");
-  if(!installed){Log("PASS 不带组件使用基础直播列表，未启用原插件入口");return;}
+
   var timer=System.Diagnostics.Stopwatch.StartNew();
   await PluginPackage.Require();
   long first=timer.ElapsedMilliseconds;

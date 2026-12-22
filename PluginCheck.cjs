@@ -1,11 +1,11 @@
 'use strict';
 // Offline inventory, then bounded online probes of recognized adapters only.
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
-const withMpv=process.argv[2]!=='--system-media',engine=withMpv?'mpv':'Windows MediaPlayer';
-const native=path.join(__dirname,'..',withMpv?'native':'system-media'),client=path.join(native,'WinTVBox.exe');
+const engine='mpv';
+const native=path.join(__dirname,'..','native'),client=path.join(native,'WinTVBox.exe');
 const {open}=require('./plugins/PluginHost.cjs');
 const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
-const only=process.argv.slice(['--mpv','--system-media'].includes(process.argv[2])?3:2);
+const only=process.argv.slice(2);
 const sites=config.sites.filter(s=>(!only.length||only.includes(String(s.key)))&&!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
 if(only.length&&only.some(key=>!sites.some(s=>s.key===key)))throw new Error('指定的批测条目不存在');
 const groups={

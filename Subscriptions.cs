@@ -61,11 +61,15 @@ partial class TV {
   var xml=XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>01$https://example.org/1.m3u8</dd></dl></video></list><class><ty id='1'>电影</ty></class></rss>");
   if(Items(xml,"list").Single()["vod_play_url"].ToString().Length==0||Items(xml,"class").Count()!=1)throw new Exception("XML 解析失败");
   const string endpoint="https://bfzyapi.com/api.php/provide/vod/";
+  foreach(string blocked in new[]{"http://0.0.0.0/a.m3u8","http://169.254.169.254/latest","http://[::ffff:127.0.0.1]/a.m3u8","http://[fe80::1]/a.m3u8"})
+   if(Media(blocked))throw new Exception("未拒绝本机或链路本地地址 "+blocked);
   var test=new List<D>{
    new D{{"name","测试甲"},{"type",1},{"api",endpoint}},
    new D{{"name","重复"},{"type",1},{"api",endpoint}},
    new D{{"name","测试乙"},{"type",1},{"api","https://api.dyttcj.com/api.php/provide/vod/"},{"changeable",0}},
    new D{{"name","测试丙"},{"type",4},{"api","./t4"},{"searchable",0}},
+   new D{{"name","内网"},{"type",1},{"api","http://192.168.1.1/api.php/provide/vod/"}},
+   new D{{"name","域名内网"},{"type",1},{"api","http://nas.local/api.php/provide/vod/"}},
    new D{{"name","脚本"},{"type",3},{"api","./test.js"}}};
   var plan=Scan("https://example.org/config.json",test);
   if(plan.Feeds.Count!=3||plan.Unsupported!=1||plan.Feeds.Last().Api!="https://example.org/t4")throw new Exception("站点识别失败");
@@ -407,7 +411,8 @@ partial class TV {
    else if(reason!=null)plan.Mapped++;
    else if(type=="0"||type=="1"||type=="4"){
     int before=plan.Feeds.Count;
-    reason=RegisterFeed(plan,used,urls,site,name,type,api.StartsWith("csp_")?"":AbsoluteUrl(address,api));
+    string resolved=api.StartsWith("csp_")?"":AbsoluteUrl(address,api);
+    reason=RegisterFeed(plan,used,urls,site,name,type,ValidFeedUrl(address,resolved)?resolved:"");
     if(plan.Feeds.Count>before)plan.FeedRows++;
    }else{
     plan.Unsupported++;

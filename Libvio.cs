@@ -400,9 +400,7 @@ partial class TV {
       queue.Select(SeriesNumber).Distinct().Count()!=queue.Length)
     throw new IOException("立播同年选集或队列错误");
    AssertEmbedded();
-   if(systemVideo){
     if(!DecoderActive||width<=0||height<=0||pos<=0)throw new IOException("立播内嵌播放未出画");
-   }else if(!HasMpv)AssertMp4();
    Log("PASS 模拟首选线路中断，立播 "+ep.Year+" "+ep.Series+" "+ep.Title+" "+ep.Label+" 主窗口实播，原线路 "+line.Length+" 集，队列 "+queue.Length+" 集");
    if(!checkNext)return;
    int at=Array.FindIndex(queue,x=>x.Label!=ep.Label);
@@ -418,17 +416,7 @@ partial class TV {
   }
  }
  async Task CheckLibPlayer(bool native=false,bool bd5=false){
-  const string host="https://media-snxa-fy-corp.sn8oss.ctyunxs.cn";
-  const string second="https://media-sxty-fy-corp.sx3oss.ctyunxs.cn";
-  var fixture=new Entry{LibPath="/w/1-2-3.html",Label="BD播放"};
-  if(!DirectMp4(fixture,null,host+"/sample",null,lib+"/")||
-     DirectMp4(fixture,null,second+"/sample",null,lib+"/")||
-     DirectMp4(fixture,null,second+".example.org/sample",null,lib+"/")||
-     new[]{host+".example.org/file.mp4",host+":1234/file.mp4",host+"/file.mp4#anchor",host.Replace("https:","http:")+"/file.mp4"}
-     .Any(u=>DirectMp4(fixture,null,u,null,lib+"/"))||
-     DirectMp4(fixture,null,host+"/sample",desktop,lib+"/")||DirectMp4(fixture,null,host+"/sample",null,lib+"/other"))
-   throw new IOException("立播媒体地址或请求头隔离失败");
-  fixture.Label="BD5播放";
+  var fixture=new Entry{LibPath="/w/1-2-3.html",Label="BD5播放"};
   if(!LibBd5(fixture,"https://v.libvio.tw/a")||!LibBd5(fixture,"https://v.libvio.org/a")||
      new[]{"https://v.libvio.tw.example.org/a","http://v.libvio.tw/a","https://v.libvio.org:8800/a"}
      .Any(url=>LibBd5(fixture,url)))throw new IOException("BD5 地址范围错误");
@@ -443,7 +431,7 @@ partial class TV {
   foreach(var ep in list.Where(x=>line==null||x.Label==line).GroupBy(e=>e.Label).Select(g=>bd5?g.Last():g.First()).Take(3)){
    Log("立播实播 "+ep.Label+" "+ep.Title);
    var deck=new Deck(this,ep,true);
-   try{await deck.Start(true);if(native)deck.AssertMp4();last=null;break;}catch(Exception err){last=err;}
+   try{await deck.Start(true);if(native)deck.AssertFrames();last=null;break;}catch(Exception err){last=err;}
    finally{deck.Close();}
   }
   if(last!=null)throw last;

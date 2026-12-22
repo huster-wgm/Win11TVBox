@@ -1,4 +1,3 @@
-#if WITH_MPV
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -43,7 +42,7 @@ partial class TV {
   }
   async Task<byte[]> Fetch(long start,CancellationToken token){
    try{
-    var data=await source.ReadBlock(start,token,true).ConfigureAwait(false);
+    var data=await source.ReadBlock(start,token).ConfigureAwait(false);
     if(start==0)Interlocked.Exchange(ref firstBlockMs,timer.ElapsedMilliseconds);
     Interlocked.Add(ref received,data.Length);
     return data;
@@ -93,4 +92,3 @@ partial class TV {
   }
  }
 }
-#endif

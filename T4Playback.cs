@@ -174,18 +174,9 @@ partial class TV {
    }
    throw failure;
   }
-  public void AssertFeedAudio(){
-   var native=engine as FramePlayer;
-   if(!audioOnly||!queue[current].FeedSound||bookPlayer!=null||preview!=null||native==null||
-      native.Received<=0||native.Received>=native.FileSize||native.Frames!=0||!Get<Grid>("musicPanel").IsVisible)
-    throw new IOException("订阅未通过 Windows 按需读取音频");
-   Log("PASS 订阅音频分段读取 "+native.Received+" / "+native.FileSize+" 字节");
-  }
   public async Task CheckT4Recovery(bool sound){
    await Start(true);
-   if(!HasMpv){if(sound)AssertFeedAudio();else AssertFrames();}
-   string suffix=HasMpv?"":" · Windows";
-   if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"+suffix))throw new IOException("首选线路不正确");
+   if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"))throw new IOException("首选线路不正确");
    var first=lastT4;
    var before=pos;
    await Recover(true);
@@ -193,8 +184,7 @@ partial class TV {
    var resumed=pos;
    await WaitFor(()=>pos>resumed+.7,6000,"T4 切换后继续播放");
    AssertEmbedded();Log("PASS T4 断点续播 "+resumed.ToString("0.0")+" 秒");
-   if(!HasMpv){if(sound)AssertFeedAudio();else AssertFrames();}
-   if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"+suffix))throw new IOException("未换到备用线路");
+   if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"))throw new IOException("未换到备用线路");
    var button=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single();
    var menu=button.ContextMenu.Items.OfType<MenuItem>().ToArray();
    if(menu.Length!=2||menu[1].IsEnabled||!menu[0].IsEnabled)throw new IOException("T4 手动线路选择状态错误");
@@ -224,15 +214,9 @@ partial class TV {
   var sample=(await GuidePage(new Source{Site=site})).First();
   var url=await LessonVideo(sample);
   var ep=AddressEntry(await PushFixture(url),false);
-  if(ep==null||!DirectMp4(ep,null,url,null,null)||DirectMp4(ep,null,url+"?extra",null,null)||
-     DirectMp4(ep,null,url,"other",null)||DirectMp4(AddressEntry(url,true),null,url,null,null))
-   throw new IOException("推送 MP4 地址范围错误");
-  foreach(string bad in new[]{"http://example.org/a.mp4","https://example.org:8000/a.mp4","https://example.org/a.mp4#b","https://example.org/a.webm"})
-   if(DirectMp4(new Entry{DirectInput=true,Url=bad},null,bad,null,null))throw new IOException("意外接收测试地址");
   var deck=new Deck(this,ep,true);
   try{
    await deck.Start(true);
-   if(!HasMpv)deck.AssertMp4();
    Log("PASS 手机推送回环 MP4 按需读取和主窗播放");
   }finally{deck.Close();}
   var video=new Entry{PlayId=url,Title=sample.Title};
@@ -286,14 +270,13 @@ partial class TV {
     var ep=list.Single();
     string ua=xml?"WinTVBox/1.0":desktop;
     Func<Entry,T4Option,string,string,string,bool> accepts=HeaderFeed;
-    if(video.FeedSound)accepts=FeedRequest;
-    else if(mp4)accepts=DirectMp4;
+    if(video.FeedSound||mp4)accepts=FeedRequest;
+
     if(!accepts(ep,null,video.PlayId,ua,null)||accepts(ep,null,video.PlayId,"other",null)||
        accepts(ep,null,video.PlayId+"?extra",ua,null))throw new IOException(name+" 播放参数范围错误");
     var deck=new Deck(this,ep,true);
     try{
      await deck.Start(true);
-     if(!HasMpv){if(video.FeedSound)deck.AssertFeedAudio();else if(mp4)deck.AssertMp4();else deck.AssertFrames();}
      Log("PASS "+name+" 片库"+(xml?"地址覆盖":"继承默认")+" UA 主窗口实播");
     }finally{deck.Close();}
    }

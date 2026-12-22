@@ -93,47 +93,6 @@ partial class TV {
    throw new IOException("系统视频测试样片未生成");
   }finally{page.Close();}
  }
- async Task CheckManifestHeaders(){
-  const string root="https://example.org/";
-  var entry=Playlist("样例,https://media.example.org/live.m3u8",new Source{Referer=root}).Single();
-  if(!HeaderStation(entry,entry.Url,null,root))throw new IOException("来源页未识别");
-  entry.Referer=root+"private?key=test";
-  if(HeaderStation(entry,entry.Url,null,entry.Referer))throw new IOException("带参数的来源页不应传递给分片");
-  var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
-  server.Start();
-  try{
-   var url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/sample.m3u8";
-   using(var a=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false))
-   using(var b=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false)){
-    var both=Task.WhenAll(a.PrepareHls(url,"Player/1",root,false,true),b.PrepareHls(url,"Player/2",null,false,false));
-    bool one=false,two=false;
-    while(!both.IsCompleted){
-     if(!server.Pending()){await Task.WhenAny(both,Task.Delay(20));continue;}
-     using(var client=await server.AcceptTcpClientAsync())
-     using(var stream=client.GetStream())
-     using(var reader=new StreamReader(stream,Encoding.ASCII)){
-      client.ReceiveTimeout=2000;
-      var headers=await Task.Run(()=>{
-       var rows=new System.Collections.Generic.List<string>();
-       string line;
-       while(!String.IsNullOrEmpty(line=reader.ReadLine())&&rows.Count<80)rows.Add(line);
-       return rows;
-      });
-      if(headers.Count==0)continue;
-      var referer=headers.FirstOrDefault(x=>x.StartsWith("Referer:",StringComparison.OrdinalIgnoreCase));
-      one|=headers.Contains("User-Agent: Player/1")&&referer=="Referer: "+root;
-      two|=headers.Contains("User-Agent: Player/2")&&referer==null;
-      var reply=Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-      await stream.WriteAsync(reply,0,reply.Length);
-     }
-    }
-    try{await both;}catch(IOException){}
-    if(!one||!two||!both.IsFaulted||both.Exception.InnerExceptions.Count!=2)
-     throw new IOException("并行清单请求头或错误处理异常");
-    Log("PASS 并行 Windows 清单请求 UA 和来源页隔离，拒绝 403");
-   }
-  }finally{server.Stop();}
- }
  async Task CheckPlaybackHeaders(){
   const string refUrl="https://example.org/live/";
   var src=new Source{Name="样例",UA="Test/1"};
@@ -158,22 +117,14 @@ partial class TV {
    {'name':'丙','channels':[{'name':'空','url':'file:///bad'}]}]}";
   const string config="https://example.org/config.json";
   var inline=LiveSources(config,Json(fixture)).ToList();
-  var plain=LiveSources(config,Json(@"{'lives':[{'name':'直链','url':'https://example.org/live.m3u'}]}")).Single();
-  var direct=Playlist("频道,https://media.example.org/live.m3u8",plain).Single();
-  if(!TryFrames(direct,direct.Url,direct.UA,direct.Referer)||TryFrames(direct,direct.Url,"Mozilla/5.0",null)||
-     TryFrames(direct,direct.Url,null,refUrl)||TryFrames(direct,"https://media.example.org/wrong.m3u8",null,null))
-   throw new IOException("直播默认和指定请求头分流失败");
-  Log("PASS 直播 HLS 原生播放范围和自定义请求头分流");
   if(!ParseConfig(config,Encoding.UTF8.GetBytes(fixture)).Usable||inline.Count!=2||
      inline.Any(x=>!x.InlineChannels||x.Channels.Count!=1)||inline[0].Channels[0].ChannelGroup!="央视频道")
    throw new IOException("内嵌直播列表、分组或去重错误");
   var saved=list;var savedQueue=liveQueue;bool previous=autoSwitch;var original=sources;
-  var webm=HasMpv?null:await HeaderSample();
   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
   server.Start();
   try{
-   string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+(webm==null?"/video.y4m":"/video.webm");
-   if(webm!=null)headerFixture=url;
+   string url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/video.y4m";
    if(Media(url))throw new IOException("外部本机链接未被拒绝");
    var remote=inline.Select(x=>new Source{Name=x.Name,Url="https://example.org/feed.m3u",UA=x.Channels[0].UA,
     ChannelsUntil=DateTime.UtcNow.AddMinutes(1)}).ToList();
@@ -211,10 +162,10 @@ partial class TV {
       failed|=match&&request.Contains("\r\nUser-Agent: Player 2.0\r\n");
       using(var body=new MemoryStream()){
        if(ok){
-        if(webm==null)WriteTestVideo(body);else body.Write(webm,0,webm.Length);
+        WriteTestVideo(body);
         played=true;
        }
-       var reply=Encoding.ASCII.GetBytes("HTTP/1.1 "+(ok?"200 OK":"403 Forbidden")+"\r\n"+(webm!=null?"Content-Type: video/webm\r\n":"")+"Content-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
+       var reply=Encoding.ASCII.GetBytes("HTTP/1.1 "+(ok?"200 OK":"403 Forbidden")+"\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
        try{
         await stream.WriteAsync(reply,0,reply.Length);
         if(ok)await stream.WriteAsync(body.GetBuffer(),0,(int)body.Length);

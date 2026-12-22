@@ -1340,16 +1340,7 @@ partial class TV {
     var active=await TryRoutes(first,pool,async e=>{
      if(e==first){
       var pending=new TaskCompletionSource<bool>();
-      if(HasMpv)await WaitForMedia(e,pool,standby,pending.Task,pending.Task,16000);
-      else using(var stop=new CancellationTokenSource()){
-       var warm=WarmDeadline(e,pool,standby,stop.Token);
-       try{
-        var initial=await WaitForDecoder(pending.Task,pending.Task,5500,warm);
-        if(initial==warm)throw new Exception("原生播放器过早换源");
-        var fallback=await WaitForDecoder(pending.Task,pending.Task,9500,warm);
-        if(fallback!=warm)throw new Exception("内嵌回退丢失备用线路");
-       }finally{stop.Cancel();}
-      }
+      await WaitForMedia(e,pool,standby,pending.Task,pending.Task,16000);
       failedCheck=timer.ElapsedMilliseconds<7950||timer.ElapsedMilliseconds>=11000||standby.Selected==null;
       Log("模拟首选无响应，首选等待结束 "+timer.ElapsedMilliseconds+"ms");
       throw new TimeoutException();
@@ -1357,7 +1348,7 @@ partial class TV {
      if(e!=standby.Selected||!MatchEpisode(first,e)||!standby.Pool.Contains(e))throw new Exception("未选择已预检的同集");
      list=standby.Pool.ToList();
      var deck=new Deck(this,e,true);
-     try{await deck.Start(true,prepared:standby);if(!HasMpv)deck.AssertFrames();}finally{deck.Close();}
+     try{await deck.Start(true,prepared:standby);}finally{deck.Close();}
     },()=>failedCheck,true,q=>pool=q,standby);
     if(active!=standby.Selected||pool!=standby.Pool||timer.ElapsedMilliseconds<7950)throw new Exception("预检队列发生变化");
     Log("PASS 模拟首选超时，热播真实同集主窗口实播 "+active.Label);

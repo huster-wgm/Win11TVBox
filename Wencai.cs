@@ -143,7 +143,7 @@ partial class TV {
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
  }
- async Task CheckWencai(bool native=false){
+ async Task CheckWencai(){
   var source=sources.Single(x=>Wencai(x.Site));
   var timer=Stopwatch.StartNew();
   var src=new Source{Category="catalogSearch",Url="仙逆",Site=source.Site};
@@ -153,11 +153,7 @@ partial class TV {
   timer.Restart();list=await ReadFilm(film);
   Log("文采分集 "+timer.ElapsedMilliseconds+"ms "+list.Count+" 集");
   if(list.Count<100||EpisodeKey(list[1].Title)!=EpisodeKey("2"))throw new IOException("文采分集异常");
-  if(native){
-   var deck=new Deck(this,list[1],true);
-   try{await deck.Start(true);deck.AssertFrames();}
-   finally{deck.Close();}
-  }else await Watch(list[1],true);
+  await Watch(list[1],true);
   Log("PASS 文采官网检索、选集和主窗口第 2 集实播");
  }
 }

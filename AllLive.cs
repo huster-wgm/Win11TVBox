@@ -50,32 +50,14 @@ partial class TV {
   return result;
  }
  async Task CheckNativeRoom(string platform,bool switchLine=false,bool requireFlv=false){
-  var sample=new Entry{Id="10",Room=BiliLive,Label="LIVE"};
-  const string page="https://live.bilibili.com/10";
-  if(!RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8",desktop,page)||
-     RoomHls(sample,"https://cdn.bilivideo.com.example.org/v.m3u8",desktop,page)||
-     RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8",desktop,page+"1")||
-     RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8","other",page)||
-     RoomHls(sample,"https://"+ballHosts[0]+"/v.m3u8",desktop,page))
-   throw new Exception("直播间媒体域名或来源页校验错误");
   const string flv="https://cdn.bilivideo.com/live/a.flv?t=1";
-  if(!RoomFlv(sample,flv,desktop,page)||RoomFlv(sample,flv,desktop,page+"1")||
-     RoomFlv(sample,flv,"other",page)||RoomFlv(sample,flv.Replace(".com/",".com.invalid/"),desktop,page)||
-     RoomFlv(sample,flv.Replace(".com/",".com:8000/"),desktop,page)||
-     RoomFlv(sample,flv.Replace(".flv",".m3u8"),desktop,page)||RoomFlv(sample,flv+"#part",desktop,page)||
-     RoomFlv(sample,flv.Replace("https:","http:"),desktop,page)||FrameRetryKey(flv)==FrameRetryKey(flv.Replace("a.flv","b.flv")))
+  if(PlatformFlv(BiliLive,flv)!=flv||PlatformFlv(BiliLive,flv.Replace(".com/",".com.invalid/"))!=null)
    throw new Exception("哔哩 FLV 房间、线路或请求参数错误");
-  sample.Room=Douyu;
-  if(!RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",dyMobile,DyOrigin+"/10")||
-     RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",desktop,DyOrigin+"/10")||
-     RoomHls(sample,"https://edge.douyucdn2.cn/v.flv",dyMobile,DyOrigin+"/10"))throw new Exception("斗鱼线路类型或请求参数错误");
-  sample.Room=Huya;
   const string hu="https://hs.flv.huya.com/a.flv?x=a%2Bb&y=7";
-  if(PlatformFlv(Huya,hu.Replace("https:","http:"))!=hu||!RoomFlv(sample,hu,desktop,HuyaOrigin+"/10")||
-     RoomFlv(sample,hu,desktop,HuyaOrigin+"/11")||RoomFlv(sample,hu,dyMobile,HuyaOrigin+"/10")||
+  if(PlatformFlv(Huya,hu.Replace("https:","http:"))!=hu||
      PlatformFlv(Huya,hu.Replace(".com/",".com.invalid/"))!=null||PlatformFlv(Huya,hu.Replace(".com/",".com:8000/"))!=null||
-     PlatformFlv(Huya,hu.Replace(".flv?",".m3u8?"))!=null||FrameRetryKey(hu)==FrameRetryKey(hu.Replace("/a.","/b.")))
-   throw new Exception("虎牙直播地址、房间或冷却范围错误");
+     PlatformFlv(Huya,hu.Replace(".flv?",".m3u8?"))!=null)
+   throw new Exception("虎牙直播地址错误");
   const string first="https://a.bilivideo.com/live.m3u8",other="https://b.bilivideo.com/live.m3u8";
   var links=new List<string>{first+"?t=2",other};
   if(RoomOrder(links,first+"?t=1").First()!=other)throw new Exception("直播间未优先切换站点");

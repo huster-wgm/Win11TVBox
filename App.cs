@@ -191,8 +191,48 @@ partial class TV {
  static D Json(string s){return new JavaScriptSerializer{MaxJsonLength=8000000}.Deserialize<D>(s);}
  static string Read(D d,string k,string def=""){return d.ContainsKey(k)?Convert.ToString(d[k]):def;}
  static string Direct(string s){return Regex.Replace(s,@"^https?://(?:gh-proxy\.org|ghproxy\.net)/(?:https://)?raw\.githubusercontent\.com/","https://raw.githubusercontent.com/");}
+ static bool RestrictedIpV4(byte[] b){
+  return b[0]==0||b[0]==127||b[0]==169&&b[1]==254||b[0]>=224;
+ }
+ static bool PrivateIpV4(byte[] b){
+  return b[0]==10||b[0]==172&&b[1]>=16&&b[1]<=31||b[0]==192&&b[1]==168||b[0]==100&&b[1]>=64&&b[1]<=127;
+ }
+ static byte[] MappedIpV4(IPAddress ip){
+  if(ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork)return ip.GetAddressBytes();
+  if(ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetworkV6)return null;
+  var b=ip.GetAddressBytes();
+  for(int i=0;i<10;i++)if(b[i]!=0)return null;
+  if(b[10]!=255||b[11]!=255)return null;
+  return new[]{b[12],b[13],b[14],b[15]};
+ }
+ static bool NonLocalUri(Uri u){
+  if(u.IsLoopback)return false;
+  IPAddress ip;
+  if(!IPAddress.TryParse(u.DnsSafeHost,out ip))return true;
+  var v4=MappedIpV4(ip);
+  if(v4!=null)return !RestrictedIpV4(v4);
+  return !ip.Equals(IPAddress.IPv6Any)&&!ip.Equals(IPAddress.IPv6None)&&!ip.IsIPv6LinkLocal&&!ip.IsIPv6Multicast&&!ip.IsIPv6SiteLocal;
+ }
+ static bool PrivateHost(Uri u){
+  string host=u.IdnHost.TrimEnd('.');
+  if(Regex.IsMatch(host,@"(?:^|\.)(?:local|localhost|internal|lan|invalid)$",RegexOptions.IgnoreCase))return true;
+  IPAddress ip;
+  if(!IPAddress.TryParse(u.DnsSafeHost,out ip))return !host.Contains(".");
+  var v4=MappedIpV4(ip);
+  if(v4!=null)return RestrictedIpV4(v4)||PrivateIpV4(v4);
+  var b=ip.GetAddressBytes();
+  return !NonLocalUri(u)||(b[0]&0xfe)==0xfc;
+ }
+ static bool ValidFeedUrl(string address,string link){
+  if(String.IsNullOrEmpty(link)||!Media(link))return false;
+  var uri=new Uri(link);
+  if(uri.Fragment!=""||Regex.IsMatch(uri.AbsolutePath,@"\.(js|jar|exe|dll|apk)$",RegexOptions.IgnoreCase))return false;
+  Uri origin;
+  bool allowLan=Uri.TryCreate(address,UriKind.Absolute,out origin)&&PrivateHost(origin);
+  return allowLan||!PrivateHost(uri);
+ }
  static bool Media(string s){
-  Uri u;return Uri.TryCreate(s,UriKind.Absolute,out u)&&(u.Scheme=="http"||u.Scheme=="https")&&!u.IsLoopback&&u.UserInfo==""&&!Regex.IsMatch(s,@"[\s""\\\x00-\x1f]");
+  Uri u;return Uri.TryCreate(s,UriKind.Absolute,out u)&&(u.Scheme=="http"||u.Scheme=="https")&&NonLocalUri(u)&&u.UserInfo==""&&!Regex.IsMatch(s,@"[\s""\\\x00-\x1f]");
  }
  List<Source> sources=new List<Source>();
  async Task Config(bool force=false){
@@ -780,9 +820,22 @@ partial class TV {
   rows.PreviewMouseLeftButtonUp+=(s,e)=>{if(Mouse.Captured is Button)return;var item=ItemsControl.ContainerFromElement(rows,e.OriginalSource as DependencyObject) as ListBoxItem;if(item!=null&&e.ClickCount==1)Play(item.Content as Entry);};
   rows.KeyDown+=(s,e)=>{if(e.Key==Key.Enter&&!(e.OriginalSource is Button))Play(rows.SelectedItem as Entry);};
  }
- static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
+ static void EnableTls(){
+  try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12|(SecurityProtocolType)12288;}
+  catch(NotSupportedException){ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;}
+ }
+ static void Log(string s){
+  string line=s+Environment.NewLine;
+  try{File.AppendAllText(Path.Combine(root,"check.log"),line);}
+  catch(UnauthorizedAccessException){
+   try{
+    string fallback=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinTVBox");
+    Directory.CreateDirectory(fallback);
+    File.AppendAllText(Path.Combine(fallback,"check.log"),line);
+   }catch(Exception){}
+  }catch(IOException){}
+ }
  [STAThread]static void Main(string[] args){
-#if WITH_MPV
   if(!HasMpv){
    const string error="缺少 libmpv-2.dll，请将 WinTVBox.zip 完整解压到同一目录后再启动。";
    Environment.ExitCode=2;
@@ -790,7 +843,6 @@ partial class TV {
    else if(!args.Any(x=>x.StartsWith("--probe-")))MessageBox.Show(error,"WinTVBox");
    return;
   }
-#endif
   if(args.Contains("--test"))Environment.ExitCode=1;
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
@@ -811,7 +863,7 @@ partial class TV {
   bool probePd=args.Length==1&&args[0]=="--probe-piandi";
   bool probeShelf=probePd||probeShort||probeWc||probeGimy||probeGz||probeReplay||probeZPan||probeWasu||probeMdd||probeDrive||probeIndex||probeLessons||args.Length==1&&args[0]=="--probe-shelf";
   if(probeShelf||probeRoom||probeVod||probeAudio)Environment.ExitCode=1;
-  try{ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;ServicePointManager.DefaultConnectionLimit=12;
+  try{EnableTls();ServicePointManager.DefaultConnectionLimit=12;
    if(args.Length==2&&args[0]=="--probe-pan"){
     Environment.ExitCode=1;
     try{Environment.ExitCode=ProbePan(args[1]).GetAwaiter().GetResult();}catch(Exception){}
