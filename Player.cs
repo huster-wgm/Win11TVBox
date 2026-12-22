@@ -547,7 +547,12 @@ partial class TV {
    }
    var headers=option==null?new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer}:option.Headers;
    if(option!=null&&option.Name!="")Get<TextBlock>("sourceName").Text=Origin(ep)+" · "+option.Name;
-   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   WebMedia webMedia=null;
+   if(ep.LocalFile==null&&resolvedUrl==null&&ep.PlayId!=null&&IsWebVod(ep.Site)){
+    webMedia=await tv.WebVideo(ep,()=>closed||generation!=run,test);
+    resolvedUrl=webMedia.Url;
+   }
+   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room==LiveGzLabel?headers.Referer:ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
@@ -602,8 +607,10 @@ partial class TV {
      try{
       bool directMp4=DirectMp4(ep,option,target,agent,referer);
       bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
-      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer);
-      bool adaptive=customHls||RoomHls(ep,target,agent,referer);
+      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer)||
+       Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
+      bool adaptive=customHls||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
+       new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
       var audioUri=audioOnly&&!live&&ep.DirectInput&&target==ep.Url&&agent==null&&referer==null?new Uri(target):null;
       bool nativeAudio=audioUri!=null&&audioUri.Scheme=="https"&&audioUri.IsDefaultPort&&audioUri.Fragment=="";
       bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);

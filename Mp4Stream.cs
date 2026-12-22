@@ -15,6 +15,7 @@ partial class TV {
   checkedHeaders.Set("ua",agent);checkedHeaders.Set("referer",referer);
   if(checkedHeaders.Agent!=agent||checkedHeaders.Referer!=referer)return false;
   if(ep.DirectInput)return ep.Url==url&&ep.UA==agent&&ep.Referer==referer;
+  if(IsWebVod(ep.Site))return ep.PlayId!=null&&uri.IdnHost=="ltshwy.gtimg.com"&&agent==null&&referer==null;
   if(ep.RabbitVideo)return uri.Host=="resource-cdn.tuxiaobei.com"&&agent==mobile&&referer==null;
   if(Lessons(ep.Site))return (uri.Host=="vod.youlai.cn"||uri.Host=="gdvideo.southcn.com")&&
    ep.UA==agent&&referer==null;

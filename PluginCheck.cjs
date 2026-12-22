@@ -1,10 +1,11 @@
 'use strict';
 // Offline inventory, then bounded online probes of recognized adapters only.
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
-const native=path.join(__dirname,'..','native'),client=path.join(native,'WinTVBox.exe');
+const withMpv=process.argv[2]==='--mpv',engine=withMpv?'mpv':'Windows MediaPlayer';
+const native=path.join(__dirname,'..',withMpv?'native':'system-media'),client=path.join(native,'WinTVBox.exe');
 const {open}=require('./plugins/PluginHost.cjs');
 const config=JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA,'WinTVBox','Catalog-v1','sources.json'),'utf8').replace(/^\uFEFF/,''));
-const only=process.argv.slice(2);
+const only=process.argv.slice(withMpv?3:2);
 const sites=config.sites.filter(s=>(!only.length||only.includes(String(s.key)))&&!['光影','热播','韩剧','奶酪','糯米','立播','dr_兔小贝'].includes(s.key)&&s.api!=='csp_BiliGuard');
 if(only.length&&only.some(key=>!sites.some(s=>s.key===key)))throw new Error('指定的批测条目不存在');
 const groups={
@@ -20,18 +21,18 @@ function decode(p,audio=false){
   const ua=typeof agent==='string'&&/^[\x20-\x7e]{1,512}$/.test(agent)?agent:'';
   const child=spawn(client,['--probe-media',audio?'audio':'video'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
   const timer=setTimeout(()=>child.kill(),18000);
-  child.stdin.on('error',()=>reject(Error('mpv_error')));
+  child.stdin.on('error',()=>reject(Error('media_error')));
   child.stdin.end(Buffer.from(JSON.stringify({url:u.href,ua})).toString('base64')+'\n');
-  child.on('error',()=>reject(Error('mpv_error')));
+  child.on('error',()=>reject(Error('media_error')));
   child.on('close',code=>{
    clearTimeout(timer);
    if(code===0)resolve();
    else if(code>=400&&code<600)reject(Error('HTTP '+code));
-   else reject(Error(({2:'mpv_invalid_input',3:'mpv_no_media',4:'mpv_error',5:'mpv_timeout'})[code]||'mpv_timeout'));
+   else reject(Error(({2:'media_invalid_input',3:'media_no_media',4:'media_error',5:'media_timeout'})[code]||'media_timeout'));
   });
  });
 }
-const clean=e=>/^(?:(?:guard_|drpy_|mpv_|no_direct_stream)[a-z_]*|HTTP [45]\d\d)$/.test(e.message)?e.message:'请求失败';
+const clean=e=>/^(?:(?:guard_|drpy_|media_|no_direct_stream)[a-z_]*|HTTP [45]\d\d)$/.test(e.message)?e.message:'请求失败';
 async function checkSports(host,categories){
  const seen=new Set(),failures=new Map(),deadline=Date.now()+90000;
  let matches=0,empty=0,streams=0;
@@ -233,7 +234,7 @@ async function probe(s){
       const ep=d.vod_play_url.split('$$$')[0].split('#')[0];
       const p=await host.call('play',d.vod_play_from.split('$$$')[0],ep.slice(ep.indexOf('$')+1),[]);
       await decode(p);
-      events.push('mpv 视频通过');
+      events.push(engine+' 视频通过');
      }
     }
    }
@@ -262,9 +263,9 @@ async function probe(s){
     events.push('有分集');
     phase='解析';
     const p=await host.call('play',flag,ep.slice(ep.indexOf('$')+1),[]);
-    phase='mpv';
+    phase=engine;
     await decode(p);
-    events.push('mpv 视频通过');
+    events.push(engine+' 视频通过');
     break;
    }catch(e){events.push(phase+' '+clean(e));}
   }
@@ -322,6 +323,6 @@ async function run(){
  }
 }
 Promise.all(Array.from({length:4},run)).then(()=>{
- fs.writeFileSync(path.join(native,only.length?'plugin-selected.md':'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，mpv 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。文采、剧迷和瓜子另测官网《仙逆》第 2 集。多多原插件检查足球、篮球两类首项，暴风替代回放单列。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
+ fs.writeFileSync(path.join(native,only.length?'plugin-selected.md':'plugin-report.md'),'# 饭太硬插件检查\n\n'+new Date().toLocaleString('zh-CN')+'，共 '+rows.length+' 项。片单通过统一搜索交给点播来源播放。检索只测第一页，点播抽取匹配项首线路首集，'+engine+' 无窗口短时视频解码。一直播抽查三个平台的推荐直播间。虎牙和斗鱼独立入口抽查搜索结果前 3 间，至少一间出画才算通过。吃瓜抽查足球、篮球开赛后 105 分钟内各前 5 场，逐条检查去重后的信号，出画即止，最多 20 条。文采、剧迷和瓜子另测官网《仙逆》第 2 集。多多原插件检查足球、篮球两类首项，暴风替代回放单列。听书验证跨组播放，其他直播抽查首分类首项，网盘检查检索和分享链接格式，不访问文件。未执行订阅脚本。初始化失败不代表源已下线。\n\n| 条目 | 检查结果 |\n| --- | --- |\n'+rows.join('\n')+'\n');
  process.exit(0);
 });

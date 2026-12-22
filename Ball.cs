@@ -193,6 +193,7 @@ partial class TV {
   const string prefix="http://play.88player.top/m3u8.html?url=";
   var room=AddressEntry(input,true);
   if(room.Room!=LiveGzLabel||room.Id!="2-3951446"||AddressEntry(input,false).Room!=null||
+    !RoomHls(room,input,null,null)||RoomHls(room,input,null,input)||RoomHls(room,input+"2",null,null)||
     LiveGzId(input.Replace(".com/",".com.example/"))!=null||LiveGzId(input.Replace("sd-2","sd-3"))!=null)
    throw new IOException("吃瓜直播链接识别错误");
   var links=BallLinks(new D{{"shareStatus",0},{"links",new object[]{

@@ -1,7 +1,7 @@
 param([switch]$NoPlugins,[switch]$Diagnostics,[switch]$SystemMedia,[switch]$WithMpv, [switch]$Portable)
-if ($SystemMedia -and ($WithMpv -or $Diagnostics)) { throw 'SystemMedia cannot be combined with WithMpv or Diagnostics.' }
+if ($SystemMedia -and $WithMpv) { throw 'SystemMedia cannot be combined with WithMpv.' }
 if ($Diagnostics -and $NoPlugins) { throw 'Diagnostics requires the optional plugin tools.' }
-$SystemMedia = !($WithMpv -or $Diagnostics)
+$SystemMedia = !$WithMpv
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"

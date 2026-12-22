@@ -171,6 +171,7 @@ partial class TV {
   return origin.Scheme=="https"&&origin.IsDefaultPort&&origin.PathAndQuery=="/";
  }
  static bool RoomHls(Entry ep,string url,string agent,string referer){
+  if(ep.Room==LiveGzLabel)return url==ep.Url&&referer==null&&ep.Id!=null&&LiveGzId(url)==ep.Id&&FramesReady(url);
   if((ep.Room!=BiliLive&&ep.Room!=BallLabel&&ep.Room!=Douyu)||agent!=(ep.Room==Douyu?dyMobile:desktop)||ep.Label!="LIVE"||
      !System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[0-9]{1,15}\z")||!Hls(url))return false;
   var uri=new Uri(url);
@@ -215,6 +216,7 @@ partial class TV {
      if(disposed||status==AsyncStatus.Canceled){done.TrySetCanceled();return;}
      var result=operation.GetResults();
      if(result.Status!=AdaptiveMediaSourceCreationStatus.Success){
+      if(result.HttpResponseMessage!=null)manifestStatus=(int)result.HttpResponseMessage.StatusCode;
       if(test)Log("Windows HLS 清单 "+result.Status+" HTTP "+(result.HttpResponseMessage==null?0:(int)result.HttpResponseMessage.StatusCode));
       throw new IOException("HLS 清单 "+result.Status);
      }
@@ -228,7 +230,8 @@ partial class TV {
   }
   MediaRangeStream mediaBytes;
   Windows.Storage.Streams.IRandomAccessStream input;
-  public int HttpError{get{return mediaBytes==null?0:mediaBytes.HttpError;}}
+  int manifestStatus;
+  public int HttpError{get{return mediaBytes==null?(manifestStatus>=400?manifestStatus:0):mediaBytes.HttpError;}}
   public async Task PrepareStream(MediaRangeStream stream){
    mediaBytes=stream;
    await mediaBytes.Prime();

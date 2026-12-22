@@ -222,7 +222,6 @@ partial class TV {
     code==408||code==504?"播放服务器响应超时":code>=500?"播放服务器暂不可用":"媒体请求失败";
   return reason+" (HTTP "+code+")";
  }
-#if WITH_MPV
  static int ProbeMedia(bool audio){
   try{
    var input=Json(Encoding.UTF8.GetString(Convert.FromBase64String(Console.ReadLine())));
@@ -230,6 +229,7 @@ partial class TV {
    return ProbeStream(url,Read(input,"ua"),audio);
   }catch(Exception){return 4;}
  }
+#if WITH_MPV
  static int ProbeStream(string url,string ua,bool audio){
    using(var player=new MediaEngine(IntPtr.Zero,ua,null,0,true,audio)){
     player.Send("loadfile",url,"replace");
@@ -250,7 +250,42 @@ partial class TV {
    }
  }
 #else
- static int ProbeMedia(bool audio){return 4;}
+ static int ProbeStream(string url,string ua,bool audio){
+  // FramePlayer dispatches decoded frames on the STA. No Window or Application is needed.
+  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
+  var dispatcher=System.Windows.Threading.Dispatcher.CurrentDispatcher;
+  var frame=new System.Windows.Threading.DispatcherFrame();
+  int result=4;
+  dispatcher.BeginInvoke(new Action(async ()=>{
+   try{result=await ProbeWindows(url,String.IsNullOrWhiteSpace(ua)?null:ua,audio);}
+   catch(Exception){result=4;}
+   finally{frame.Continue=false;}
+  }));
+  System.Windows.Threading.Dispatcher.PushFrame(frame);
+  return result;
+ }
+ static async Task<int> ProbeWindows(string url,string ua,bool audio){
+  var timer=Stopwatch.StartNew();
+  using(var player=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false,audio)){
+   try{
+    string path=new Uri(url).AbsolutePath.ToLowerInvariant();
+    if(path.EndsWith(".m3u8")||LiveGzId(url)!=null)await player.PrepareHls(url,ua,null,false,LiveGzId(url)!=null);
+    else if(path.EndsWith(".mp4")||path.EndsWith(".mp3"))
+     await player.PrepareStream(new MediaRangeStream(url,ua,null,path.EndsWith(".mp3")));
+    else if(ua!=null)return 3;
+    player.Send("loadfile",url,"replace");
+    while(timer.ElapsedMilliseconds<15000){
+     object value;
+     var key=player.Poll(out value);
+     if(key=="eof")return 3;
+     if(key=="time-pos"&&Convert.ToDouble(value)>.9&&(audio||player.Frames>=3))return 0;
+     await Task.Delay(40);
+    }
+    return 5;
+   }catch(TimeoutException){return 5;}
+   catch(Exception){return player.HttpError!=0?player.HttpError:3;}
+  }
+ }
 #endif
  async Task<int> CheckPlayerResponse(string url){
   headerFixture=url;

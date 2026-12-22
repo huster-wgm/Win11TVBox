@@ -74,7 +74,7 @@ Windows 11 x64 原生播放器。WPF 管理主窗口、选集和播放控制，C
 
 饭太硬的「剧迷」条目（csp_JumiTvGuard 或 csp_JumiTv）在侧栏显示为「橘猫」。C# 从 [Gimy TV](https://gimytw.cc/) 读取电视剧、电影、动漫、综艺、搜索结果和选集页。分类支持翻页，站内搜索只返回一页。片名和集名通过 Windows 的中文转换功能转成简体，保留季名。
 
-选集后并行检查至多 3 条站内线路，按响应顺序将通过检查的 HLS 播放列表交给主窗口内的播放器。首次出画失败时最多尝试 3 个不同地址，再按自动换源设置查找其他片库。站点未提供有效线路、返回未知媒体域名或所有线路失效时，本集可能无法播放。
+选集后并行检查至多 3 条站内线路，按响应顺序将通过检查的 HLS 播放列表交给主窗口内的播放器。默认版优先用 Windows AdaptiveMediaSource 携带站点公开的来源页和浏览器标识播放，失败时在主窗口内回退到 WebView2。首次出画失败时最多尝试 3 个不同地址，再按自动换源设置查找其他片库。站点未提供有效线路、返回未知媒体域名或所有线路失效时，本集可能无法播放。
 
 跨站换源时，如果片名末尾的四位年份与双方的发行年份都一致，可按去掉该年份的片名匹配。比如「凡人修仙传2025」可匹配 2025 年的「凡人修仙传」。缺少年份或年份不同时不会使用此规则。
 
@@ -165,20 +165,22 @@ C# 读取公开专辑和曲目，系统 WebView2 在客户端内加载原站试�
 
 ## 运行环境与可选批测
 
-WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，默认构建不下载或加载 libmpv。比特、巴士动漫、立播、斗鱼直播间和 YY 备用直播间使用系统 WebView2 加载公开页面。有声小说和音乐通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理。两者都不参与影视换源。
+WinTVBox.exe 无需 Node、Java、模拟器或 WSL。WPF 提供界面和播放控制，默认构建不下载或加载 libmpv。比特、巴士动漫、立播、斗鱼直播间和 YY 备用直播间使用系统 WebView2 加载公开页面。对比特和巴士动漫，客户端会结合受支持站点的响应类型和路径识别 HLS 清单，优先尝试 Windows 原生解码。对 ltshwy.gtimg.com 提供的无自定义请求头 HTTPS MP4，采用分段读取。失败时在主窗口内回退到 WebView2。有声小说和音乐通过同一窗口内的 WebView2 收听，播放控件由 WPF 管理。两者都不参与影视换源。
 
 仅开发者批测使用 [MarcoMovie 的 CatPaw 工作进程和适配器](https://github.com/Pilipala9919/MarcoMovie/tree/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw)（Pilipala，GPL-3.0-only）、[Node.js 24.24.0 x64](https://nodejs.org/dist/v24.24.0/) 和对应饭太硬插件数据快照，按 plugins.sha256 校验。诊断工具与许可位于 out/diagnostics，客户端不加载该目录。
 
-首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，固定排除最初的 14 项原生条目，对其余条目执行相应的原生或插件检查。输出在 out/native/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
+开发用的直链检测通过标准输入向客户端传递地址，在后台静音解码，不打开播放窗口。视频需要实际收到至少 3 帧且播放进度超过 0.9 秒，音频需确认时长和播放进度。支持 HLS、按需读取的 MP4 和 MP3。检测不会调用网页播放器，结果只代表此条线路在该内核下的表现。
+
+首次加载默认配置后在仓库根目录运行以下命令。批测读取默认配置缓存，固定排除最初的 14 项原生条目，对其余条目执行相应的原生或插件检查。默认使用精简版的 Windows MediaPlayer，输出在 out/system-media/plugin-report.md。没有匹配适配器的条目只做登记。批测不自动改写启用清单。
 
 ```powershell
 .\dependencies.ps1 -Diagnostics
 .\build.ps1 -Diagnostics
 .\out\diagnostics\plugins\node.exe .\out\diagnostics\PluginCheck.cjs
-Start-Process .\out\native\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 听书检查 新6V 网盘' -WindowStyle Hidden -Wait
+Start-Process .\out\system-media\WinTVBox.exe -ArgumentList '--test 网页片库 比特=仙逆 巴士动漫=仙逆 网页换源 有声小说 听书检查 新6V 网盘' -WindowStyle Hidden -Wait
 ```
 
-单独复测可在命令末尾加一个或多个站点 key，例如 `PluginCheck.cjs 多多`。结果写入 `out/native/plugin-selected.md`，保留整份批测报告。多多的原插件检查足球和篮球两类回放的首项，暴风替代线路单独检查。
+单独复测可在命令末尾加一个或多个站点 key，例如 `PluginCheck.cjs 多多`。结果写入 `out/system-media/plugin-selected.md`，保留整份批测报告。多多的原插件检查足球和篮球两类回放的首项，暴风替代线路单独检查。
 
 ## 点播来源
 
@@ -393,7 +395,7 @@ XML、JSON 和 T4 片库的 HLS 直链也支持上述请求头范围。点播保
 .\out\native\WinTVBox.exe
 ```
 
-完整版便携包为 `out/WinTVBox-WithMpv.zip`。开发用 `-Diagnostics` 隐含 `-WithMpv`。旧参数 `-NoPlugins` 单用时在 out/standalone-system 生成精简版，搭配 `-WithMpv` 在 out/standalone 生成完整版。运行 `--test 听书检查` 验证听书分类、翻页、跨组收听和播放控制。
+完整版便携包为 `out/WinTVBox-WithMpv.zip`。开发用 `-Diagnostics` 默认使用 Windows 原生解码，不下载 libmpv。要对照测试 mpv，可在准备依赖和构建时同时指定 `-WithMpv -Diagnostics`，再运行 `PluginCheck.cjs --mpv`，报告放在 out/native。旧参数 `-NoPlugins` 单用时在 out/standalone-system 生成精简版，搭配 `-WithMpv` 在 out/standalone 生成完整版。运行 `--test 听书检查` 验证听书分类、翻页、跨组收听和播放控制。
 
 桌面图标、主窗口和播放器使用 WinTVBox.ico。修改 Logo.xaml 后运行 .\make-icon.ps1 重新生成 16 至 256 像素的多尺寸图标，再运行构建脚本。
 

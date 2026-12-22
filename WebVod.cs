@@ -121,14 +121,18 @@ partial class TV {
    })()");
   }catch(Exception){ /* navigation or disposal may interrupt this optional play request */ }
  }
- async Task<string> WebVideo(Entry ep,Func<bool> cancelled,bool test){
+ sealed class WebMedia {
+  public string Url;
+  public bool Manifest;
+ }
+ async Task<WebMedia> WebVideo(Entry ep,Func<bool> cancelled,bool test){
   var origin=ep.Site.Key=="bttwoo"?BtRoot:DmRoot;
   if(!WebPath(origin==BtRoot,ep.PlayId,true))throw new IOException("无效分集地址");
   var parser=new SiteParser(this);
   try{
    await parser.Start(origin);
    var core=parser.web.CoreWebView2;
-   var found=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+   var found=new TaskCompletionSource<WebMedia>(TaskCreationOptions.RunContinuationsAsynchronously);
    core.WebResourceResponseReceived+=(sender,e)=>{
     if(parser.closed||found.Task.IsCompleted||cancelled())return;
     string url=e.Request.Uri;
@@ -139,7 +143,9 @@ partial class TV {
     if(!Regex.IsMatch(mime,@"^(?:application/(?:vnd\.apple\.mpegurl|x-mpegurl)|video/mp4)$",RegexOptions.IgnoreCase)&&
        !Regex.IsMatch(u.AbsolutePath,@"\.(m3u8|mp4)$",RegexOptions.IgnoreCase))return;
     if(test)Log("页面媒体 "+u.Host+" "+mime+" "+e.Response.StatusCode+" "+u.Scheme);
-    if(e.Response.StatusCode==200||e.Response.StatusCode==206)found.TrySetResult(url);
+    if(e.Response.StatusCode==200||e.Response.StatusCode==206){
+     found.TrySetResult(new WebMedia{Url=url,Manifest=Hls(url)||mime.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase)});
+    }
    };
    core.NavigationCompleted+=(sender,e)=>{
     if(!parser.closed&&!e.IsSuccess&&!cancelled())found.TrySetException(new IOException("播放页加载失败 "+e.WebErrorStatus));
