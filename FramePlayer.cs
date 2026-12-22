@@ -116,7 +116,7 @@ partial class TV {
    }finally{deck.Close();}
   }finally{list=saved;liveQueue=previous;autoSwitch=swap;}
  }
- async Task CheckNativeFrames(){
+ async Task CheckNativeFrames(bool clickOnly=false){
   var original=list;
   if(BiliCdn("https://a.bilivideo.com.example.org/v.mp4")||BiliCdn("http://a.bilivideo.com/v.mp4")||
      BiliCdn("https://a.bilivideo.com:4483/v.mp4")||!BiliCdn("https://a.edge.mountaintoys.cn:4483/v.mp4")||
@@ -132,9 +132,9 @@ partial class TV {
    try{
     await deck.Start(true);
     deck.AssertFrames();
+    if(clickOnly){await deck.VerifyPlayingSeek();return;}
     await deck.VerifyResumeGuard();
     await deck.VerifyLocalOverlay();
-    await deck.VerifyPlayingSeek();
    }finally{deck.Close();}
    DelayFrames(ep.PlayId);
    if(TryFrames(ep,ep.PlayId,null,null))throw new Exception("原生失败冷却未生效");
