@@ -104,7 +104,7 @@ partial class TV {
   rows.Resources["ChannelWidth"]=Math.Floor(widthLive/Math.Max(3,Math.Round(widthLive/182)))-6;
   if(!wall)return;
   double available=Math.Max(300,rows.ActualWidth-28);
-  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||InBiliSearch||InClips||InRabbit?225:180))));
+  double width=Math.Floor(available/Math.Max(3,Math.Round(available/(InRooms||RoomResults||InBiliSearch||InClips||InRabbit?225:180))));
   rows.Resources["TileWidth"]=InShelf?Math.Floor(available/(available>=660?2:1)):width;
   rows.Resources["RoomHeight"]=Math.Round((width-14)*9/16);
   rows.Resources["ArtHeight"]=Math.Floor((width-14)*(InMusic?1:1.39));
@@ -132,7 +132,7 @@ partial class TV {
     menu.IsOpen=true;
    };
    strip.Children.Add(select);
-   double free=rows.ActualWidth-380;
+   double free=rows.ActualWidth-380-(AddRoomSearchButton(strip)?120:0);
    foreach(var group in groups.Where(g=>g!=channelGroup)){
     var b=new Button{Content=group,FontSize=13};
     b.Measure(new Size(double.PositiveInfinity,36));free-=b.DesiredSize.Width;
@@ -245,8 +245,8 @@ partial class TV {
   view.Content=wall?"\uE8FD":"\uE80A";view.ToolTip=wall?"切换到列表":IsLive?"切换到频道卡片":"切换到海报";
   SizeArt();
   rows.ItemsPanel=(ItemsPanelTemplate)w.Resources[wall||EpisodeGrid?"Wall":"Column"];
-  rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
-  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&InRooms?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips||InRabbit?"BiliCard":candidates.Any(x=>x.RabbitVideo)?"MixedVideo":"Poster":"Line"];
+  rows.ItemContainerStyle=(Style)w.Resources[channels&&!InRooms&&!RoomResults?(object)"ChannelItem":EpisodeGrid?(object)"EpisodeItem":wall?(object)"Tile":typeof(ListBoxItem)];
+  rows.ItemTemplate=(DataTemplate)w.Resources[InShelf?"Shelf":matchCards?"MatchCard":channels&&(InRooms||RoomResults)?"Room":channels?"Channel":EpisodeGrid?"Episode":wall?InBiliSearch||InClips||InRabbit?"BiliCard":candidates.Any(x=>x.RabbitVideo)?"MixedVideo":"Poster":"Line"];
   if(InRooms){
    liveQueue=matchCards?filtered.Where(x=>!x.Upcoming).ToList():filtered;rows.ItemsSource=filtered;
    Find<StackPanel>("pager").Visibility=page>1||section.MoreRooms?Visibility.Visible:Visibility.Collapsed;
@@ -267,12 +267,12 @@ partial class TV {
   else if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
   if(selectedRow!=null&&rows.Items.Contains(selectedRow))rows.SelectedItem=selectedRow;
   else rows.SelectedIndex=-1;
-  Find<TextBlock>("count").Text=channelSearch!=null?filtered.Count+(channelSearch.Expanded?" 条线路":" 个频道"):loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
+  Find<TextBlock>("count").Text=channelSearch!=null?filtered.Count+(RoomResults?" 个直播间":channelSearch.Expanded?" 条线路":" 个频道"):loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
   Find<TextBlock>("emptyIcon").Text=InDrive?"\uE8B7":"\uE8B2";
   Find<Button>("retry").Content=InDrive&&driveRoot==""?"选择视频目录":"重新加载";
   Find<Button>("retry").Visibility=!loading&&term==""?Visibility.Visible:Visibility.Collapsed;
-  Find<TextBlock>("emptyText").Text=channelSearch!=null?(channelSearch.Pending?"正在搜索全部直播列表…":"已加载的列表没有匹配频道"):loading?"正在加载…":IsLive&&!InRooms&&term!=""?"当前分组无匹配，按回车搜索全部直播列表":term!=""?(CanSearchReplay?"本页没有匹配项，按回车搜索本类全部回放":canSearch?((InDrive||InDriveSearch)?"当前列表无匹配，按回车在我的云盘搜索":"当前列表无匹配，按回车搜索片名"):"当前列表无匹配"):status.Text;
+  Find<TextBlock>("emptyText").Text=RoomResults?(channelSearch.Pending?"正在搜索直播间…":channelSearch.Failed==channelSearch.Total?"直播平台暂不可用":"没有匹配的直播间"):channelSearch!=null?(channelSearch.Pending?"正在搜索全部直播列表…":"已加载的列表没有匹配频道"):loading?"正在加载…":IsLive&&!InRooms&&term!=""?"当前分组无匹配，按回车搜索全部直播列表":term!=""?(CanSearchReplay?"本页没有匹配项，按回车搜索本类全部回放":canSearch?((InDrive||InDriveSearch)?"当前列表无匹配，按回车在我的云盘搜索":"当前列表无匹配，按回车搜索片名"):"当前列表无匹配"):status.Text;
  }
  static void Capture(Window window,string file){
   var visual=(FrameworkElement)window.Content;

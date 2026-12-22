@@ -104,7 +104,7 @@ partial class TV {
  static string RoomText(string value){
   return Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(value,"<[^>]*>","")),@"\s+"," ").Trim();
  }
- async Task<List<Entry>> RoomPage(Source src,int page){
+ async Task<List<Entry>> RoomPage(Source src,int page,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
   if(src.Room==LiveGzLabel)return await GzPage(src.RoomGroup);
   if(src.Room==BallLabel)return await BallPage(src.RoomGroup);
   if(src.Room==AllLive)return await PlatformPage(src,page);
@@ -130,13 +130,14 @@ partial class TV {
   if(hu){
    string url=search?"https://search.cdn.huya.com/?m=Search&do=getSearchContent&q="+Uri.EscapeDataString(src.RoomQuery)+"&uid=0&v=4&typ=-5&livestate=0&rows=40&start="+((page-1)*40):
     "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&gameId="+huIds[group]+"&tagAll=0&page="+page;
-   var data=Json(Encoding.UTF8.GetString(await Get(url,desktop)));
+   var data=Json(Encoding.UTF8.GetString(await Get(url,desktop,stop)));
    var block=search?Field(Field(data,"response"),"3"):Field(data,"data");
    foreach(var row in Items(block,search?"docs":"datas"))add(row,groupName);
-   more=search?result.Count>=40:page<Convert.ToInt32(Read(block,"totalPage","1"));
+   int total;
+   more=search?(Int32.TryParse(Read(block,"numFound"),out total)?page*40<total:result.Count>=40):page<Convert.ToInt32(Read(block,"totalPage","1"));
   }else if(search){
    using(var form=new FormUrlEncodedContent(new Dictionary<string,string>{{"limit","20"},{"offset",((page-1)*20).ToString()},{"sk",src.RoomQuery}}))
-   using(var res=await http.PostAsync(DyOrigin+"/api/search/liveRoom",form)){
+   using(var res=await http.PostAsync(DyOrigin+"/api/search/liveRoom",form,stop)){
     res.EnsureSuccessStatusCode();
     var data=Json(Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync()));
     foreach(var row in Items(Field(data,"data"),"list"))add(row,Read(row,"cateName"));
