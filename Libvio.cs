@@ -214,24 +214,40 @@ partial class TV {
  // The first visible button can precede the page's click handler.
  if((!v||!v.currentSrc)&&b&&b.offsetWidth&&!b.disabled){
   if(!b.dataset.started){b.dataset.started=String(Date.now());b.click();}
-  else if(!v&&!b.dataset.retried&&Date.now()-Number(b.dataset.started)>5000){
+  else if(!v&&!b.dataset.retried&&Date.now()-Number(b.dataset.started)>(d.readyState=='complete'?900:5000)){
    b.dataset.retried='1';b.click();
   }
  }
  if(!v)return {stage:b?'control':'no-video'};
- if(v.currentSrc&&v.paused&&!v.dataset.tried){v.dataset.tried='1';v.play().catch(()=>{});}
- return {url:v.currentSrc,stage:v.error?'video-error':v.currentSrc.split(':')[0]||'loading'};
+ return {url:v.currentSrc,stage:v.currentSrc.startsWith('https://')?'https':v.error?'video-error':'loading'};
  })()";
- async Task<string> StreamFor(Entry ep,Func<bool> cancelled,bool test){
+ static bool LibBd5(Entry ep,string url){
+  if(ep.LibPath==null||ep.Label!="BD5播放"||!Media(url))return false;
+  var u=new Uri(url);
+  return u.Scheme=="https"&&u.IsDefaultPort&&(u.IdnHost=="v.libvio.tw"||u.IdnHost=="v.libvio.org");
+ }
+ async Task<string> StreamFor(Entry ep,Func<bool> cancelled,bool test,Action<string> trace){
   string phase="";
   var win=new SiteParser(this);
   try{
-   await win.Start();win.web.CoreWebView2.Navigate(lib+ep.LibPath);
-   for(int i=0;i<32;i++){
-    await Task.Delay(500);if(win.closed||cancelled())throw new OperationCanceledException();
+   await win.Start();if(trace!=null)trace("网页初始化");
+   var core=win.web.CoreWebView2;
+   if(ep.Label=="BD5播放"){
+    core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.Media);
+    core.WebResourceRequested+=(s,e)=>{
+     if(!win.closed&&LibBd5(ep,e.Request.Uri)){
+      if(trace!=null)trace("网页媒体请求");
+      e.Response=core.Environment.CreateWebResourceResponse(null,204,"No Content","");
+     }
+    };
+   }
+   core.Navigate(lib+ep.LibPath);
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   while(timer.ElapsedMilliseconds<16000){
+    await Task.Delay(timer.ElapsedMilliseconds<4000?100:250);if(win.closed||cancelled())throw new OperationCanceledException();
     var json=await win.web.ExecuteScriptAsync(sample);if(json=="null")continue;
     var data=Json(json);
-    if(test&&phase!=Read(data,"stage")){phase=Read(data,"stage");Log("立播页面 "+phase);}
+    if(test&&phase!=Read(data,"stage")){phase=Read(data,"stage");if(trace!=null)trace("页面 "+phase);}
     var url=Read(data,"url");if(url.StartsWith("https://")&&Media(url)){
      if(test)Log("立播媒体 "+new Uri(url).IdnHost);
      return url;
@@ -412,6 +428,10 @@ partial class TV {
      .Any(u=>DirectMp4(fixture,null,u,null,lib+"/"))||
      DirectMp4(fixture,null,host+"/sample",desktop,lib+"/")||DirectMp4(fixture,null,host+"/sample",null,lib+"/other"))
    throw new IOException("立播媒体地址或请求头隔离失败");
+  fixture.Label="BD5播放";
+  if(!LibBd5(fixture,"https://v.libvio.tw/a")||!LibBd5(fixture,"https://v.libvio.org/a")||
+     new[]{"https://v.libvio.tw.example.org/a","http://v.libvio.tw/a","https://v.libvio.org:8800/a"}
+     .Any(url=>LibBd5(fixture,url)))throw new IOException("BD5 地址范围错误");
   var hits=await Load(new Source{Category="libquery",Url="信号"},1);
   var film=hits.FirstOrDefault(x=>x.Title=="第二个信号")??hits.First();
   Log("立播搜索 "+hits.Count+" 项 "+film.Title);

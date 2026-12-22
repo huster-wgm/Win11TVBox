@@ -133,11 +133,16 @@ partial class TV {
    return Encoding.UTF8.GetBytes(s+"\0");
   }
   void Option(string key,object value){Check(mpv_set_option_string(handle,key,Bytes(value)),key);}
-  public MediaEngine(IntPtr window,string ua,string referer,int volume,bool mute,bool audio){
+  Action<string> startup;
+  LibMpvStream ranges;
+  public MediaEngine(IntPtr window,string ua,string referer,int volume,bool mute,bool audio,Action<string> trace=null,string bd5=null){
+   startup=trace;
    if(!HasMpv)throw new InvalidOperationException("此功能需要完整版播放组件");
-   handle=mpv_create();
-   if(handle==IntPtr.Zero)throw new InvalidOperationException("无法创建 libmpv");
    try{
+    // Start the first range before the initial DLL load and video setup.
+    if(bd5!=null)ranges=new LibMpvStream(bd5,ua,referer);
+    handle=mpv_create();
+    if(handle==IntPtr.Zero)throw new InvalidOperationException("无法创建 libmpv");
     foreach(var key in new[]{"config","load-scripts","ytdl","osc","input-default-bindings","input-vo-keyboard","input-cursor","load-unsafe-playlists","autoload-files","terminal"})
      Option(key,false);
     Option("idle",true);Option("network-timeout",window==IntPtr.Zero?8:15);
@@ -151,7 +156,8 @@ partial class TV {
      if(audio)Option("video",false);
     }
     Check(mpv_initialize(handle),"初始化 libmpv");
-    Check(mpv_request_log_messages(handle,"warn"),"日志");
+    if(ranges!=null)Check(ranges.Register(handle),"立播分段读取");
+    Check(mpv_request_log_messages(handle,trace==null?"warn":"debug"),"日志");
     ulong id=0;
     foreach(var name in new[]{"duration","width","height","pause","mute","time-pos"}){
      int format=name=="pause"||name=="mute"?Flag:name=="width"||name=="height"?Integer:Number;
@@ -160,6 +166,7 @@ partial class TV {
    }catch{Dispose();throw;}
   }
   public void Send(params object[] command){
+   if(ranges!=null&&(string)command[0]=="loadfile")command[1]=LibMpvStream.Location;
    var args=new IntPtr[command.Length+1];
    try{
     for(int i=0;i<command.Length;i++){
@@ -178,7 +185,21 @@ partial class TV {
     case 0:return null;
     case 1:throw new InvalidOperationException("播放内核已退出");
     case 2:
-     value=Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(e.Data,2*IntPtr.Size));return "log";
+     value=Marshal.PtrToStringAnsi(Marshal.ReadIntPtr(e.Data,2*IntPtr.Size));
+     if(startup!=null){
+      string msg=value as string??"";
+      foreach(var marker in new[]{"stream opened","Trying demuxers","Detected file format","first video frame"})
+       if(msg.IndexOf(marker,StringComparison.OrdinalIgnoreCase)>=0)startup(marker);
+     }
+     return "log";
+    case 6:if(startup!=null)startup("开始打开");break;
+    case 8:if(startup!=null){
+     startup("媒体加载完成"+(ranges==null?"":ranges.Stats));
+    }break;
+    case 17:if(startup!=null)startup("视频输出配置");break;
+    case 21:if(startup!=null){
+     startup("播放启动");startup=null;mpv_request_log_messages(handle,"warn");
+    }break;
     case 5:if(e.Token==2)return e.Error<0?"comments-error":"comments-ready";if(e.Token==1)Check(e.Error,"打开媒体");break;
     case 7:
      int reason=Marshal.ReadInt32(e.Data);
@@ -205,7 +226,12 @@ partial class TV {
   public void Dispose(){
    var old=handle;handle=IntPtr.Zero;
    // Destroying an embedded output can wait for messages on the owning HWND.
-   if(old!=IntPtr.Zero)Task.Run(()=>mpv_terminate_destroy(old));
+   var source=ranges;
+   if(old!=IntPtr.Zero||source!=null)Task.Run(()=>{
+    if(source!=null)source.Stop();
+    if(old!=IntPtr.Zero)mpv_terminate_destroy(old);
+    GC.KeepAlive(source);
+   });
   }
  }
 #endif

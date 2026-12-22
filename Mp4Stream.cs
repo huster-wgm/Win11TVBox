@@ -50,11 +50,12 @@ partial class TV {
  }
  // Give Media Foundation seekable media bytes without a loopback server or disk file.
  sealed class MediaRangeStream:Stream {
-  const int MaxBlock=512*1024;
+  public const int MaxBlock=512*1024;
   readonly int block;
-  static readonly HttpClient client=new HttpClient(new HttpClientHandler{
+  static HttpClient RangeClient(int seconds){return new HttpClient(new HttpClientHandler{
    AllowAutoRedirect=false,UseCookies=false,UseProxy=false
-  }){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=MaxBlock};
+  }){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=MaxBlock};}
+  static readonly HttpClient client=RangeClient(5),mpvClient=RangeClient(12);
   readonly CancellationTokenSource stop=new CancellationTokenSource();
   readonly Dictionary<long,byte[]> cache=new Dictionary<long,byte[]>();
   readonly Queue<long> order=new Queue<long>();
@@ -87,6 +88,13 @@ partial class TV {
   async Task<byte[]> Fetch(long start,CancellationToken cancel){
    byte[] bytes;
    if(cache.TryGetValue(start,out bytes))return bytes;
+   bytes=await ReadBlock(start,cancel).ConfigureAwait(false);
+   Received+=bytes.Length;
+   if(order.Count>=4)cache.Remove(order.Dequeue());
+   order.Enqueue(start);cache.Add(start,bytes);
+   return bytes;
+  }
+  public async Task<byte[]> ReadBlock(long start,CancellationToken cancel,bool mpv=false){
    for(int redirects=0;;redirects++)
    using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
     if(referer!=null)req.Headers.Referrer=new Uri(referer);
@@ -94,7 +102,7 @@ partial class TV {
     // After the first 206 we know the exact final byte, including a partial tail block.
     long end=size>0?Math.Min(size-1,start+block-1):start+block-1;
     req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,end);
-    using(var response=await client.SendAsync(req,cancel).ConfigureAwait(false)){
+    using(var response=await (mpv?mpvClient:client).SendAsync(req,cancel).ConfigureAwait(false)){
      int status=(int)response.StatusCode;
      if(status>=400)HttpError=status;
      if(start==0&&redirects<2&&(status==301||status==302||status==307||status==308)){
@@ -107,13 +115,10 @@ partial class TV {
      var r=response.Content.Headers.ContentRange;
      if(status!=206||r==null||r.Unit!="bytes"||r.From!=start||
         !r.Length.HasValue||r.Length.Value<=start||(size!=0&&r.Length!=size))throw new InvalidDataException();
-     size=r.Length.Value;
-     bytes=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+     if(start==0)size=r.Length.Value;
+     var bytes=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
      if(bytes.Length!=Math.Min(block,size-start)||r.To!=start+bytes.Length-1||
         start==0&&!ValidStart(bytes))throw new InvalidDataException();
-     Received+=bytes.Length;
-     if(order.Count>=4)cache.Remove(order.Dequeue());
-     order.Enqueue(start);cache.Add(start,bytes);
      return bytes;
     }
    }

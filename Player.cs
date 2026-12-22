@@ -794,11 +794,11 @@ partial class TV {
    }
   }
 #if WITH_MPV
-  MediaEngine CreateEmbeddedPlayer(string agent,string referer,bool silent,bool audio){
+  MediaEngine CreateEmbeddedPlayer(string agent,string referer,bool silent,bool audio,Action<string> trace=null,string bd5=null){
    var host=Get<WindowsFormsHost>("surface");
    if(closed||panel.IsDisposed||host.Child!=panel||Window.GetWindow(host)!=tv.w||tv.activeDeck!=this)
     throw new InvalidOperationException("主窗口播放区域未就绪");
-   return new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,silent,audio);
+   return new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,silent,audio,trace,bd5);
   }
 #endif
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] vodPlaylist=null,WarmRoute batch=null){
@@ -829,6 +829,11 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+   Action<string> trace=null;
+   if(test&&ep.LibPath!=null){
+    var seen=new System.Collections.Generic.HashSet<string>();
+    trace=step=>{if(seen.Add(step))Log("立播计时 "+elapsed.ElapsedMilliseconds+"ms "+step);};
+   }
 #if SYSTEM_MEDIA
    if(officialRoom){await StartRoomVideo(ep,run);return;}
 #endif
@@ -863,7 +868,8 @@ partial class TV {
     resolvedUrl=webMedia.Url;
     vodPlaylist=webMedia.Playlist;
    }
-   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
+   string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test,trace):await Resolve(ep);
+   if(trace!=null)trace("播放地址就绪");
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    string referer=ep.Room==LiveGzLabel?headers.Referer:ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
@@ -891,7 +897,9 @@ partial class TV {
    }
    var playbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
 #if WITH_MPV
-   engine=CreateEmbeddedPlayer(playbackAgent,referer,test||muted,audioOnly);
+   bool bd5=LibBd5(ep,url);
+   engine=CreateEmbeddedPlayer(playbackAgent,referer,test||muted,audioOnly,trace,bd5?url:null);
+   if(trace!=null)trace("libmpv 初始化");
 #else
    var target=url;
    var checkedTrack=batch!=null&&!HasMpv&&ProbeHls(ep)&&Hls(url)?batch.Take(url,agent,referer):null;
