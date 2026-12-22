@@ -470,7 +470,7 @@ partial class TV {
       YearOf(Read(row,"vod_year"))!=film.Year)continue;
    var compact=new D{{"vod_id",film.FilmId},{"vod_name",film.Title},{"vod_year",film.Year},
     {"type_name",Read(row,"type_name")},{"vod_play_from",flags},{"vod_play_url",links}};
-   if(!ParseEpisodes(film,compact).Any(ep=>FeedMedia(ep.PlayId)))continue;
+   if(!ParseEpisodes(film,compact).Any(ep=>FeedMedia(ep.PlayId)||FeedAudio(ep)))continue;
    film.NativeRow=compact;
    remaining-=links.Length+flags.Length;
   }
@@ -478,6 +478,11 @@ partial class TV {
  static bool FeedMedia(string url){
   url=url.Split('|')[0].Trim();
   return Media(url)&&new[]{".m3u8",".mp4",".mkv",".webm",".flv"}.Contains(Path.GetExtension(new Uri(url).AbsolutePath),StringComparer.OrdinalIgnoreCase);
+ }
+ static bool FeedAudio(Entry ep){
+  if(!StandardFeed(ep.Site)||ep.ShortForm||ShortDrama(ep.Site)||ep.PlayId==null)return false;
+  string url=ep.PlayId.Split('|')[0].Trim();
+  return AudioUrl(url)&&ExtraEndpoint(url);
  }
  static async Task<List<Entry>> FeedEpisodes(Entry film,CancellationToken stop=default(CancellationToken)){
   var row=film.Site.Format=="4"?null:film.NativeRow;
@@ -487,11 +492,17 @@ partial class TV {
   }
   if(ShortDrama(film.Site)&&!ShortRow(row,film.Site.ShortType))throw new IOException("短剧分类不匹配");
   if(row==null||Canon(Read(row,"vod_name"))!=Canon(film.Title)||!SameYear(film.Year,YearOf(Read(row,"vod_year"))))throw new IOException("片库详情不匹配");
-  return ParseEpisodes(film,row).Where(e=>!String.IsNullOrWhiteSpace(e.PlayId)&&(film.Site.Format=="4"||FeedMedia(e.PlayId))).ToList();
+  var episodes=new List<Entry>();
+  foreach(var entry in ParseEpisodes(film,row)){
+   if(String.IsNullOrWhiteSpace(entry.PlayId))continue;
+   entry.FeedSound=FeedAudio(entry);
+   if(film.Site.Format=="4"||FeedMedia(entry.PlayId)||entry.FeedSound)episodes.Add(entry);
+  }
+  return episodes;
  }
  static string FeedStream(Entry ep,PlaybackHeaders headers){
   headers.Agent=ep.Site.Agent??headers.Agent;headers.Referer=ep.Site.Referer??headers.Referer;
-  if(ep.Site.Format!="4"&&FeedMedia(ep.PlayId))return headers.MediaPath(ep.PlayId);
+  if(ep.Site.Format!="4"&&(FeedMedia(ep.PlayId)||FeedAudio(ep)))return headers.MediaPath(ep.PlayId);
   throw new IOException("该线路未提供可直接播放的媒体地址");
  }
 }

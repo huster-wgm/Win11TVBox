@@ -329,7 +329,7 @@ partial class TV {
        catch{generation++;Stop();throw;}
       });
       else if(Pd(e.Site))await PlayPd(e);
-      else if(t4)await PlayT4(e,recovering&&e==initial,restored);
+      else if(t4)await PlayT4(e,recovering&&e==initial,restored,e==initial&&!recovering?(bool?)null:initial.FeedSound);
       else if(e.Room==null)await LoadTrack(e,null,null,e==initial?standby:null);
       else await PlayRoom(e,recovering);
      }catch(Exception err){
@@ -505,18 +505,18 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;Stop();
-   audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&AudioUrl(ep.Url);
+   audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.FeedSound||ep.DirectInput&&AudioUrl(ep.Url);
    var music=Get<Grid>("musicPanel");
    music.Visibility=audioOnly?Visibility.Visible:Visibility.Collapsed;
    Get<WindowsFormsHost>("surface").Visibility=audioOnly?Visibility.Collapsed:Visibility.Visible;
    if(audioOnly){
     music.DataContext=ep;
-    Get<TextBlock>("audioSource").Text=Music(ep.Site)?"一听音乐网   /   在线试听":Listening(ep.Site)?"听友 FM   /   有声小说":"网络音频   /   "+new Uri(ep.Url).IdnHost;
+    Get<TextBlock>("audioSource").Text=Music(ep.Site)?"一听音乐网   /   在线试听":Listening(ep.Site)?"听友 FM   /   有声小说":ep.FeedSound?"订阅音频   /   "+Origin(ep):"网络音频   /   "+new Uri(ep.Url).IdnHost;
     var titleText=ep.Title;
     if(!String.IsNullOrEmpty(ep.ListenCredit)&&titleText.EndsWith(" - "+ep.ListenCredit))
      titleText=titleText.Substring(0,titleText.Length-ep.ListenCredit.Length-3);
     Get<TextBlock>("songTitle").Text=titleText;
-    Get<TextBlock>("songArtist").Text=ep.DirectInput?System.IO.Path.GetExtension(new Uri(ep.Url).AbsolutePath).TrimStart('.').ToUpperInvariant()+"   ·   "+(current+1)+" / "+queue.Length:ep.ListenCredit;
+    Get<TextBlock>("songArtist").Text=ep.FeedSound?ep.Label+"   ·   "+(current+1)+" / "+queue.Length:ep.DirectInput?System.IO.Path.GetExtension(new Uri(ep.Url).AbsolutePath).TrimStart('.').ToUpperInvariant()+"   ·   "+(current+1)+" / "+queue.Length:ep.ListenCredit;
     Get<TextBlock>("songAlbum").Text=ep.DirectInput?ep.Label:ep.Series;
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
@@ -613,9 +613,11 @@ partial class TV {
        Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
       bool adaptive=customHls||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
        new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
-      var audioUri=audioOnly&&!live&&ep.DirectInput&&target==ep.Url&&agent==null&&referer==null?new Uri(target):null;
+      var audioUri=audioOnly&&!live&&(ep.DirectInput&&target==ep.Url&&agent==null&&referer==null||
+       ep.FeedSound&&AudioUrl(target)&&FeedRequest(ep,option,target,agent,referer))?new Uri(target):null;
       bool nativeAudio=audioUri!=null&&audioUri.Scheme=="https"&&audioUri.IsDefaultPort&&audioUri.Fragment=="";
       bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);
+      if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(mp4||adaptive||TryFrames(ep,target,agent,referer)))){
        int nativeLimit=adaptive&&live?8500:5500;
        var nativeTime=Stopwatch.StartNew();

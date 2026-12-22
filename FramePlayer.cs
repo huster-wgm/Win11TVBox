@@ -176,7 +176,7 @@ partial class TV {
   if(ep.Site.Format=="4")
    return option!=null&&option.Url==url&&option.Headers.Agent==agent&&option.Headers.Referer==referer;
   var expected=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
-  return option==null&&StandardFeed(ep.Site)&&FeedMedia(ep.PlayId)&&FeedStream(ep,expected)==url&&
+  return option==null&&StandardFeed(ep.Site)&&(FeedMedia(ep.PlayId)||FeedAudio(ep))&&FeedStream(ep,expected)==url&&
    expected.Agent==agent&&expected.Referer==referer;
  }
  // WinRT defaults apply to child playlists and segments too. Keep path-specific

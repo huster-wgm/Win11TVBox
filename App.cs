@@ -48,7 +48,7 @@ public class Entry {
  }}
  internal bool ShortForm;
  public System.Collections.Generic.Dictionary<string,object> NativeRow;
- internal bool AmbiguousFeedTitle;
+ internal bool AmbiguousFeedTitle,FeedSound;
  public Task<System.Collections.Generic.Dictionary<string,object>> OtherFeed;
  public Entry[] Versions,PanShares;
  internal Task<List<Entry>> ShareRequest;

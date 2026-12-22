@@ -50,14 +50,19 @@ partial class TV {
  }
  partial class Deck {
   string lastT4;
-  async Task PlayT4(Entry ep,bool recovering,Func<bool> restored){
+  async Task PlayT4(Entry ep,bool recovering,Func<bool> restored,bool? requiredAudio){
    if(!recovering){lastT4=null;generation++;Stop();}
    clock.Text="正在获取播放线路…";
    var data=await QueryFeed(ep.Site,"play="+Uri.EscapeDataString(ep.PlayId)+"&flag="+Uri.EscapeDataString(ep.Label));
    if(closed||restored!=null&&restored())throw new OperationCanceledException();
    var options=T4Options(data,new PlaybackHeaders{Agent=ep.Site.Agent??ep.UA,Referer=ep.Site.Referer??ep.Referer});
    Exception failure=new IOException("当前线路已中断");
-   foreach(var option in options.Where(x=>!recovering||x.Identity!=lastT4).Take(tv.autoSwitch?3:1)){
+   var primary=options.FirstOrDefault(x=>!AudioUrl(x.Url)||ExtraEndpoint(x.Url));
+   if(primary==null)throw new IOException("未提供可播放的 HTTPS 音频线路");
+   bool audio=requiredAudio??AudioUrl(primary.Url);
+   if(audio&&ep.ShortForm)throw new IOException("短剧线路未提供视频");
+   ep.FeedSound=audio;
+   foreach(var option in options.Where(x=>AudioUrl(x.Url)==audio&&(!audio||ExtraEndpoint(x.Url))&&(!recovering||x.Identity!=lastT4)).Take(tv.autoSwitch?3:1)){
     try{
      await LoadTrack(ep,option.Url,option);
      if(closed)throw new OperationCanceledException();
@@ -71,9 +76,16 @@ partial class TV {
    }
    throw failure;
   }
-  public async Task CheckT4Recovery(){
+  public void AssertFeedAudio(){
+   var native=engine as FramePlayer;
+   if(!audioOnly||!queue[current].FeedSound||bookPlayer!=null||preview!=null||native==null||
+      native.Received<=0||native.Received>=native.FileSize||native.Frames!=0||!Get<Grid>("musicPanel").IsVisible)
+    throw new IOException("订阅未通过 Windows 按需读取音频");
+   Log("PASS 订阅音频分段读取 "+native.Received+" / "+native.FileSize+" 字节");
+  }
+  public async Task CheckT4Recovery(bool sound){
    await Start(true);
-   if(!HasMpv)AssertFrames();
+   if(!HasMpv){if(sound)AssertFeedAudio();else AssertFrames();}
    string suffix=HasMpv?"":" · Windows";
    if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"+suffix))throw new IOException("首选线路不正确");
    var first=lastT4;
@@ -83,7 +95,7 @@ partial class TV {
    var resumed=pos;
    await WaitFor(()=>pos>resumed+.7,6000,"T4 切换后继续播放");
    AssertEmbedded();Log("PASS T4 断点续播 "+resumed.ToString("0.0")+" 秒");
-   if(!HasMpv)AssertFrames();
+   if(!HasMpv){if(sound)AssertFeedAudio();else AssertFrames();}
    if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"+suffix))throw new IOException("未换到备用线路");
   }
  }
@@ -126,6 +138,28 @@ partial class TV {
   var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First(x=>Hls(x.PlayId));
   await CheckFeedVideo(video,false);
  }
+ async Task CheckFeedAudio(){
+  var site=new Catalog{Format="1",Api="https://example.org/feed"};
+  foreach(string bad in new[]{"file:///a.mp3","http://example.org/a.mp3","https://localhost/a.mp3","https://example.org/a.mp3#x"})
+   if(FeedAudio(new Entry{Site=site,PlayId=bad}))throw new IOException("音频地址校验失败");
+  var song=new Entry{Title="第01集",Series="样例",PlayId="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",FeedSound=true,Site=site,Label="A"};
+  if(MatchEpisode(song,new Entry{Title=song.Title,Series=song.Series})||FeedMedia(song.PlayId))
+   throw new IOException("音频与影视未隔离");
+  var backup=new Entry{Title=song.Title,Series=song.Series,PlayId=song.PlayId,FeedSound=true,Site=site,Label="B"};
+  var queue=new[]{song,new Entry{Site=site,Title=song.Title,Series=song.Series,PlayId="https://example.org/demo.mp4"},
+   new Entry{Site=site,Title="第02集",Series=song.Series,PlayId=song.PlayId,FeedSound=true},
+   new Entry{Site=new Catalog(),Title=song.Title,Series=song.Series,PlayId=song.PlayId,FeedSound=true},backup};
+  int calls=0;
+  var chosen=await TryRoutes(song,queue,e=>{
+   calls++;
+   if(e==song)throw new IOException("模拟断开");
+   return Task.CompletedTask;
+  },()=>false,true,rows=>{});
+  if(chosen!=backup||calls!=2)throw new IOException("音频串集或混入视频");
+  Log("PASS 订阅音频同专辑备线、跨站、异集与同名视频隔离");
+  await CheckFeedVideo(song,false);
+  await CheckT4Video(song);
+ }
  async Task CheckFeedVideo(Entry video,bool mp4){
   var prior=list;
   try{
@@ -138,18 +172,21 @@ partial class TV {
       list=new[]{new{vod_id="7",vod_name="样例",vod_play_from="一",vod_play_url=raw}}
      }));
     var site=new Catalog{Format=xml?"0":"1",Api="https://example.org/feed",Agent=desktop,Key="fixture",Name=name};
-    var film=new Entry{Site=site,FilmId="7",Title="样例",NativeRow=Items(data,"list").Single()};
+    var film=CatalogFilms(site,data).Single();
+    AttachFeedDetails(new List<Entry>{film},data);
+    if(film.NativeRow==null)throw new IOException(name+" 未保留分集信息");
     list=await FeedEpisodes(film);
     var ep=list.Single();
     string ua=xml?"WinTVBox/1.0":desktop;
     Func<Entry,T4Option,string,string,string,bool> accepts=HeaderFeed;
-    if(mp4)accepts=DirectMp4;
+    if(video.FeedSound)accepts=FeedRequest;
+    else if(mp4)accepts=DirectMp4;
     if(!accepts(ep,null,video.PlayId,ua,null)||accepts(ep,null,video.PlayId,"other",null)||
        accepts(ep,null,video.PlayId+"?extra",ua,null))throw new IOException(name+" 播放参数范围错误");
     var deck=new Deck(this,ep,true);
     try{
      await deck.Start(true);
-     if(!HasMpv){if(mp4)deck.AssertMp4();else deck.AssertFrames();}
+     if(!HasMpv){if(video.FeedSound)deck.AssertFeedAudio();else if(mp4)deck.AssertMp4();else deck.AssertFrames();}
      Log("PASS "+name+" 片库"+(xml?"地址覆盖":"继承默认")+" UA 主窗口实播");
     }finally{deck.Close();}
    }
@@ -185,7 +222,7 @@ partial class TV {
    var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="片库实播",Title=video.Title};
    list=new List<Entry>{ep};autoSwitch=true;
    var deck=new Deck(this,ep,true);
-   try{await deck.CheckT4Recovery();await serving;}finally{deck.Close();}
+   try{await deck.CheckT4Recovery(video.FeedSound);await serving;}finally{deck.Close();}
    Log("PASS 本机 T4 接口模拟中断，同集两组请求头在主窗实播");
   }finally{server.Stop();list=prior;autoSwitch=enabled;}
  }

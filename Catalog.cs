@@ -105,6 +105,7 @@ partial class TV {
     if(name=="急救教学"){await CheckLessons();continue;}
     if(name=="MP4推送"){await CheckMp4Inputs();continue;}
     if(name=="音频推送"){await CheckAudioPush();continue;}
+    if(name=="订阅音频"){await CheckFeedAudio();continue;}
     if(name=="豆瓣片单"){await CheckDiscovery();continue;}
     if(name=="听书检查"){await CheckListen();continue;}
     if(name=="网页片库"){await CheckWebVod();continue;}

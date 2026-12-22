@@ -60,6 +60,7 @@ partial class TV {
   return (m.Groups[2].Value=="期"?"期":"集")+m.Groups[1].Value;
  }
  static bool MatchEpisode(Entry a,Entry b){
+  if(a.FeedSound!=b.FeedSound)return false;
   if(Canon(a.Series)==""||!SameWork(a.Series,a.Year,b.Series,b.Year))return false;
   var x=EpisodeKey(a.Title);var y=EpisodeKey(b.Title);
   if(x!=""&&x==y)return true;
@@ -558,6 +559,15 @@ partial class TV {
    throw new Exception("片单内 "+count+" 条同集线路均无法播放。"+last.Message);
   }
   if(first.Series==""&&first.Label!="LIVE")throw last;
+  if(first.FeedSound){
+   // Audio may retry the same track on this album, never a same-named movie.
+   var lines=local.Where(e=>e.FeedSound&&e.Site==first.Site&&e.Series==first.Series&&
+    e.Year==first.Year&&e.Title==first.Title).ToLookup(e=>e.Label);
+   if(lines[first.Label].Count()!=1||String.IsNullOrWhiteSpace(first.Title)||first.Title=="正片")throw last;
+   foreach(var track in lines.Where(g=>g.Key!=first.Label&&g.Count()==1).Select(g=>g.Single()).Take(3))
+    if(await attempt(track)){changeQueue(local);return track;}
+   throw last;
+  }
   if(first.ShortForm||ShortDrama(first.Site)){
    var alternateShort=await SwitchShort(first,local,attempt,cancel,changeQueue);
    if(alternateShort!=null)return alternateShort;
