@@ -1,10 +1,12 @@
 # Win11TVBox
 
-Windows 11 x64 上的电视播放器。可以跨片源搜片、看直播，也能播放本地视频。自带播放器，默认跳过网盘资源。
+Win11TVBox 是一款面向 Windows 11 x64 的播放器，支持跨片源搜索、观看直播和播放本地视频。默认跳过网盘资源。
+
+本项目仅供个人使用，无任何商业目的。在线内容主要来自互联网上的第三方聚合源，播放器本身不提供或托管这些内容。
 
 ## 启动
 
-拿到 `WinTVBox.zip` 后按下面两步启动。如果下载的是 GitHub 源码包，请先按[构建说明](docs/development.md)生成便携包。
+**[下载最新版 WinTVBox.zip](https://github.com/huster-wgm/Win11TVBox/releases/latest/download/WinTVBox.zip)** · [发布说明](https://github.com/huster-wgm/Win11TVBox/releases/latest) · [从源码构建](docs/development.md)
 
 1. 将压缩包**完整解压**到一个文件夹，保留旁边的 DLL 和 `plugins` 目录。
 2. 双击 `WinTVBox.exe`。首次打开会自动加载饭太硬片源。
