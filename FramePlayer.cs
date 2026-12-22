@@ -19,6 +19,21 @@ using Windows.Foundation;
 using NativePlayer=Windows.Media.Playback.MediaPlayer;
 
 partial class TV {
+ sealed class StationSample:System.Net.Http.HttpMessageHandler {
+  public int Calls;
+  protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken stop){
+   if(request.RequestUri.AbsoluteUri!="https://stream.example.org/live/news?quality=hd"||
+      request.Headers.UserAgent.ToString()!="WinTVBox/1.0"||request.Headers.Referrer==null||
+      request.Headers.Referrer.AbsoluteUri!="https://example.org/")throw new IOException("直播入口请求头错误");
+   var response=new System.Net.Http.HttpResponseMessage();
+   if(++Calls==1)response.Content=new System.Net.Http.StringContent("",System.Text.Encoding.UTF8,"application/vnd.apple.mpegurl");
+   else{
+    response.StatusCode=System.Net.HttpStatusCode.Found;
+    response.Headers.Location=new Uri("https://cdn.example.org/live.m3u8");
+   }
+   return Task.FromResult(response);
+  }
+ }
  async Task CheckStationGateway(){
   var sample=Playlist("频道,https://stream.example.org/live/news?quality=hd",new Source()).Single();
   if(!TryFrames(sample,sample.Url,null,null)||TryFrames(sample,sample.Url,desktop,null)||
@@ -37,6 +52,20 @@ partial class TV {
      GatewayLocation(root,403,relative)!=null||FrameRetryKey(sample.Url)==FrameRetryKey(sample.Url+"2"))
    throw new IOException("直播相对路径或失败隔离错误");
   Log("PASS 直播入口限制协议、地址、请求头及独立冷却");
+  var custom=sample.CopyWebRow();
+  custom.UA="WinTVBox/1.0";custom.Referer="https://example.org/";
+  if(!HeaderStation(custom,custom.Url,custom.UA,custom.Referer)||HeaderStation(custom,custom.Url,"other",custom.Referer)||
+     HeaderStation(custom,custom.Url,null,null))throw new IOException("直播入口未匹配频道请求头");
+  var handler=new StationSample();
+  using(var client=new System.Net.Http.HttpClient(handler)){
+   var direct=await GatewayTarget(custom,client);
+   var redirect=await GatewayTarget(custom,client);
+   if(handler.Calls!=2||direct!=custom.Url||!StationAdaptive(custom,direct)||redirect!="https://cdn.example.org/live.m3u8"||
+      StationAdaptive(custom,redirect))throw new IOException("直播入口跳转请求头未隔离");
+   Log("PASS 模拟直播入口 UA 和来源页、直出清单及跨站跳转隔离");
+  }
+  custom.Referer+="watch?id=7";
+  if(HeaderStation(custom,custom.Url,custom.UA,custom.Referer))throw new IOException("直播入口不应共享带参数的来源页");
   var saved=list;var queue=liveQueue;bool enabled=autoSwitch;
   try{
    var src=sources.Single(x=>x.Name=="直播   Supprise");
@@ -53,7 +82,12 @@ partial class TV {
     if(item.Url!=original||item.PlaylistSource!=src||activeDeck!=null)throw new IOException("直播入口丢失");
     Log("PASS "+name+" 无后缀直播入口 Windows 原生出画，保留原频道地址");
    }
-   var channel=items.First(x=>x.Title=="CCTV9");
+   var channel=items.First(x=>x.Title=="CCTV9").CopyWebRow();
+   channel.UA=desktop;
+   list=liveQueue=new List<Entry>{channel};
+   var tagged=new Deck(this,channel,true);
+   try{await tagged.Start(true);tagged.AssertFrames();}finally{tagged.Close();}
+   Log("PASS 自定义 UA 无后缀直播入口主窗口原生实播");
    var other=channels.First(x=>SameStation(channel,x)&&Hls(x.Url)&&new Uri(x.Url).Host=="play.kankanlive.com");
    list=liveQueue=new List<Entry>{channel,other};
    var race=new Deck(this,channel,true);
@@ -152,10 +186,10 @@ partial class TV {
   }
   async Task<bool> StartProbe(FramePlayer decoder,Entry entry,int run){
    try{
-    var target=StationGateway(entry,entry.Url)?await GatewayTarget(entry.Url):entry.Url;
+    var target=StationGateway(entry,entry.Url)?await GatewayTarget(entry):entry.Url;
     if(target==null||closed||generation!=run)return false;
-    if(!Hls(target)||HeaderStation(entry,entry.Url,entry.UA,entry.Referer))
-     await decoder.PrepareHls(entry.Url,entry.UA,entry.Referer,testingDeck,true);
+    if(StationAdaptive(entry,target))
+     await decoder.PrepareHls(target,entry.UA,entry.Referer,testingDeck,true);
     decoder.Send("loadfile",target,"replace");
     return true;
    }catch(Exception ex){
@@ -245,21 +279,22 @@ partial class TV {
    }
   }
  }
- static async Task<string> GatewayTarget(string url){
+ static async Task<string> GatewayTarget(Entry entry,System.Net.Http.HttpClient client=null){
   using(var limit=new CancellationTokenSource(2200))
-  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
-   req.Headers.UserAgent.ParseAdd(desktop);
-   using(var res=await playlistClient.SendAsync(req,System.Net.Http.HttpCompletionOption.ResponseHeadersRead,limit.Token).ConfigureAwait(false)){
+  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,entry.Url)){
+   req.Headers.UserAgent.ParseAdd(entry.UA??desktop);
+   if(entry.Referer!=null)req.Headers.Referrer=new Uri(entry.Referer);
+   using(var res=await (client??playlistClient).SendAsync(req,System.Net.Http.HttpCompletionOption.ResponseHeadersRead,limit.Token).ConfigureAwait(false)){
     if(res.IsSuccessStatusCode){
      var type=res.Content.Headers.ContentType;
-     return type!=null&&type.MediaType.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase)?url:null;
+     return type!=null&&type.MediaType.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase)?entry.Url:null;
     }
     return GatewayLocation(req.RequestUri,(int)res.StatusCode,res.Headers.Location);
    }
   }
  }
  static bool StationGateway(Entry ep,string url){
-  if(ep.PlaylistSource==null||ep.Room!=null||ep.Label!="LIVE"||ep.Url!=url||ep.UA!=null||ep.Referer!=null||!Media(url))return false;
+  if(ep.PlaylistSource==null||ep.Room!=null||ep.Label!="LIVE"||ep.Url!=url||!Media(url))return false;
   var uri=new Uri(url);
   if(!GatewayHost(uri)||uri.AbsolutePath.EndsWith("/"))return false;
   string ext=Path.GetExtension(uri.AbsolutePath);
@@ -267,14 +302,18 @@ partial class TV {
  }
  static bool TryFrames(Entry ep,string url,string agent,string referer){
   if(!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||ep.Room!=null)return false;
-  if(!Hls(url))return StationGateway(ep,url)&&FramesReady(url);
+  if(!Hls(url))return ep.UA==null&&ep.Referer==null&&StationGateway(ep,url)&&FramesReady(url);
   bool direct=(ep.PlaylistSource!=null||ep.DirectInput)&&ep.Url==url;
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   return FramesReady(url);
  }
+ // A redirect gets a fresh decoder without the original station's request headers.
+ static bool StationAdaptive(Entry entry,string target){
+  return target==entry.Url&&(!Hls(target)||HeaderStation(entry,target,entry.UA,entry.Referer));
+ }
  static bool HeaderStation(Entry ep,string url,string agent,string referer){
   return ep.PlaylistSource!=null&&ep.Room==null&&ep.Label=="LIVE"&&ep.Url==url&&ep.UA==agent&&ep.Referer==referer&&
-   AdaptiveHeaders(url,agent,referer);
+   (AdaptiveHeaders(url,agent,referer)||(agent!=null||referer!=null)&&StationGateway(ep,url)&&FramesReady(url)&&CanShareHlsHeaders(url,agent,referer));
  }
  static bool HeaderFeed(Entry ep,T4Option option,string url,string agent,string referer){
   return AdaptiveHeaders(url,agent,referer)&&FeedRequest(ep,option,url,agent,referer);

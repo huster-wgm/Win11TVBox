@@ -846,10 +846,10 @@ partial class TV {
        try{
         var mediaTarget=target;
         if(StationGateway(ep,target)){
-         mediaTarget=await GatewayTarget(target);
+         mediaTarget=await GatewayTarget(ep);
          if(closed||generation!=run)return;
          if(mediaTarget==null)throw new System.IO.IOException("频道入口未返回 HLS 清单");
-         adaptive=!Hls(mediaTarget);
+         adaptive=StationAdaptive(ep,mediaTarget);
          if(test)Log("直播入口定位 HLS "+new Uri(mediaTarget).IdnHost);
         }
         var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,audio:nativeAudio);
