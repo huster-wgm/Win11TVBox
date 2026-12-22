@@ -55,7 +55,33 @@ partial class TV {
   if(split.Length!=2||!Int32.TryParse(split[0],out min)||!Int32.TryParse(split[1],out sec)||min<0||sec<0||sec>=60)return raw;
   return (min<60?"":(min/60)+":")+(min%60).ToString("00")+":"+sec.ToString("00");
  }
- static List<Entry> BiliResults(string html,int page,out bool more){
+ static List<Entry> OfficialCards(string html){
+  var list=new List<Entry>();
+  var seen=new HashSet<string>();
+  // Only use the main poster link. Movies commonly point to an episode instead of a season.
+  foreach(Match card in Regex.Matches(html,@"<a class=""media-card-image"" href=""https://www\.bilibili\.com/bangumi/play/((?:ss|ep)[1-9][0-9]{0,11})(?:\?[^""]*)?""[^>]*>(.{1,5000}?)</a>",RegexOptions.Singleline,TimeSpan.FromSeconds(1))){
+   string link=card.Groups[1].Value,body=card.Groups[2].Value;
+   string id=link.StartsWith("ss")?link.Substring(2):link;
+   var img=Regex.Match(body,@"<img src=""([^""]+)"" alt=""([^""]+)""");
+   string title=RoomText(System.Net.WebUtility.HtmlDecode(img.Groups[2].Value));
+   if(title.Length==0||!seen.Add(id))continue;
+   string badge=RoomText(Regex.Match(body,@"class=""media-card-image-tag""[^>]*>([^<]+)").Groups[1].Value);
+   list.Add(new Entry{Season=id,Title=title,Label="B 站",Image=Cover(img.Groups[1].Value.Split('@')[0]),
+    Detail=badge==""?"官方片库":badge});
+  }
+  return list;
+ }
+ static async Task<List<Entry>> OfficialSearch(Source src,int page,CancellationToken stop){
+  string kind=src.Category=="biliAnime"?"bangumi":"pgc";
+  string url="https://search.bilibili.com/"+kind+"?keyword="+Uri.EscapeDataString(src.Url)+"&page="+page;
+  var html=Encoding.UTF8.GetString(await Get(url,desktop,stop));
+  stop.ThrowIfCancellationRequested();
+  bool more;
+  var cards=BiliResults(html,page,out more,true);
+  if(!more)foreach(var card in cards)card.LastPage=page;
+  return cards;
+ }
+ static List<Entry> BiliResults(string html,int page,out bool more,bool official=false){
   more=false;
   int start=html.IndexOf("window.__pinia=(function(",StringComparison.Ordinal);
   if(start<0)throw new IOException("未收到 B 站公开搜索页");
@@ -91,11 +117,12 @@ partial class TV {
    string key=m.Groups[1].Value,raw=m.Groups[2].Value,value;
    if(!values.TryGetValue(raw,out value))value=literal(raw);
    if(key=="page"&&current<0){Int32.TryParse(value,out current);continue;}
-   if(key=="numPages"&&pages<0){Int32.TryParse(value,out pages);continue;}
+   if(key=="numPages"&&pages<0){Int32.TryParse(value,out pages);if(official&&current>=0)break;continue;}
    if(key=="type"){finish();row.Clear();}
    row[key]=value;
   }
-  finish();
+  if(official)list=OfficialCards(html.Substring(0,start));
+  else finish();
   if(current!=page||pages<0||list.Count==0&&page<=pages)throw new IOException("B 站未返回所选页");
   more=page<pages;
   return list;
@@ -276,6 +303,49 @@ partial class TV {
    };
    strip.Children.Add(button);
   }
+ }
+ async Task CheckOfficialSearch(){
+  const string sample=@"<a class=""media-card-image"" href=""https://www.bilibili.com/bangumi/play/ss123?story_mode=1""><img src=""//i0.hdslb.com/a.jpg@362w"" alt=""&lt;em&gt;片名&lt;/em&gt;""><div class=""media-card-image-tag"">大会员</div></a>";
+  var cards=OfficialCards(sample+sample+sample.Replace("ss123","ss124")+sample.Replace("www.bilibili.com","other.example"));
+  cards.Add(new Entry{Title="片名",FilmId="1"});
+  if(cards.Count!=3||cards[0].Detail!="大会员"||cards[1].Season!="124"||cards[0].Title!="片名"||
+     GroupFilms(cards,"片名").Count!=3)throw new IOException("官方片库同名分季、角标或站点限制错误");
+  var oldScope=ParseScope("{\"search\":0}");
+  if(oldScope["biliAnime"]!=0||oldScope["biliMedia"]!=0)throw new IOException("旧配置中关闭的 B 站被启用");
+  ChangeTab(true);await WaitShelf();
+  var saved=scopeLevels;
+  try{
+   scopeLevels=AvailableProviders("",true).Select(ScopeKey).Distinct().ToDictionary(k=>k,k=>k=="biliAnime"||k=="biliMedia"?1:0);
+   if(Providers("",true).Count()!=2||Providers("",false).Any())throw new IOException("官方片库搜索范围错误");
+   var provider=Providers("中国",true).Single(s=>s.Category=="biliMedia");
+   var first=await SearchProvider(provider,1,CancellationToken.None);
+   var second=await SearchProvider(provider,2,CancellationToken.None);
+   if(!HasNextPage(first,1)||second.Count==0||second.All(x=>first.Any(y=>y.Season==x.Season)))
+    throw new IOException("官方影视翻页错误");
+   Log("PASS 官方影视 中国 第 1、2 页 "+first.Count+" / "+second.Count+" 项");
+   var movie=first.Concat(second).First(x=>x.Season.StartsWith("ep"));
+   var parts=await Episodes(movie);
+   if(!parts.Any(x=>"ep"+x.EP==movie.Season))throw new IOException("电影分集编号错误");
+   Log("PASS 官方电影 "+movie.Title+" "+movie.Season+" 详情匹配");
+   foreach(var term in new[]{"我在故宫修文物","那年那兔那些事儿"}){
+    recent.Clear();parent=null;versions=null;query.Clear();
+    sub=new Source{Category="all",Name=term,Url=term};
+    await SearchAll(sub,1,++version);
+    Log(term+" "+String.Join(" / ",scopeTiming.Select(x=>x.Key+" "+x.Value))+" "+String.Join("、",list.Take(5).Select(x=>x.Title+" "+x.Season)));
+    string expected=term=="我在故宫修文物"?"B 站影视":"B 站番剧";
+    var film=list.First(x=>x.Detail.StartsWith(expected)&&x.Title.Contains(term)&&x.Season!=null&&x.Image!=null&&x.Versions==null);
+    if(term=="我在故宫修文物")continue;
+    var old=list;
+    Play(film);
+    for(int i=0;i<150&&parent==null;i++)await Task.Delay(100);
+    if(parent!=old||list.Count==0||list[0].EP==null)throw new IOException("官方分集读取失败 "+status.Text);
+    var deck=new Deck(this,list[0],true);
+    try{await deck.Start(true);deck.AssertFrames();}finally{deck.Close();}
+    Back();
+    if(parent!=null||!list.Contains(film))throw new IOException("未返回官方片库结果");
+   }
+   Log("PASS 官方影视和番剧统一检索、选集、原生实播和返回");
+  }finally{scopeLevels=saved;recent.Clear();}
  }
  async Task CheckBiliOptions(){
   ChangeTab(true);

@@ -30,6 +30,11 @@ partial class TV {
     if(Int32.TryParse(Convert.ToString(pair.Value),out value)&&value>=0&&value<=2)result[pair.Key]=value;
    }
   }catch(ArgumentException){}catch(InvalidOperationException){}
+  // Existing users who disabled Bilibili should not start sending searches to its new tabs.
+  if(result.ContainsKey("search")&&result["search"]==0){
+   if(!result.ContainsKey("biliAnime"))result["biliAnime"]=0;
+   if(!result.ContainsKey("biliMedia"))result["biliMedia"]=0;
+  }
   return result;
  }
  void ReadScope(ImportPlan plan){
@@ -116,7 +121,7 @@ partial class TV {
   };
   apply.Click+=(s,e)=>{
    if(!options.Any(x=>x.Key!="index"&&x.Value.SelectedIndex>0)){note.Text="请至少保留一个影视搜索来源。";return;}
-   var values=options.Where(x=>x.Key==RabbitKey||x.Value.SelectedIndex<x.Value.Children.Count-1).ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex);
+   var values=options.Where(x=>x.Key==RabbitKey||x.Key=="biliAnime"||x.Key=="biliMedia"||x.Value.SelectedIndex<x.Value.Children.Count-1).ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex);
    if(hasSeed&&seed.IsChecked==true)values[SeedOptIn]=1;
    var json=new JavaScriptSerializer().Serialize(values);
    if(!(test?save(json):SaveText(ScopeFile(configUrl),json))){note.Text="无法保存搜索范围。";return;}

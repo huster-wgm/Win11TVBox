@@ -45,7 +45,8 @@ partial class TV {
  }
  static async Task<List<Entry>> Episodes(Entry e,bool collection=false){
   if(e.Season!=null){
-   var season=await Request("pgc/view/web/season?season_id="+Uri.EscapeDataString(e.Season),"result");
+   string parameter=e.Season.StartsWith("ep")?"ep_id="+Uri.EscapeDataString(e.Season.Substring(2)):"season_id="+Uri.EscapeDataString(e.Season);
+   var season=await Request("pgc/view/web/season?"+parameter,"result");
    return Items(season,"episodes").Where(x=>Regex.IsMatch(Read(x,"id"),"^[0-9]+$")).Select(x=>new Entry{Label="正片",Number=Read(x,"title"),Title=Read(x,"title")+"   "+Read(x,"long_title"),Detail=e.Title+"   "+Read(x,"badge"),EP=Read(x,"id"),Cid=Read(x,"cid"),UA=desktop,Image=Cover(Read(x,"cover"))}).ToList();
   }
   var video=await Request("x/web-interface/view?bvid="+e.BV,"data");

@@ -233,6 +233,7 @@ partial class TV {
     if(name=="专题筛选"){await CheckBiliOptions();continue;}
     if(name=="兔小贝"){await CheckRabbit();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
+    if(name=="官方片库"){await CheckOfficialSearch();continue;}
     if(name=="专题缓存"){await CheckTopicCache();continue;}
     if(name=="哔哩合集"){await CheckBiliCollection();continue;}
     if(name=="哔哩备线"){await CheckBiliBackup();continue;}

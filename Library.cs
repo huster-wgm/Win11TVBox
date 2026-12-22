@@ -254,7 +254,7 @@ partial class TV {
   Find<TextBlock>("hint").Text=query.Text==""?hint:"";
   Find<Button>("search").ToolTip=(InDrive||InDriveSearch)&&canSearch?"输入时筛选当前列表，回车搜索已选目录及子目录。仅在本机检索。":hint+"  (Ctrl+F)";
   Find<Button>("search").IsEnabled=canSearch;
-  bool hasArt=InClips||InBiliSearch||InRabbit||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.RabbitVideo||x.FilmId!=null||x.LibPath!=null));
+  bool hasArt=InClips||InBiliSearch||InRabbit||!CloudResults&&parent==null&&candidates.Any(x=>x.Image!=null&&(x.RabbitVideo||x.FilmId!=null||x.LibPath!=null||x.Season!=null));
   var view=Find<Button>("view");view.Visibility=hasArt||IsLive?Visibility.Visible:Visibility.Collapsed;
   wall=InShelf||(IsLive?!compactLive:hasArt&&!compact);
   bool channels=IsLive&&wall;
