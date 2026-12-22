@@ -353,10 +353,11 @@ partial class TV {
  }
  static string FrameRetryKey(string url){
   var uri=new Uri(url);
+  // Match and commentary are encoded in the path. A renewed token is still the same feed.
+  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top")return uri.IdnHost+uri.AbsolutePath;
   if(!Hls(url)&&(uri.AbsolutePath.EndsWith(".php",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(uri.AbsolutePath)==""))
    return FileKey(url);
-  // A single expired sports manifest says nothing about other events on the CDN.
-  return LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"?uri.IdnHost+uri.AbsolutePath:uri.IdnHost;
+  return uri.IdnHost;
  }
  static bool FramesReady(string url){
   DateTime retry;

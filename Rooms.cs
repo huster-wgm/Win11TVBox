@@ -106,7 +106,7 @@ partial class TV {
  }
  async Task<List<Entry>> RoomPage(Source src,int page,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
   if(src.Room==LiveGzLabel)return await GzPage(src);
-  if(src.Room==BallLabel)return await BallPage(src.RoomGroup);
+  if(src.Room==BallLabel)return await BrowseBall(src,()=>BallRead("/"));
   if(src.Room==AllLive)return await PlatformPage(src,page);
   int request=version;bool more;
   bool hu=src.Room==Huya,search=!String.IsNullOrEmpty(src.RoomQuery);
@@ -223,7 +223,7 @@ partial class TV {
   var tabs=section.Room==LiveGzLabel?gzTabs:section.Room==BallLabel?ballTabs:section.Room==AllLive?platforms:section.Room==Huya?huGroups:dyGroups;
   int current=section.RoomGroup;
   Action<int> select=n=>{
-   if(section.Room==LiveGzLabel)section.RefreshSchedule=n==current;
+   if(section.Room==LiveGzLabel||section.Room==BallLabel)section.RefreshSchedule=n==current;
    section.RoomGroup=n;section.RoomQuery=null;ShowList(1);
   };
   if(section.RoomQuery!=null){

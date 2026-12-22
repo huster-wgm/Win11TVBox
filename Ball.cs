@@ -23,9 +23,9 @@ partial class TV {
   e.Room=LiveGzLabel;e.Id=id;
   e.Detail=LiveGzLabel+"   ·   "+(id[0]=='1'?"足球":"篮球")+"   ·   "+id.Substring(2);
  }
- static readonly string[] ballTabs={"当前赛事","近一小时开赛","足球","篮球","未来 24 小时"};
+ static readonly string[] ballTabs={"当前赛事","近一小时开赛","足球","篮球","未来 24 小时","未来 7 天"};
  static string BallHint(int group,int count){
-  if(group==4)return count==0?"未来 24 小时暂无赛程":"北京时间   ·   点击待开赛场次检查直播信号，开播后在当前窗口播放";
+  if(group>=4)return count==0?ballTabs[group]+"暂无赛程":"北京时间   ·   点击当前分类刷新，点击比赛实时检查是否开播";
   return count==0?"此分类暂无直播，可查看未来 24 小时赛程":"88 看球   ·   公开替代线路   ·   可筛选球队或赛事，部分场次暂无信号";
  }
  static int MatchSport(string league){
@@ -52,6 +52,25 @@ partial class TV {
  static async Task<List<Entry>> BallPage(int group,CancellationToken stop=default(CancellationToken)){
   return BallSchedule(await BallRead("/",null,stop),group,DateTime.UtcNow.AddHours(8));
  }
+ // Only browsing shares a schedule. Playback and same-match checks always use BallPage.
+ static async Task<List<Entry>> BrowseBall(Source src,Func<Task<string>> fetch){
+  int group=src.RoomGroup;
+  var read=src.BallScheduleRead;
+  bool force=src.RefreshSchedule;
+  src.RefreshSchedule=false;
+  if(read==null||read.IsCompleted&&(force||DateTime.UtcNow>=src.BallScheduleUntil)){
+   src.BallScheduleRead=read=fetch();
+   src.BallScheduleUntil=DateTime.UtcNow.AddSeconds(60);
+  }
+  try{
+   var html=await read;
+   if(!html.Contains("list-group-item group-game-item"))throw new IOException("未收到 88 看球赛程，点击当前分类重试");
+   return BallSchedule(html,group,DateTime.UtcNow.AddHours(8));
+  }catch{
+   if(read==src.BallScheduleRead)src.BallScheduleRead=null;
+   throw;
+  }
+ }
  static List<Entry> BallSchedule(string html,int group,DateTime now){
   var rows=new List<Entry>();var seen=new HashSet<string>();
   string day="";
@@ -60,13 +79,13 @@ partial class TV {
    string line=RoomText(Regex.Replace(item,"<[^>]*>"," "));
    if(li.Groups[1].Value=="live-list-group-time"){day=line;continue;}
    var m=Regex.Match(line,@"^(\d\d:\d\d) (\S+) (.+?) VS (.+?) (直播中|暂无|未开始|待开赛)$");
-   if(!m.Success)continue;
+   if(!m.Success||m.Groups[4].Value=="电视直播")continue;
    DateTime start;
    if(!DateTime.TryParseExact(day+" "+m.Groups[1].Value,"yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out start))continue;
    var elapsed=(now-start).TotalMinutes;
    bool upcoming=m.Groups[5].Value!="直播中"||elapsed< -15;
-   if(group==4){
-    if(!upcoming||elapsed>=0||elapsed< -1440)continue;
+   if(group>=4){
+    if(!upcoming||elapsed>=0||elapsed< -(group==4?1440:7*1440))continue;
    }else{
     if(upcoming||elapsed>(group==1?60:150))continue;
     if(group>=2&&MatchSport(m.Groups[2].Value)!=group)continue;
@@ -77,7 +96,7 @@ partial class TV {
    rows.Add(new Entry{Room=BallLabel,MatchStart=start,Upcoming=upcoming,Number=upcoming?start.ToString("MM-dd HH:mm"):m.Groups[1].Value,ChannelGroup=league,Title=title,HomeTeam=m.Groups[3].Value,AwayTeam=m.Groups[4].Value,Detail=league+"   "+(upcoming?start.ToString("MM-dd HH:mm")+"   点击检查是否开播":m.Groups[1].Value),
     Id=id,Label="LIVE",Url=BallRoot+"/live/"+id+"/play",UA=desktop});
   }
-  return group==4?rows.OrderBy(x=>x.MatchStart).ToList():rows.OrderByDescending(x=>x.MatchStart).ToList();
+  return group>=4?rows.OrderBy(x=>x.MatchStart).ToList():rows.OrderByDescending(x=>x.MatchStart).ToList();
  }
  static readonly string[] ballHosts={"sphscdnct.inter.71edge.com","pullal-ibo.njyg56.com","rrty-sound.hunbiad.cn","hello.ooo0ooo.top","www.rtmpcdn.com"};
  static List<string> BallLinks(D data){
@@ -191,7 +210,7 @@ partial class TV {
   var prior=index.Until;
   var timer=System.Diagnostics.Stopwatch.StartNew();
   var result=await LookupGz(index,id,()=>BallPage(id[0]=='1'?2:3,stop),e=>BallStreams(e,stop),
-   ()=>stop.IsCancellationRequested||cancelled());
+   ()=>stop.IsCancellationRequested||cancelled(),room);
   if(Environment.GetCommandLineArgs().Contains("--test"))
    Log("吃瓜同场"+(prior==index.Until?"复用赛程":"更新赛程")+" "+timer.ElapsedMilliseconds+"ms");
   if(InRooms&&section.Room==LiveGzLabel&&index.Decorate(list)>0)Filter(true);
@@ -199,9 +218,11 @@ partial class TV {
   return result;
  }
  static async Task<Tuple<Entry,List<string>>> LookupGz(GzMatchIndex index,string id,Func<Task<List<Entry>>> schedule,
-   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled){
+   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled,Entry scheduled=null){
   if(cancelled())throw new OperationCanceledException();
+  bool timed=scheduled!=null&&scheduled.MatchStart!=default(DateTime);
   var cached=index.Get(id);
+  if(timed&&cached!=null&&!SameGzTime(scheduled,cached))cached=null;
   if(cached!=null){
    // Recheck the original public marker, including the sport and the entire match number.
    var refreshed=await FindLiveGzMatch(id,new[]{cached},lookup,cancelled);
@@ -209,6 +230,8 @@ partial class TV {
    index.Matches.Remove(id);
   }
   var events=await schedule();
+  // Apply the same time window before the 40-match cap and before requesting signal lists.
+  if(timed)events=events.Where(e=>SameGzTime(scheduled,e)).ToList();
   return await FindLiveGzMatch(id,events,lookup,cancelled,index);
  }
  static string GzMarker(List<string> lines){
@@ -334,6 +357,14 @@ partial class TV {
   await LookupGz(index,room.Id,schedule,get,()=>false);
   if(scans!=4)throw new IOException("过期同场索引没有刷新");
   Log("PASS 两场一次赛程查询，第二场单请求刷新信号；过期、冲突、队名及时差过滤");
+  var crowded=Enumerable.Range(0,45).Select(n=>new Entry{Room=BallLabel,ChannelGroup="NBA",Id=(n+1).ToString(),
+    MatchStart=now.AddHours(8).AddMinutes(16)}).ToList();
+  var timedIndex=new GzMatchIndex{Until=DateTime.UtcNow.AddMinutes(1)};
+  timedIndex.Matches[room.Id]=crowded[0];
+  crowded.Add(events[0]);calls=0;
+  var timedHit=await LookupGz(timedIndex,room.Id,()=>Task.FromResult(crowded),get,()=>false,card);
+  if(timedHit==null||timedHit.Item1!=events[0]||calls!=1)throw new IOException("未在同场查询前过滤时间");
+  Log("PASS 吃瓜先排除错时缓存和 45 场无关比赛，仅请求 1 场公开信号");
   Log("PASS 吃瓜同场样本：直播识别、公开 HTTPS、完整编号、项目、待开赛、重复与取消");
  }
  async Task CheckSchedule(){
@@ -348,16 +379,39 @@ partial class TV {
     LiveMatch(next,BallSchedule(live.Replace("甲 VS","戊 VS"),0,now))!=null||BallSchedule(sample,4,now.AddDays(-1)).Single().Id!="101"||BallSchedule(sample,4,now.AddDays(-2)).Any())
    throw new IOException("赛程分类或场次匹配错误");
   Log("PASS 模拟开赛、时间范围、队名变化与比赛编号隔离");
+  var week=BallSchedule(sample,5,now.AddDays(-6));
+  if(week.Count!=2||week[0].Id!="101"||week.Any(e=>!e.Upcoming)||
+     BallSchedule(sample,5,now.AddDays(-8)).Any()||BallSchedule(sample.Replace("甲 VS 乙","甲 VS 电视直播"),5,now).Any())
+   throw new IOException("七日赛程顺序、时限或频道过滤错误");
+  var pending=new TaskCompletionSource<string>();
+  int calls=0;
+  var src=new Source{Room=BallLabel,RoomGroup=4};
+  string today=sample.Replace("2026-12-22",DateTime.UtcNow.AddHours(8).AddDays(3).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture));
+  Func<Task<string>> read=()=>{calls++;return calls==1?pending.Task:Task.FromResult(today);};
+  var day=BrowseBall(src,read);
+  src.RoomGroup=5;
+  var seven=BrowseBall(src,read);
+  pending.SetResult(today);
+  if((await day).Any()||(await seven).Count!=2||(await BrowseBall(src,read)).Count!=2||calls!=1)
+   throw new IOException("并行分类未正确复用赛程");
+  src.RefreshSchedule=true;
+  await BrowseBall(src,read);
+  src.BallScheduleUntil=DateTime.MinValue;
+  try{await BrowseBall(src,()=>Task.FromResult("<html></html>"));throw new Exception("错误页进入缓存");}catch(IOException){}
+  await BrowseBall(src,read);
+  if(calls!=3||src.RefreshSchedule)throw new IOException("手动刷新或异常重试失败");
+  Log("PASS 七日赛程边界、并行分类共用请求、手动刷新、过期和错误恢复");
   ChangeTab(false);nav.SelectedItem=sources.Single(x=>x.Room==BallLabel);
   for(int i=0;i<160&&loading;i++)await Task.Delay(100);
-  foreach(int group in new[]{4,2,3}){
+  foreach(int group in new[]{4,5,2,3}){
    Find<System.Windows.Controls.StackPanel>("shortcuts").Children.OfType<System.Windows.Controls.Button>()
     .Single(x=>Equals(x.Content,ballTabs[group])).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
    for(int i=0;i<160&&loading;i++)await Task.Delay(100);
-   if(loading||section.RoomGroup!=group||list.Any(x=>group==4?!x.Upcoming:x.Upcoming||MatchSport(x.ChannelGroup)!=group))throw new IOException("赛事分类切换错误");
+   if(loading||section.RoomGroup!=group||list.Any(x=>group>=4?!x.Upcoming:x.Upcoming||MatchSport(x.ChannelGroup)!=group))throw new IOException("赛事分类切换错误");
    Log(ballTabs[group]+" "+list.Count+" 场");
-   if(group==4){
+   if(group>=4){
     if(liveQueue.Count!=0||list.Count==0||!list.SequenceEqual(list.OrderBy(x=>x.MatchStart)))throw new IOException("待开赛队列错误");
+    if(group==5)continue;
     await Task.Delay(300);Capture(w,"ball-schedule.png");
     var match=list.Last();Play(match);
     for(int i=0;i<160&&status.Text.StartsWith("正在检查");i++)await Task.Delay(100);

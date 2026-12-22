@@ -139,6 +139,8 @@ class Source {
  public bool ListenMore,MoreLessons,MoreMdd,MoreShares,MoreWasu;
  public string Room,RoomQuery;public int RoomGroup;public bool MoreRooms,RoomSearch;
  public bool RefreshSchedule;
+ internal Task<string> BallScheduleRead;
+ internal DateTime BallScheduleUntil;
  public string ScheduleNote;
  public Catalog Site; public string Name,Url,UA,Category,Section,Referer;
  internal string ReplayTerm;
