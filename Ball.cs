@@ -16,7 +16,7 @@ partial class TV {
   if(!Media(url))return null;
   var uri=new Uri(url);
   if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.IdnHost!="pullgz721.qmuiw.com"||uri.Fragment!="")return null;
-  var m=Regex.Match(uri.AbsolutePath,@"\A/live/sd-([12]-[1-9][0-9]{5,11})\z");
+  var m=Regex.Match(uri.AbsolutePath,@"\A/live/(?:sd|hd-zh|hd-en)-([12]-[1-9][0-9]{5,11})\z");
   return m.Success?m.Groups[1].Value:null;
  }
  static void MarkLiveGz(Entry e,string id){
@@ -259,6 +259,14 @@ partial class TV {
   if(FrameRetryKey(input)==FrameRetryKey(input.Replace("3951446","3951447"))||
      FrameRetryKey(input)!=FrameRetryKey(input.Replace("sample","refreshed")))throw new IOException("赛事解码冷却范围错误");
   var room=AddressEntry(input,true);
+  var zh=input.Replace("sd-","hd-zh-");
+  var en=input.Replace("sd-","hd-en-");
+  var offered=new D{{"lines",new[]{zh,en,input,zh.Replace("sample","new"),en.Replace("3951446","3951447"),
+   input.Replace("sd-","hd-"),zh.Replace("zh-2","zh-1"),zh.Replace(".com/",".com.example/")}.Select(x=>new D{{"url",x}}).ToArray()}};
+  if(!GzLines(offered,room.Id).Select(x=>x.Url).SequenceEqual(new[]{zh,en,input})||
+     !GzLines(offered,room.Id,zh).Select(x=>x.Url).SequenceEqual(new[]{en,input})||
+     AddressEntry(en,true).Id!=room.Id||FrameRetryKey(zh)==FrameRetryKey(en))throw new IOException("吃瓜多线匹配异常");
+  Log("PASS 吃瓜解说线路顺序、同场隔离、去重和重连跳过原线路");
   var play=new D{{"parse",0},{"url",input},{"header",new D{{"Referer","https://example.org/"}}}};
   var json=new System.Web.Script.Serialization.JavaScriptSerializer();
   var parsed=AddressEntry(json.Serialize(play),true);

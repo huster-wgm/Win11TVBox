@@ -375,16 +375,26 @@ partial class TV {
    Get<TextBlock>("trackInfo").Text=room.Detail;
    if(room.Room==LiveGzLabel){
     bool plugin=room.MatchStart!=default(DateTime);
+    var signals=new List<GzLine>();
     if(plugin){
      clock.Text="正在获取吃瓜信号…";
-     room.Url=null;
-     try{room.Url=await GzSignal(room,()=>closed);}
+     room.Url=null;room.UA=null;
+     try{signals=GzLines(await GzRequest(room.Id,()=>closed),room.Id,recovering?lastRoomStream:null);}
      catch(Exception){if(closed||!tv.autoSwitch)throw;}
      if(closed)throw new OperationCanceledException();
-     if(room.Url==null&&!tv.autoSwitch)throw new System.IO.IOException("吃瓜暂未提供本场信号");
+     if(signals.Count==0&&!tv.autoSwitch)throw new System.IO.IOException("吃瓜暂未提供本场信号");
+    }else if(room.Url!=null&&(!recovering||!tv.autoSwitch||lastRoomStream!=room.Url)){
+     signals.Add(new GzLine{Url=room.Url,UA=room.UA,Name="赛事直链"});
     }
-    if(room.Url!=null&&(!recovering||!tv.autoSwitch||lastRoomStream!=room.Url)){
-     try{await LoadTrack(room,room.Url);lastRoomStream=room.Url;return;}
+    foreach(var signal in signals){
+     room.Url=signal.Url;room.UA=signal.UA;
+     clock.Text="正在连接"+signal.Name+"…";
+     if(testingDeck)Log("吃瓜尝试 "+signal.Name);
+     try{
+      await LoadTrack(room,room.Url);lastRoomStream=room.Url;
+      if(plugin&&!closed)Get<TextBlock>("sourceName").Text=LiveGzLabel+" · "+signal.Name;
+      return;
+     }
      catch(Exception){if(closed||!tv.autoSwitch)throw;}
      generation++;Stop();
     }

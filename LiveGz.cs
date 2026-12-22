@@ -70,13 +70,21 @@ partial class TV {
   if(autoSwitch)foreach(var index in gzIndex)index.Decorate(rows);
   return rows.OrderBy(x=>x.Upcoming).ThenBy(x=>Math.Abs((x.MatchStart-now).TotalSeconds)).ToList();
  }
- static async Task<string> GzSignal(Entry entry,Func<bool> cancelled){
-  var result=await GzRequest(entry.Id,cancelled);
-  string url=Read(result,"url");
-  var headers=new PlaybackHeaders();
-  headers.Set("User-Agent",Read(result,"ua"));
-  entry.UA=headers.Agent;
-  return LiveGzId(url)==entry.Id?url:null;
+ sealed class GzLine {public string Url,UA,Name;}
+ static List<GzLine> GzLines(D result,string id,string previous=null){
+  var lines=new List<GzLine>();
+  var paths=new HashSet<string>();
+  if(previous!=null&&LiveGzId(previous)==id)paths.Add(new Uri(previous).AbsolutePath);
+  foreach(var item in Items(result,"lines")){
+   string url=Read(item,"url");
+   if(String.IsNullOrEmpty(id)||url==null||url.Length>4096||LiveGzId(url)!=id)continue;
+   string path=new Uri(url).AbsolutePath;
+   if(!paths.Add(path))continue;
+   var headers=new PlaybackHeaders();
+   headers.Set("User-Agent",Read(item,"ua"));
+   lines.Add(new GzLine{Url=url,UA=headers.Agent,Name=path.Contains("hd-zh-")?"中文解说":path.Contains("hd-en-")?"英文解说":"赛场原声"});
+  }
+  return lines;
  }
  async Task CheckGzSwitch(){
   ChangeTab(false);
@@ -139,14 +147,16 @@ partial class TV {
     continue;
    }
    foreach(var entry in list.Where(e=>!e.Upcoming).Take(3)){
-    string link=await GzSignal(entry,()=>false);
-    if(link==null)continue;
-    Log("PASS 吃瓜原插件返回同项目、同编号的直播地址");
-    try{
-     var manifest=await Get(link,entry.UA??desktop);
-     if(HlsManifest(manifest))await Watch(entry,true);
-     else Log("吃瓜原站未返回 HLS 清单");
-    }catch(Exception ex){Log("吃瓜原站试播失败 "+ex.GetType().Name);}
+    var lines=GzLines(await GzRequest(entry.Id,()=>false),entry.Id);
+    if(lines.Count==0)continue;
+    Log("PASS 吃瓜原插件返回同项目、同编号的直播地址 "+lines.Count+" 条");
+    foreach(var line in lines){
+     try{
+      var manifest=await Get(line.Url,line.UA??desktop);
+      if(HlsManifest(manifest)){await Watch(entry,true);break;}
+      else Log("吃瓜原站未返回 HLS 清单");
+     }catch(Exception ex){Log("吃瓜原站 "+line.Name+" 试播失败 "+ex.GetType().Name);}
+    }
     break;
    }
   }

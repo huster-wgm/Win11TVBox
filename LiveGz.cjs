@@ -8,7 +8,12 @@ async function read(key){
  const host=await open('livegz','');
  try{
   if(!match){
-   const result=await host.call('category',key,1,false,{});
+   // Retry a failed schedule read once within the same overall deadline.
+   const schedule=()=>host.call('category',key,1,false,{});
+   const result=await schedule().catch(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,250));
+    return schedule();
+   });
    if(!Array.isArray(result.list))throw Error();
    const list=[];
    for(const row of result.list.slice(0,100)){
@@ -23,21 +28,23 @@ async function read(key){
   const flags=String(detail?.vod_play_from||'').split('$$$');
   const groups=String(detail?.vod_play_url||'').split('$$$');
   let tries=0;
+  const lines=[];
   for(const [i,group] of groups.entries()){
    for(const line of group.split('#')){
     const pos=line.indexOf('$');
     if(pos<0||!line.slice(pos+1))continue;
-    if(++tries>4)return {};
+    if(++tries>4)return {lines};
     try{
      const p=await host.call('play',flags[i]||'',line.slice(pos+1),[]);
      const u=new URL(p.url);
      if(Number(p.parse||0)===0&&Number(p.jx||0)===0&&!u.username&&!u.password&&!u.hash&&
-        u.origin==='https://pullgz721.qmuiw.com'&&u.pathname==='/live/sd-'+key&&u.href.length<=4096)
-      return {url:u.href,ua:typeof p.header?.['User-Agent']==='string'?p.header['User-Agent'].slice(0,512):''};
+        u.origin==='https://pullgz721.qmuiw.com'&&u.href.length<=4096&&
+        ['sd','hd-zh','hd-en'].some(type=>u.pathname==='/live/'+type+'-'+key))
+      lines.push({url:u.href,ua:typeof p.header?.['User-Agent']==='string'?p.header['User-Agent'].slice(0,512):''});
     }catch{}
    }
   }
-  return {};
+  return {lines};
  }finally{host.close();}
 }
 read(process.argv[2]).then(result=>{
