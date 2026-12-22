@@ -237,6 +237,7 @@ partial class TV {
     if(name=="糯米原生"){await CheckNuomiNative();continue;}
     if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
+    if(name=="韩迷检索"||name=="韩迷电影"){await CheckHjSearch(name=="韩迷电影");continue;}
     if(name=="弹幕导入"){await CheckImportedComments();continue;}
     if(name=="哔哩原生"){await CheckComments(true);continue;}
     if(name=="弹幕"){await CheckComments();continue;}

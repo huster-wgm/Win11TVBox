@@ -12,8 +12,18 @@ partial class TV {
  Entry[] versions;
  static List<Entry> GroupFilms(List<Entry> all,string term){
   var grouped=new List<Entry>();
-  foreach(var g in all.GroupBy(f=>f.Season!=null?"season:"+f.Season:f.RabbitVideo?"rabbit:"+f.Id:ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
-   bool ambiguous=g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
+  var dated=new Dictionary<Entry,string>();
+  ILookup<string,Entry> byTitle=null;
+  foreach(var film in all.Where(f=>f.FilmId!=null&&!f.ShortForm&&!IsMdd(f.Site)&&!ShortDrama(f.Site)&&
+    !String.IsNullOrEmpty(f.Title)&&!String.IsNullOrEmpty(f.Year)&&(f.Title.EndsWith(")")||f.Title.EndsWith("）")))){
+   string title=Canon(WithoutReleaseYear(film.Title,film.Year));
+   if(title==Canon(film.Title))continue;
+   if(byTitle==null)byTitle=all.Where(f=>!f.ShortForm&&!IsMdd(f.Site)&&!ShortDrama(f.Site)&&(f.FilmId!=null||f.LibPath!=null)).ToLookup(f=>Canon(f.Title));
+   if(byTitle[title].Any(f=>f.Year==film.Year&&CompatibleType(f.WorkType,film.WorkType)))
+    dated[film]=title;
+  }
+  foreach(var g in all.GroupBy(f=>f.Season!=null?"season:"+f.Season:f.RabbitVideo?"rabbit:"+f.Id:ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:dated.ContainsKey(f)?dated[f]:Canon(f.Title))){
+   bool ambiguous=g.Any(dated.ContainsKey)||g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
    foreach(var edition in g.GroupBy(f=>ambiguous?f.Year??"":"")){
     bool mixed=edition.Where(x=>x.WorkType!=null).Select(x=>x.WorkType).Distinct().Skip(1).Any();
     foreach(var kind in edition.GroupBy(x=>mixed?x.WorkType:null)){
@@ -31,7 +41,7 @@ partial class TV {
   }
   JoinGimySeason(grouped);
   string queryTitle=Canon(term);
-  return grouped.OrderByDescending(f=>Canon(f.Title)==queryTitle||f.Versions!=null&&f.Versions.Any(v=>Gimy(v.Site)&&Canon(v.Title)==queryTitle))
+  return grouped.OrderByDescending(f=>Canon(f.Title)==queryTitle||f.Versions!=null&&f.Versions.Any(v=>Canon(v.Title)==queryTitle))
    .ThenByDescending(f=>f.Versions!=null).ToList();
  }
  async void SelectVersion(Entry film){
@@ -51,7 +61,12 @@ partial class TV {
  // Some catalogues append the release year to distinguish two adaptations.
  static string WithoutReleaseYear(string name,string year){
   string title=(name??"").Trim();
-  if(!Regex.IsMatch(year??"",@"^(19|20)\d{2}$")||!title.EndsWith(year,StringComparison.Ordinal))return title;
+  if(!Regex.IsMatch(year??"",@"^(19|20)\d{2}$"))return title;
+  if(title.EndsWith("("+year+")",StringComparison.Ordinal)||title.EndsWith("（"+year+"）",StringComparison.Ordinal)){
+   string bare=title.Substring(0,title.Length-6).TrimEnd();
+   return bare.Length>=2?bare:title;
+  }
+  if(!title.EndsWith(year,StringComparison.Ordinal))return title;
   string stem=title.Substring(0,title.Length-4).TrimEnd();
   return stem.Length>=2&&(!Char.IsDigit(stem[stem.Length-1])||stem.Length<title.Length-4)?stem:title;
  }
@@ -76,7 +91,7 @@ partial class TV {
    return GimyAlias(a,b.Site,b.Series,b.Year)&&!b.Single&&!b.ShortForm&&b.WorkType!="电影"&&EpisodeKey(a.Title)==EpisodeKey(b.Title);
   var x=EpisodeKey(a.Title);var y=EpisodeKey(b.Title);
   if(x!=""&&x==y)return true;
-  const string movie="^(正片|(?:HD|BD)(?:中字|国语版?|高清)?|高清|全集|集1|1080P|蓝光)$";
+  const string movie="^(正片|(?:HD|BD)(?:中字版?|国语版?|高清)?|高清|全集|集1|1080P|蓝光)$";
   return a.WorkType!="剧集"&&b.WorkType!="剧集"&&a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
  IEnumerable<Source> Providers(string term,bool bili){

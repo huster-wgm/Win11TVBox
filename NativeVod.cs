@@ -84,6 +84,110 @@ partial class TV {
   int p1=ReboPages(a),p2=ReboPages(b);
   return JoinRebo(first,second,p1==0||p2==0?0:Math.Max(p1,p2));
  }
+ static bool HjCategory(D row){
+  return Regex.IsMatch(Read(row,"type_id"),@"^(5|6|7|8|9|10|11|14|20|64|67)$");
+ }
+ static bool HjProduction(D row){
+  return Read(row,"type_id")=="14"||HjCategory(row)&&Read(row,"vod_area").Contains("韩国");
+ }
+ // The compact response lacks production area and year. Do not publish
+ // candidates until the ID lookup confirms the same films on the same page.
+ static async Task<D> HjById(string query,Func<string,CancellationToken,Task<D>> read,CancellationToken stop){
+  var page=await read("ac=list&"+query,stop);
+  if(page==null||!page.ContainsKey("list")||page["list"]==null||page["list"] is string)return null;
+  var candidates=Items(page,"list").Where(HjCategory).ToList();
+  var ids=candidates.Select(x=>Read(x,"vod_id")).ToArray();
+  if(ids.Length>40||ids.Distinct().Count()!=ids.Length||ids.Any(id=>!Regex.IsMatch(id,@"\A[0-9]{1,16}\z")))return null;
+  var result=new D(page);
+  if(ids.Length==0){result["list"]=new D[0];return result;}
+  var detail=await read("ac=detail&ids="+String.Join(",",ids),stop);
+  if(detail==null)return null;
+  var byId=Items(detail,"list").ToLookup(x=>Read(x,"vod_id"));
+  var rows=new List<D>();
+  foreach(var film in candidates){
+   var hits=byId[Read(film,"vod_id")];
+   if(hits.Count()!=1)return null;
+   var row=hits.First();
+   if(Canon(Read(film,"vod_name"))==""||Canon(Read(row,"vod_name"))!=Canon(Read(film,"vod_name"))||
+      Read(row,"type_id")!=Read(film,"type_id")||Read(row,"type_id")!="14"&&Read(row,"vod_area")=="")return null;
+   rows.Add(row);
+  }
+  result["list"]=rows.ToArray();
+  return result;
+ }
+ static async Task<D> HjSearch(string query,Func<string,CancellationToken,Task<D>> read,CancellationToken stop){
+  using(var batch=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   try{
+    var direct=OptionalLine(t=>read("ac=detail&"+query,t),batch.Token);
+    if(await Task.WhenAny(direct,Task.Delay(1500,batch.Token))==direct){
+     stop.ThrowIfCancellationRequested();
+     var ready=await direct;
+     if(ready!=null)return ready;
+    }
+    stop.ThrowIfCancellationRequested();
+    var backup=OptionalLine(t=>HjById(query,read,t),batch.Token);
+    var first=await Task.WhenAny(direct,backup);
+    var data=await first;
+    if(data==null)data=await (first==direct?backup:direct);
+    stop.ThrowIfCancellationRequested();
+    return data;
+   }finally{batch.Cancel();}
+  }
+ }
+ async Task CheckHjSearch(bool playback){
+  var compact=Json("{'pagecount':5,'list':[{'vod_id':'1','type_id':'14','vod_name':'样例'},{'vod_id':'2','type_id':'10','vod_name':'同名'},{'vod_id':'3','type_id':'66'}]}");
+  var details=Json("{'list':[{'vod_id':'2','type_id':'10','vod_name':'同名','vod_area':'美国'},{'vod_id':'1','type_id':'14','vod_name':'样例'}]}");
+  int calls=0;
+  var fast=await HjSearch("pg=1",(q,t)=>{calls++;return Task.FromResult(details);},CancellationToken.None);
+  if(fast!=details||calls!=1)throw new Exception("韩迷快请求重复查询");
+  CancellationToken slow=CancellationToken.None;
+  var fallback=await HjSearch("pg=2&wd=x",async (q,t)=>{
+   if(q=="ac=detail&pg=2&wd=x"){slow=t;await Task.Delay(5500,t);return null;}
+   if(q=="ac=list&pg=2&wd=x")return compact;
+   return q=="ac=detail&ids=1,2"?details:null;
+  },CancellationToken.None);
+  if(!slow.IsCancellationRequested||fallback==null||Read(fallback,"pagecount")!="5"||
+     Read(Items(fallback,"list").Where(HjProduction).Single(),"vod_id")!="1")throw new Exception("韩迷备用查询分页、地区过滤或取消失败");
+  var wrong=Json("{'list':[{'vod_id':'1','type_id':'14','vod_name':'别名'},{'vod_id':'2','type_id':'10','vod_name':'同名'}]}");
+  if(await HjById("pg=1",(q,t)=>Task.FromResult(q.StartsWith("ac=list")?compact:wrong),CancellationToken.None)!=null)
+   throw new Exception("编号相同片名不同仍接受详情");
+  calls=0;
+  var empty=await HjSearch("pg=1",(q,t)=>{
+   calls++;
+   if(q.StartsWith("ac=detail"))throw new HttpRequestException();
+   return Task.FromResult(Json("{'list':[{'type_id':'66','vod_id':'3'}]}"));
+  },CancellationToken.None);
+  if(calls!=2||empty==null||Items(empty,"list").Any())throw new Exception("非韩迷分类不应触发额外详情请求");
+  Log("PASS 韩迷正常请求只发一次，慢请求按编号补查、取消、分页和地区隔离");
+  var hj=Providers("寄生虫",true).Single(x=>x.Name=="韩迷");
+  var gy=Providers("寄生虫",true).Single(x=>x.Name=="光影");
+  var real=await HjById("pg=1&wd="+Uri.EscapeDataString(hj.Url),(q,t)=>Feed("hj",q,t),CancellationToken.None);
+  real["list"]=Items(real,"list").Where(HjProduction).ToArray();
+  var korean=NativeCards(hj.Site,real,"hj").Single(x=>x.Title=="寄生虫(2019)");
+  var film=(await NativePage(gy,1)).Single(x=>x.Title=="寄生虫"&&x.Year=="2019");
+  var unknown=film.CopyWebRow();unknown.Year="";
+  var other=film.CopyWebRow();other.Year="2025";
+  var cards=GroupFilms(new List<Entry>{film,korean,unknown,other},gy.Url);
+  if(cards.Count!=3||cards[0].Versions==null||!cards[0].Versions.SequenceEqual(new[]{film,korean})||
+     !SameWork("寄生虫（2019）","2019",film.Title,film.Year)||SameWork("寄生虫(2018)","2019",film.Title,film.Year))
+   throw new Exception("括号年份分组异常");
+  var from=(await ReadFilm(film)).First();var to=(await ReadFilm(korean)).First();
+  if(!MatchEpisode(from,to))throw new Exception("同年电影未匹配 "+from.Title+" / "+to.Title);
+  Log("PASS 韩迷备用查询 "+korean.Title+" 与光影同年电影分组，保留原名、分集及未知年份隔离");
+  if(!playback)return;
+  var original=sources;var saved=list;var selected=versions;bool enabled=autoSwitch;
+  try{
+   sources=original.Where(x=>x.Site==hj.Site||x.Site==gy.Site).ToList();
+   autoSwitch=true;versions=cards[0].Versions;
+   from.PlayId="forced-failure";list=new List<Entry>{from};
+   var deck=new Deck(this,from,true);
+   try{
+    await deck.Start(true,true);
+    if(deck.Actual!=hj.Name)throw new Exception("电影未切换至韩迷");
+    Log("PASS 光影 "+from.Title+" 中断后切换到韩迷 "+to.Title+" 主窗口播放");
+   }finally{deck.Close();}
+  }finally{sources=original;list=saved;versions=selected;autoSwitch=enabled;}
+ }
  async Task<List<Entry>> NativePage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   if(Pd(src.Site))return await PdPage(src,page,stop);
   if(Wencai(src.Site))return await WcPage(src,page,stop);
@@ -108,13 +212,12 @@ partial class TV {
   if(line=="hj"&&home)q+="&t=14";
   var categories=home&&line!="hj"?OptionalFeed(line,"ac=list&"+q):null;
   if(search&&line=="ff")return await ReboSearch(src,page,stop);
-  D data=await OptionalFeed(line,"ac=detail&"+q,stop);
+  D data=search&&line=="hj"?await HjSearch(q,(query,t)=>Feed("hj",query,t),stop):await OptionalFeed(line,"ac=detail&"+q,stop);
   if(data==null&&!search)data=await (categories??OptionalFeed(line,"ac=list&"+q));
   if(data==null)throw new Exception(site.Name+" 片库暂不可用");
   if(line=="hj"){
    // Only include Korean productions. The upstream feed also lists unrelated films.
-   data["list"]=Items(data,"list").Where(x=>Read(x,"type_id")=="14"||
-    (Read(x,"vod_area").Contains("韩国")&&Regex.IsMatch(Read(x,"type_id"),"^(5|6|7|8|9|10|11|20|64|67)$"))).ToArray();
+   data["list"]=Items(data,"list").Where(HjProduction).ToArray();
   }
   var films=NativeCards(site,data,line);
   if(home&&line=="hj")films.Add(new Entry{Site=site,Title="最新韩剧",TypeId="14",Label="分类",Detail=site.Name});
