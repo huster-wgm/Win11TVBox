@@ -308,10 +308,10 @@ partial class TV {
   if(wogg)return "https://www.wogg.net/index.php/vodsearch/-------------.html?wd="+Uri.EscapeDataString(word);
   return "https://sidhub.cc/s/"+Uri.EscapeDataString(word)+"/?page=1";
  }
- Task OpenSeed(string word,Action<CoreWebView2> fixture=null,bool wogg=false){
+ Task OpenSeed(string word,Action<CoreWebView2> fixture=null,bool wogg=false,bool stayOnSite=false){
   var url=SeedUrl(word,wogg);
   if(url==null){status.Text="请使用不含斜杠的片名。";return Task.CompletedTask;}
-  return OpenSharePreview(new Entry{DirectInput=true,ShareLink=url,SeedQuery=word,WoggWeb=wogg},fixture);
+  return OpenSharePreview(new Entry{DirectInput=true,ShareLink=url,SeedQuery=word,WoggWeb=wogg},fixture,stayOnSite);
  }
  async Task SeedMenu(Action<CoreWebView2> fixture=null){
   var page=sharePage;
@@ -321,12 +321,16 @@ partial class TV {
   var message=Find<TextBlock>("shareStatus");
   var button=Find<Button>("seedShares");
   var source=page.CoreWebView2.Source;
+  int revision=shareRevision;
+  if(button.ContextMenu!=null){button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
   try{
-   // Accept only visible public anchors. Do not follow arbitrary redirectors or parse scripts.
-   string json=await page.ExecuteScriptAsync(@"Array.from(document.querySelectorAll('a[href]')).slice(0,1500)
-    .filter(a=>a.getClientRects().length&&getComputedStyle(a).visibility==='visible'&&a.href.length<=2048&&a.href.startsWith('https://')&&a.pathname.startsWith('/s/'))
-    .slice(0,80).map(a=>a.href)");
-   if(page!=sharePage||page.CoreWebView2.Source!=source)return;
+   // Read visible links and copy controls without invoking the site's click handlers.
+   string json=await page.ExecuteScriptAsync(@"Array.from(document.querySelectorAll('a[href],[data-clipboard-text],[data-url]')).slice(0,1500)
+    .filter(a=>a.checkVisibility({opacityProperty:true,visibilityProperty:true}))
+    .flatMap(a=>[a.tagName==='A'?a.href:null,a.getAttribute('data-clipboard-text'),a.getAttribute('data-url')])
+    .filter(u=>typeof u==='string'&&u.length<=2048&&/^https:\/\/[^/]+\/s\//.test(u.trim()))
+    .slice(0,80).map(u=>u.trim())");
+   if(page!=sharePage||page.CoreWebView2.Source!=source||revision!=shareRevision)return;
    var urls=(new JavaScriptSerializer().Deserialize<string[]>(json)??new string[0]).Where(CanPreviewShare).Distinct().Take(30).ToList();
    if(urls.Count==0){message.Text="本页没有可预览的公开分享链接。请先打开影片详情，或返回其他来源。";return;}
    var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
@@ -334,7 +338,7 @@ partial class TV {
     var uri=new Uri(url);
     var item=new MenuItem{Header=uri.Host+"   "+uri.AbsolutePath,ToolTip="在主窗口预览，按 Esc 返回当前页"};
     item.Click+=async(s,e)=>{
-     if(sharePage!=page||page.CoreWebView2.Source!=source)return;
+     if(sharePage!=page||page.CoreWebView2.Source!=source||revision!=shareRevision)return;
      var target=AddressEntry(url,false);
      if(target==null||target.ShareLink==null)return;
      HoldShareOrigin();
@@ -353,6 +357,32 @@ partial class TV {
    if(parent==null)throw new IOException("未进入同名片选集");
    await Watch(list.First(x=>EpisodeKey(x.Title)=="集2"&&Origin(x)=="光影"),true);
    Back();
+ }
+ async Task CheckManualSites(){
+  var old=sub;bool saved=autoSwitch;
+  try{
+   autoSwitch=true;
+   foreach(bool wogg in new[]{true,false}){
+    string name=wogg?"玩偶":"聚剧";
+    var src=sub=new Source{Category="all",Section="cloud",Name="仙逆",Url="仙逆"};
+    var strip=new StackPanel();SearchTabs(strip);
+    var more=strip.Children.OfType<Button>().Single(x=>Equals(x.ToolTip,name+"网页选项"));
+    var item=(MenuItem)more.ContextMenu.Items[0];
+    if(!item.IsEnabled)throw new IOException(name+"手动入口未启用");
+    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    for(int i=0;i<160&&sharePage!=null&&Find<TextBlock>("shareStatus").Text.StartsWith("正在");i++)await Task.Delay(100);
+    await Task.Delay(500);
+    if(sharePage==null||sharePage.CoreWebView2==null||!sharePage.CoreWebView2.Profile.IsInPrivateModeEnabled||
+       Window.GetWindow(sharePage)!=w||!ShareNavigation(new Uri(SeedUrl(src.Url,wogg)),sharePage.CoreWebView2.Source)||
+       !autoSwitch||sub!=src||src.Section!="cloud"||!Find<Button>("shareFind").IsVisible)
+     throw new IOException(name+"手动打开未保留网页或修改了换源开关");
+    Log("PASS "+name+"手动入口保留主窗口隐私会话，"+Find<TextBlock>("shareStatus").Text);
+    CloseSharePreview();
+    src.Url="提取码1234";
+    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    if(sharePage!=null)throw new IOException("旧菜单打开了新搜索");
+   }
+  }finally{CloseSharePreview();sub=old;autoSwitch=saved;}
  }
  async Task CheckSeedFailure(bool wogg,bool online){
   ChangeTab(true);
@@ -376,6 +406,11 @@ partial class TV {
     autoSwitch=true;
     SeedFailure(sharePage,previewEntry,sub,version-1,403);
     if(sharePage==null)throw new IOException("旧页面触发了新搜索");
+    CloseSharePreview();
+    ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await OpenSeed(src.Url,core=>{deny(core);core.NavigationCompleted+=(s,e)=>ready.TrySetResult(e.HttpStatusCode);},wogg,true);
+    if(await Task.WhenAny(ready.Task,Task.Delay(7000))!=ready.Task||ready.Task.Result!=403||sharePage==null||!autoSwitch||sub!=src)
+     throw new IOException("手动打开没有保留验证页");
     CloseSharePreview();
     src.Url="提取码1234";
     await OpenSeed(src.Url,deny,wogg);await Task.Delay(200);
@@ -423,7 +458,12 @@ partial class TV {
     core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
     core.WebResourceRequested+=(s,e)=>{
      string html=@"<!doctype html><meta charset=utf-8><a href='https://pan.quark.cn/s/demo'>夸克</a>
-      <a href='https://pan.quark.cn/s/demo'>重复</a><a href='https://pan.baidu.com/s/test?pwd=Ab12'>百度</a>
+      <button data-clipboard-text='https://pan.quark.cn/s/demo'>重复</button>
+      <button data-clipboard-text=' https://pan.baidu.com/s/test?pwd=Ab12 ' onclick='document.body.dataset.selection=1'>复制百度</button>
+      <span data-url='https://pan.xunlei.com/s/sample'>迅雷</span>
+      <span style='opacity:0' data-url='https://pan.xunlei.com/s/invisible'>透明</span>
+      <button hidden data-clipboard-text='https://pan.baidu.com/s/hide'>隐藏</button>
+      <button data-url='https://pan.quark.cn.example.org/s/spoof'>错误</button>
       <a hidden href='https://pan.quark.cn/s/hide'>隐藏</a><a href='https://pan.quark.cn.example.org/s/bad'>错误</a>
       <a href='https://sidhub.cc/s/other'>站内</a>";
      e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html");
@@ -461,7 +501,8 @@ partial class TV {
    };
    await SeedMenu(shareFixture);
    var button=Find<Button>("seedShares");
-   if(button.ContextMenu==null||button.ContextMenu.Items.Count!=2||!button.IsVisible||Find<Button>("shareCopy").IsVisible)throw new IOException("分享识别或菜单状态错误");
+   if(button.ContextMenu==null||button.ContextMenu.Items.Count!=3||!button.IsVisible||Find<Button>("shareCopy").IsVisible||
+      !((MenuItem)button.ContextMenu.Items[2]).Header.ToString().Contains("pan.xunlei.com"))throw new IOException("分享识别或菜单状态错误");
    ((MenuItem)button.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
    if(await Task.WhenAny(opened.Task,Task.Delay(8000))!=opened.Task||opened.Task.Result!=200||sharePage==null||
       sharePage.CoreWebView2.Source!="https://pan.quark.cn/s/demo"||Window.GetWindow(sharePage)!=w||button.IsVisible||

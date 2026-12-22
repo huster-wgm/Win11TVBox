@@ -309,6 +309,27 @@ partial class TV {
   }
   Filter();
  }
+ void AddSiteOptions(StackPanel strip,Button choice,bool wogg){
+  string name=wogg?"玩偶":"聚剧";
+  string host=wogg?"www.wogg.net":"sidhub.cc";
+  var origin=sub;
+  string term=origin.Url;
+  var menu=new ContextMenu();
+  var manual=new MenuItem{Header="留在"+name+"网页，手动操作",IsEnabled=SafeShareTitle(term)&&SeedUrl(term,wogg)!=null,
+   ToolTip="向 "+host+" 发送片名。仅这次打开网页时暂停自动换源，返回后关闭隐私会话。"};
+  manual.Click+=async(s,e)=>{
+   if(sub!=origin||origin.Url!=term||!manual.IsEnabled)return;
+   await OpenSeed(term,null,wogg,true);
+  };
+  menu.Items.Add(manual);
+  choice.Margin=new Thickness(0,0,1,0);
+  choice.Padding=new Thickness(5,7,5,7);
+  var more=new Button{Content="▾",ToolTip=name+"网页选项",Padding=new Thickness(4,5,4,5),Margin=new Thickness(0,0,4,0),
+   ContextMenu=menu,Background=choice.Background};
+  menu.PlacementTarget=more;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+  more.Click+=(s,e)=>menu.IsOpen=true;
+  strip.Children.Add(choice);strip.Children.Add(more);
+ }
  void SearchTabs(StackPanel strip){
   var modes=new List<string>{null};
   if(hasCz)modes.Add(CzSection);
@@ -341,12 +362,12 @@ partial class TV {
     choice.Click+=async(s,e)=>{if(sub==null||!hasWoggWeb)return;
      if(sub.Section!=mode)await SwitchIndexTab(mode);
      else if(!loading&&SafeShareTitle(sub.Url))await OpenSeed(sub.Url,null,true);};
-    strip.Children.Add(choice);continue;
+    AddSiteOptions(strip,choice,true);continue;
    }
    if(mode==SeedSection){
     choice.ToolTip="手动将片名发送至 sidhub.cc，站点可能要求验证。"+(autoSwitch?"首次加载失败时，自动用原片名搜索已启用的点播源。":"");
     choice.Click+=async(s,e)=>{if(sub!=null&&hasSeed)await OpenSeed(sub.Url);};
-    strip.Children.Add(choice);continue;
+    AddSiteOptions(strip,choice,false);continue;
    }
    if(mode=="cloud"&&IncludeSeed)choice.ToolTip="包含聚剧频道，会将片名发送到 t.me。可在「搜索范围」关闭。";
    if(mode==SeedPosts)choice.ToolTip="将片名发送到 t.me，检索 SeedHub 公开频道的网盘分享。";
