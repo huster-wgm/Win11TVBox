@@ -684,6 +684,9 @@ partial class TV {
    core.DownloadStarting+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text=cz||drive?"已阻止下载。":"预览不下载文件，可复制链接。";};
    core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
    core.LaunchingExternalUriScheme+=(s,e)=>{e.Cancel=true;if(page!=sharePage)return;message.Text="已阻止打开外部应用。";};
+   ulong czNavigation=0;
+   bool firstPage=cz&&autoSwitch&&!stayOnSite;
+   var initialPage=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
    core.NavigationStarting+=(s,e)=>{
     if(page!=sharePage){e.Cancel=true;return;}
     if(libPage&&!ShareNavigation(address,e.Uri)){
@@ -694,8 +697,17 @@ partial class TV {
     if(seed){var button=Find<Button>("seedShares");if(button.ContextMenu!=null)button.ContextMenu.IsOpen=false;button.ContextMenu=null;}
     if(!ShareNavigation(address,e.Uri)){e.Cancel=true;message.Text=cz?"已阻止离开厂长官网。":seed?"已阻止跨站跳转。请点「本页分享」选择网盘。":"已阻止离开当前网盘站点。";}
     else{
+     if(cz){
+      if(firstPage&&e.IsUserInitiated&&e.Uri!=address.AbsoluteUri){
+       firstPage=false;
+       initialPage.TrySetResult(-1);
+      }
+      czNavigation=e.NavigationId;
+     }
      ResetShareControls();
-     message.Text=libPage?"正在加载立播详情…":drive?"正在加载网盘官网…":cz?"正在加载厂长官网…":seed?"正在加载"+provider+"…":"正在加载分享页…";
+     message.Text=libPage?"正在加载立播详情…":drive?"正在加载网盘官网…":cz?
+      (firstPage?"正在加载厂长官网 "+(czSite+1)+" / "+czHosts.Length+"…":"正在加载厂长官网…"):
+      seed?"正在加载"+provider+"…":"正在加载分享页…";
     }
    };
    core.NewWindowRequested+=(s,e)=>{
@@ -704,10 +716,9 @@ partial class TV {
     if(e.IsUserInitiated&&ShareNavigation(address,e.Uri))core.Navigate(e.Uri);
     else message.Text=cz?"已阻止弹窗。":seed?"已阻止弹窗。请点「本页分享」选择网盘。":"已阻止弹窗。预览范围由网盘决定。";
    };
-   var initialPage=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-   bool firstPage=cz&&autoSwitch&&!stayOnSite;
    core.NavigationCompleted+=(s,e)=>{
     if(page!=sharePage)return;
+    if(cz&&e.NavigationId!=czNavigation)return;
     if(drive){
      Find<Button>("driveControls").IsEnabled=e.IsSuccess&&e.HttpStatusCode<400;
      message.Text=e.IsSuccess&&e.HttpStatusCode<400?"隐私会话   ·   请在官网内登录、选片和播放。返回后关闭会话。":"网盘官网加载失败，可刷新或返回目录。";
@@ -721,18 +732,7 @@ partial class TV {
     if(cz){
      if(firstPage&&autoSwitch&&(e.HttpStatusCode>=400||!e.IsSuccess)&&
         e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled){
-      int code=e.HttpStatusCode;
-      string next=CzWebsite(entry,czSite+1);
-      if(Environment.GetCommandLineArgs().Contains("--test"))Log("厂长官网 "+address.Host+" HTTP "+code);
-      if(next!=null){
-       czSite++;
-       address=new Uri(next);
-       Find<TextBlock>("shareProvider").Text="厂长官网   ·   "+address.Host+"   ·   "+entry.Title;
-       core.Navigate(next);
-      }else{
-       firstPage=false;
-       initialPage.TrySetResult(code);
-      }
+      initialPage.TrySetResult(e.HttpStatusCode);
       return;
      }
      firstPage=false;
@@ -753,16 +753,29 @@ partial class TV {
    core.HistoryChanged+=(s,e)=>{if(page==sharePage)prev.IsEnabled=core.CanGoBack;};
    if(fixture!=null)fixture(core);
    if(cz)Find<TextBlock>("shareProvider").Text="厂长官网   ·   "+address.Host+"   ·   "+entry.Title;
-   core.Navigate(address.AbsoluteUri);
    if((seed||cz)&&autoSwitch&&!stayOnSite){
     page.Unloaded+=(s,e)=>initialPage.TrySetResult(-1);
-    await Task.WhenAny(initialPage.Task,Task.Delay(12000));
-    int code=initialPage.Task.IsCompleted?await initialPage.Task:0;
-    if(code>=0){
-     if(cz)CzFailure(page,entry,code);
-     else SeedFailure(page,entry,original,request,code);
+    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+    while(page==sharePage){
+     core.Navigate(address.AbsoluteUri);
+     int left=Math.Max(1,12000-(int)elapsed.ElapsedMilliseconds);
+     int budget=cz?Math.Max(1,left/(czHosts.Length-czSite)):left;
+     await Task.WhenAny(initialPage.Task,Task.Delay(budget));
+     if(page!=sharePage||!autoSwitch)return;
+     int code=initialPage.Task.IsCompleted?await initialPage.Task:0;
+     if(code<0)return;
+     if(!cz){SeedFailure(page,entry,original,request,code);return;}
+     if(!firstPage||previewEntry!=entry||original!=sub||request!=version)return;
+     if(Environment.GetCommandLineArgs().Contains("--test"))Log("厂长官网 "+address.Host+" HTTP "+code+" "+elapsed.ElapsedMilliseconds+"ms");
+     string next=CzWebsite(entry,czSite+1);
+     if(next==null||elapsed.ElapsedMilliseconds>=12000){CzFailure(page,entry,code);return;}
+     czSite++;
+     czNavigation=0;
+     address=new Uri(next);
+     initialPage=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+     Find<TextBlock>("shareProvider").Text="厂长官网   ·   "+address.Host+"   ·   "+entry.Title;
     }
-   }
+   }else core.Navigate(address.AbsoluteUri);
   }catch(Exception ex){
    if(cz&&autoSwitch&&!stayOnSite){CzFailure(page,entry,0);return;}
    if(seed&&autoSwitch&&!stayOnSite)SeedFailure(page,entry,original,request,0);

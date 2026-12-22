@@ -70,6 +70,38 @@ partial class TV {
   Find<Button>("shareReturn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   if(sharePage!=null||!InIndex||rows.SelectedItem!=card)throw new Exception("备用官网返回时丢失片目");
   Log("PASS 厂长手动保留第二站、自动按原编号切到第三站，主窗口样片出画和返回（模拟响应）");
+  visited.Clear();
+  var delayed=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+  bool secondBeforeReply=false;
+  var watch=System.Diagnostics.Stopwatch.StartNew();
+  await OpenSharePreview(card,core=>{
+   core.IsMuted=true;
+   core.AddWebResourceRequestedFilter("*",Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
+   core.WebResourceRequested+=async(s,e)=>{
+    bool doc=e.ResourceContext==Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Document;
+    if(doc)visited.Add(e.Request.Uri);
+    bool slow=doc&&e.Request.Uri==CzWebsite(card);
+    if(doc&&e.Request.Uri==CzWebsite(card,1))secondBeforeReply=!delayed.Task.IsCompleted;
+    var response=core.Environment.CreateWebResourceResponse(new System.IO.MemoryStream(Encoding.UTF8.GetBytes("fixture")),
+     slow?503:200,slow?"Unavailable":"OK","Content-Type: text/plain");
+    if(!slow){e.Response=response;return;}
+    var deferral=e.GetDeferral();
+    try{
+     await Task.Delay(4900);
+     e.Response=response;
+    }catch(System.Runtime.InteropServices.COMException){}
+    finally{
+     try{deferral.Complete();}catch(System.Runtime.InteropServices.COMException){}
+     delayed.TrySetResult(true);
+    }
+   };
+  });
+   if(await Task.WhenAny(delayed.Task,Task.Delay(6000))!=delayed.Task||!secondBeforeReply||sharePage==null||
+     !visited.SequenceEqual(new[]{CzWebsite(card),CzWebsite(card,1)})||sharePage.CoreWebView2.Source!=CzWebsite(card,1)||
+     watch.ElapsedMilliseconds>=10000||!Find<TextBlock>("shareStatus").Text.Contains("选集"))
+   throw new Exception("厂长慢站未在预算内切换，或旧站影响了后续导航");
+  CloseSharePreview();
+  Log("PASS 厂长首站延迟响应，第二站主窗口加载后未被旧站覆盖（模拟响应）");
  }
  async Task CheckCzWeb(bool fixture=false){
   ChangeTab(true);ResetIndex();
