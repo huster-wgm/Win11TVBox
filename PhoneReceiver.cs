@@ -84,7 +84,7 @@ label{display:block;margin-top:1.4rem}input,textarea,button{width:100%;box-sizin
 button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
 <h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
 <form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
-<label>直链、网盘分享、B 站视频或片单（标题$HTTPS音视频地址，多项用 #，线路用 $$$ 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
+<label>直链、TVBox 播放 JSON、网盘分享、B 站视频或片单（标题$HTTPS音视频地址，多项用 #，线路用 $$$ 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
   static void Reply(Stream stream,string status,string body){
    var data=Encoding.UTF8.GetBytes(body);
    var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");

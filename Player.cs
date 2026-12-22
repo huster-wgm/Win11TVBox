@@ -119,6 +119,7 @@ partial class TV {
   void ShowDirectRoutes(){
    var strip=Get<WrapPanel>("directRoutes");
    strip.Children.Clear();strip.Visibility=Visibility.Collapsed;
+   if(HasT4Choices){ShowT4Choices(strip);return;}
    var item=queue[current];
    if(item.DirectRoutes==null||item.DirectRoutes.Length<2)return;
    strip.Visibility=Visibility.Visible;
@@ -316,7 +317,7 @@ partial class TV {
    if(closed||changing)return;
    changing=true;
    try{
-    if(!recovering){recoveries=0;lastGimy=null;biliHost=null;biliHosts.Clear();}
+    if(!recovering){recoveries=0;lastGimy=null;biliHost=null;biliHosts.Clear();t4Owner=null;t4Tracks=null;}
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
@@ -823,7 +824,7 @@ partial class TV {
   }
   public bool OfferDirectRoutes(){
    var routes=queue[current].DirectRoutes;
-   if(closed||routes==null||routes.Length<2)return false;
+   if(closed||!HasT4Choices&&(routes==null||routes.Length<2))return false;
    clock.Text="加载失败";
    Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他线路或分集";
    if(!drawer.IsVisible)ShowQueue();

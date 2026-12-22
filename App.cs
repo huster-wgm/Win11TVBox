@@ -456,10 +456,12 @@ partial class TV {
     return DirectPlaylist(parts.Trim(),live);
    }
    if(!row.TryGetValue("url",out value))return null;
+   if(value is System.Collections.IList)return DirectT4(row,live);
    string url=value as string;
    if(!Media(url)||url.Contains("#")||url.Contains("$$$"))return null;
    return DirectLine("直接播放$"+url,live);
-  }catch(ArgumentException){return null;}
+  }catch(IOException){return null;}
+   catch(ArgumentException){return null;}
    catch(InvalidOperationException){return null;}
    catch(FormatException){return null;}
    catch(OverflowException){return null;}
@@ -559,7 +561,7 @@ partial class TV {
   DarkTitle(dialog);
   var content=new StackPanel{Margin=new Thickness(24)};
   dialog.Content=content;
-  content.Children.Add(new TextBlock{Text="粘贴媒体直链、网盘分享或 B 站视频地址",FontSize=18});
+  content.Children.Add(new TextBlock{Text="粘贴媒体直链、TVBox 播放结果、网盘分享或 B 站地址",FontSize=18});
   var input=new TextBox{Text=initial,MaxLength=16384,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MaxLines=4,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10),Margin=new Thickness(0,16,0,12),
    Foreground=w.Foreground,Background=selected,CaretBrush=w.Foreground,BorderThickness=new Thickness(0)};
   content.Children.Add(input);
