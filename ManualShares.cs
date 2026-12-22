@@ -19,7 +19,7 @@ partial class TV {
  const string ZPanSection="zpan-manual",ZPanLabel="ZPan · HTTP";
  Catalog[] manualSites=new Catalog[0];
  static bool ManualShare(Catalog site){return site!=null&&(site.PanRoot==UcOrigin||site.PanRoot==ZPanRoot);}
- static bool ManualMode(string mode){return mode==UcSection||mode==ZPanSection;}
+ static bool ManualMode(string mode){return mode==WoggSection||mode==UcSection||mode==ZPanSection;}
  static string ManualSection(Catalog site){return site.PanRoot==UcOrigin?UcSection:ZPanSection;}
  Catalog ManualSite(string mode){return manualSites.FirstOrDefault(x=>ManualSection(x)==mode);}
  static readonly HttpClient shareClient=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
@@ -50,6 +50,7 @@ partial class TV {
   throw new IOException("优汐未返回资源页");
  }
  async Task SearchManual(Source src,int p,int id){
+  if(src.Section==WoggSection){await SearchWogg(src,p,id,MacSharePage);return;}
   var manualShare=ManualSite(src.Section);
   if(manualShare==null){loading=false;status.Text="手动盘搜未启用";Filter();return;}
   var name=manualShare.Name;

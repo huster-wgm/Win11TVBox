@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Windows.Controls;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -302,6 +303,64 @@ partial class TV {
    return;
   }
   throw new IOException("未取得可识别的分享详情");
+ }
+ readonly Catalog publicWogg=new Catalog{Key=MacShareKey+"public-wogg",Name="玩偶",PanRoot="https://www.wogg.net/",Wogg=true,Cloud=true,Searchable=true,Changeable=false};
+ async Task SearchWogg(Source src,int p,int id,Func<Source,int,CancellationToken,Task<List<Entry>>> load){
+  if(!hasWoggWeb||!SafeShareTitle(src.Url)||SeedUrl(src.Url,true)==null){
+   loading=false;Filter();status.Text="玩偶仅支持按片名搜索";return;
+  }
+  var request=new Source{Site=publicWogg,Url=src.Url};
+  status.Text="正在搜索玩偶公开站点…";
+  using(var batch=new CancellationTokenSource(5000)){
+   subscriptionSearch=batch;
+   try{
+    var data=await load(request,p,batch.Token);
+    batch.Token.ThrowIfCancellationRequested();
+    if(version!=id||sub!=src||src.Section!=WoggSection)return;
+    list=data;
+    Find<Button>("next").IsEnabled=request.MoreShares;
+    status.Text=list.Count==0?"玩偶未找到结果，可点「玩偶网页」查看原站":"玩偶 · 选择片名查看公开分享";
+   }catch(Exception ex){
+    if(version!=id||sub!=src||src.Section!=WoggSection)return;
+    string reason=ex is OperationCanceledException?"响应超时":"暂不可用";
+    if(p==1&&autoSwitch&&parent==null&&sharePage==null&&activeDeck==null){
+     subscriptionSearch=null;
+     src.Section=null;ShowList(1);
+     Find<TextBlock>("heading").Text=src.Caption+"   ·   玩偶"+reason+"，已切到影视";
+     return;
+    }
+    status.Text="玩偶"+reason+"，可点「玩偶网页」查看原站";
+   }finally{
+    if(subscriptionSearch==batch)subscriptionSearch=null;
+    if(version==id&&sub==src){loading=false;Filter();}
+   }
+  }
+ }
+ async Task CheckPublicWogg(){
+  ChangeTab(true);await WaitShelf();
+  if(!hasWoggWeb)throw new IOException("当前配置没有玩偶手动入口");
+  bool saved=autoSwitch;
+  try{
+   parent=null;versions=null;
+   var src=sub=new Source{Category="all",Section=WoggSection,Name="仙逆",Url="仙逆"};
+   autoSwitch=true;
+   await SearchWogg(src,1,version,(s,p,t)=>Task.FromResult(ShareTitles(s.Site,"<a href='/voddetail/17.html'>仙逆</a>")));
+   if(list.Single().Site!=publicWogg||list[0].FilmId!="17"||sharePage!=null)throw new IOException("玩偶原生片单错误");
+   await SearchWogg(src,1,version,(s,p,t)=>Task.FromResult(new List<Entry>()));
+   if(list.Count!=0||src.Section!=WoggSection)throw new IOException("空结果误换源");
+   autoSwitch=false;
+   await SearchWogg(src,1,version,(s,p,t)=>{throw new IOException();});
+   if(src.Section!=WoggSection)throw new IOException("关闭自动换源仍切换");
+   autoSwitch=true;
+   await SwitchIndexTab(WoggSection);
+   await WaitShelf();
+   if(sub!=src||sharePage!=null)throw new IOException("意外离开主窗口");
+   if(src.Section==null){
+    await CheckSeedEpisode();
+    Log("PASS 玩偶原生样例、空结果及关闭换源；原站不可用，光影第 2 集主窗口实播");
+   }else if(src.Section==WoggSection&&list.All(x=>x.Site==publicWogg))Log("PASS 玩偶原站原生片单 "+list.Count+" 条");
+   else throw new IOException("玩偶来源不符");
+  }finally{autoSwitch=saved;}
  }
  static async Task CheckWogg(){
   var ext=new D{{"Cloud-drive","tvfan/Cloud-drive.txt"}};

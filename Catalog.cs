@@ -203,6 +203,7 @@ partial class TV {
     if(name=="新6V"){await CheckSix();continue;}
     if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}
     if(name=="优汐"){await CheckManualShare();continue;}
+    if(name=="玩偶原生"){await CheckPublicWogg();continue;}
     if(name=="玩偶"){await CheckWogg();continue;}
     if(name=="网盘分类"){await CheckMacShelf();continue;}
     if(name=="网盘分类播放"){await CheckMacShelf(true);continue;}

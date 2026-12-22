@@ -235,7 +235,7 @@ partial class TV {
    modes.Add(SeedPosts);
    modes.Add(SeedSection);
   }
-  if(hasWoggWeb&&(sub.Section=="cloud"||sub.Section==SeedPosts||cloudSites.Length==0))modes.Add(WoggSection);
+  if(hasWoggWeb&&(sub.Section==WoggSection||sub.Section=="cloud"||sub.Section==SeedPosts||cloudSites.Length==0))modes.Add(WoggSection);
   if(ManualSite(UcSection)!=null)modes.Add(UcSection);
   if(ManualSite(ZPanSection)!=null)modes.Add(ZPanSection);
   foreach(string mode in modes){
@@ -253,8 +253,11 @@ partial class TV {
     }
    }
    if(mode==WoggSection){
+    if(sub.Section==mode)choice.Content="玩偶网页";
     choice.ToolTip="手动将片名发送至 www.wogg.net，站点可能要求验证。"+(autoSwitch?"首次加载失败时，自动用原片名搜索已启用的点播源。":"");
-    choice.Click+=async(s,e)=>{if(sub!=null&&hasWoggWeb)await OpenSeed(sub.Url,null,true);};
+    choice.Click+=async(s,e)=>{if(sub==null||!hasWoggWeb)return;
+     if(sub.Section!=mode)await SwitchIndexTab(mode);
+     else if(!loading&&SafeShareTitle(sub.Url))await OpenSeed(sub.Url,null,true);};
     strip.Children.Add(choice);continue;
    }
    if(mode==SeedSection){

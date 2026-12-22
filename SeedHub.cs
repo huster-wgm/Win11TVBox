@@ -14,7 +14,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  const string SeedSection="seed-web",SeedLabel="聚剧 · 网页";
- const string WoggSection="wogg-web",WoggLabel="玩偶 · 网页";
+ const string WoggSection="wogg-native",WoggLabel="玩偶";
  bool hasSeed,hasWoggWeb;
  const string SeedPosts="seed-posts",SeedPostsLabel="聚剧 · 频道";
  const string SeedFeed="https://t.me/s/seedhub_pro";
