@@ -279,6 +279,7 @@ partial class TV {
    Find<TextBlock>("page").Text=(livePage+1)+" / "+pages;
    rows.ItemsSource=filtered.Skip(livePage*batch).Take(batch).ToList();
   }else rows.ItemsSource=filtered;
+  if(InIndex)QueueIndexImages();
   if(scroll!=null&&offset>0)scroll.ScrollToVerticalOffset(offset);
   else if(rows.Items.Count>0)rows.ScrollIntoView(rows.Items[0]);
   if(selectedRow!=null&&rows.Items.Contains(selectedRow))rows.SelectedItem=selectedRow;

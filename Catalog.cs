@@ -116,6 +116,7 @@ partial class TV {
     if(name=="厂长聚合"){await CheckCzUnified();continue;}
     if(name=="厂长再搜"){await CheckCzUnified(false,true);continue;}
     if(name=="厂长片目"){await CheckCz();continue;}
+    if(name=="厂长海报"){await CheckCzImages();continue;}
     if(name=="急救教学"){await CheckLessons();continue;}
     if(name=="MP4推送"){await CheckMp4Inputs();continue;}
     if(name=="音频推送"){await CheckAudioPush();continue;}

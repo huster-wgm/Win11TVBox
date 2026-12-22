@@ -64,6 +64,12 @@
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="26"/></Grid.ColumnDefinitions>
     <TextBlock Foreground="#80BEF1" FontFamily="Segoe UI Variable Display" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding Number}"/>
+    <Border Width="38" Height="52" HorizontalAlignment="Left" CornerRadius="4" Background="{Binding IndexArt}" IsHitTestVisible="False">
+     <Border.Style><Style TargetType="Border">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers><DataTrigger Binding="{Binding IsIndexCard}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+     </Style></Border.Style>
+    </Border>
     <StackPanel Grid.Column="1">
      <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
      <TextBlock FontSize="12" Margin="0,5,0,0" Foreground="#D9BD83" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>

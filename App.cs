@@ -77,6 +77,12 @@ public class Entry {
  public Visibility LibWebsiteVisibility{get{return LibDiskPage==null&&LibWebsitePath!=null?Visibility.Visible:Visibility.Collapsed;}}
  internal string DriveHome;
  public bool IsIndexCard{get{return IndexId!=null;}}
+ internal sealed class IndexPicture{
+  public string Url;
+  public readonly System.Windows.Media.ImageBrush Brush=new System.Windows.Media.ImageBrush{Stretch=System.Windows.Media.Stretch.UniformToFill};
+ }
+ internal IndexPicture Picture;
+ public System.Windows.Media.ImageBrush IndexArt{get{return Picture==null?null:Picture.Brush;}}
  public bool IsBiliCollection{get;set;}
  internal string SeedQuery;
  internal bool WoggWeb;
@@ -689,6 +695,7 @@ partial class TV {
  void Init(){
   w=(Window)XamlReader.Load(Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"));
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
+  rows.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>QueueIndexImages()));
   SetupLibrary();SetupSharePreview();SetupTopicPanel();
   w.Closed+=(s,e)=>{ClearGzSearch();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");

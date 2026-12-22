@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 
 partial class TV {
  const string CzSection="cz-index";
@@ -109,6 +110,55 @@ partial class TV {
    throw new Exception("未取得厂长官网分集 "+Find<TextBlock>("shareStatus").Text);
   }finally{autoSwitch=saved;CloseSharePreview();}
  }
+ static string CzImage(string raw){
+  var url=WebUtility.HtmlDecode(raw).Trim();
+  return Regex.IsMatch(url,@"\Ahttps://gimg[0-9]\.baidu\.com/gimg/app=2001&n=0&g=0n&fmt=jpeg&src=img\.czzy66\.com/[0-9]{4}/[0-9]{2}/[A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|webp|png)\z")?url:null;
+ }
+ static BitmapSource DecodeIndexImage(byte[] data){
+  if(data.Length<128||data[0]!=0xff||data[1]!=0xd8)return null;
+  using(var stream=new System.IO.MemoryStream(data,false)){
+   var image=new BitmapImage();
+   image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;
+   image.DecodePixelWidth=96;image.StreamSource=stream;image.EndInit();
+   if(image.PixelHeight<80||image.PixelHeight>240)return null;
+   image.Freeze();return image;
+  }
+ }
+ bool indexImagesQueued;
+ int indexDownloads;
+ void QueueIndexImages(){
+  if(!InIndex||indexImagesQueued||indexDownloads>=3)return;
+  indexImagesQueued=true;
+  rows.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,new Action(()=>{
+   indexImagesQueued=false;
+   if(!InIndex||!rows.IsVisible)return;
+   for(int i=0;i<rows.Items.Count&&indexDownloads<3;i++){
+    var item=rows.ItemContainerGenerator.ContainerFromIndex(i) as ListBoxItem;
+    if(item==null)continue;
+    double y=item.TranslatePoint(new Point(),rows).Y;
+    if(y>=rows.ActualHeight)break;
+    if(y+item.ActualHeight<=0)continue;
+    var card=item.Content as Entry;
+    if(card==null||card.Picture==null||card.Picture.Url==null)continue;
+    LoadIndexImage(card.Picture);
+   }
+  }));
+ }
+ async void LoadIndexImage(Entry.IndexPicture picture){
+  var url=picture.Url;picture.Url=null;
+  indexDownloads++;
+  try{
+   using(var limit=new CancellationTokenSource(4500))
+   using(var response=await feedProbe.GetAsync(url,limit.Token)){
+    if(!response.IsSuccessStatusCode||response.Content.Headers.ContentType==null||
+       response.Content.Headers.ContentType.MediaType!="image/jpeg")return;
+    var bytes=await response.Content.ReadAsByteArrayAsync();
+    var image=await Task.Run(()=>DecodeIndexImage(bytes));
+    if(image!=null)picture.Brush.ImageSource=image;
+   }
+  }catch(Exception){/* Keep the numbered card if the artwork is unavailable. */}
+  finally{indexDownloads--;QueueIndexImages();}
+ }
  static List<Entry> CzTitles(string text){
   var rows=new List<Entry>();
   var seen=new HashSet<string>();
@@ -120,6 +170,7 @@ partial class TV {
       Regex.IsMatch(name,@"[\x00-\x1f<>]|://")||!seen.Add(id))continue;
    string detail=parts.Length>3?WebUtility.HtmlDecode(parts[3]).Trim():"";
    rows.Add(new Entry{Title=name,Label="厂长",Number=(rows.Count+1).ToString("D2"),IndexId=id,
+    Picture=new Entry.IndexPicture{Url=parts.Length>2?CzImage(parts[2]):null},
     Detail=detail.Length>0&&detail.Length<=48?detail:"厂长片目"});
    if(rows.Count>=200)break;
   }
@@ -580,6 +631,36 @@ partial class TV {
   Back();
   if(!InIndex||list!=previous||rows.SelectedItem!=card)throw new Exception("未返回厂长原片目");
   Log("PASS 厂长并行检索、复用同名分组、主窗口实播和返回");
+ }
+ async Task CheckCzImages(){
+  const string sample="https://gimg0.baidu.com/gimg/app=2001&n=0&g=0n&fmt=jpeg&src=img.czzy66.com/2025/05/demo-270x380.jpg";
+  if(CzImage(sample)!=sample||CzImage(sample.Replace(".com/gimg",".com.invalid/gimg"))!=null||
+    CzImage(sample.Replace("img.czzy66.com","other.example.org"))!=null||CzImage(sample+"?q=2")!=null||
+    DecodeIndexImage(new byte[]{71,73,70,56})!=null)throw new Exception("厂长海报校验失败");
+  ChangeTab(true);
+  sub=new Source{Category="all",Section=CzSection,Url="仙逆",Name="仙逆"};ShowList(1);await WaitShelf();
+  var cards=list;
+  for(int n=0;n<80&&(indexImagesQueued||indexDownloads>0||!cards.Any(x=>x.IndexArt.ImageSource!=null));n++)await Task.Delay(100);
+  int loaded=cards.Count(x=>x.IndexArt.ImageSource!=null);
+  if(!InIndex||loaded==0||cards.Any(x=>x.PlayId!=null||x.Number==null))throw new Exception("厂长海报未加载或片目误入播放队列");
+  Filter(true);await Task.Delay(300);
+  if(cards!=list||cards.Count(x=>x.IndexArt.ImageSource!=null)!=loaded)throw new Exception("刷新匹配时丢失海报");
+  Capture(w,"cz-images.png");
+  Log("PASS 厂长真实片目海报 "+loaded+" / "+cards.Count+"，占位图过滤、地址限制和刷新保留");
+  if(MatchTitles(indexRequest.Result,null).Any(x=>x.Picture.Url!=null)||
+     indexRequest.Result.Count(x=>x.IndexArt.ImageSource!=null)!=loaded)throw new Exception("重复打开未复用海报");
+  var old=sub;
+  try{
+   sub=new Source{Category="all",Section=CzSection,Name="滚动测试",Url="滚动测试"};
+   var raw=CzTitles("900|末行|https://gimg0.baidu.com/gimg/app=2001&n=0&g=0n&fmt=jpeg&src=img.czzy66.com/2025/05/e74733459f6762-270x380.jpg|全1集").Single();
+   list=Enumerable.Range(1,80).Select(n=>new Entry{Title="位置"+n,IndexId=n.ToString()}).Concat(new[]{raw}).ToList();
+   Filter();await Task.Delay(350);
+   if(raw.Picture.Url==null)throw new Exception("屏幕外海报提前加载");
+   rows.ScrollIntoView(raw);
+   for(int n=0;n<30&&raw.Picture.Url!=null;n++)await Task.Delay(100);
+   if(raw.Picture.Url!=null)throw new Exception("未触发末行海报请求");
+   Log("PASS 厂长海报仅在滚入可见区域时请求，重复打开复用结果");
+  }finally{sub=old;list=cards;Filter();}
  }
  async Task CheckCz(){
   if(!hasCz||Providers("仙",false).Any(x=>x.Name=="厂长"))throw new Exception("厂长检索范围错误");
