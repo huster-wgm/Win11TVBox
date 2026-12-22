@@ -195,6 +195,7 @@ partial class TV {
   bool canSwitchSeries;
   bool CanRecover(){
    var ep=queue[current];
+   if(ep.Cid!=null||ep.EP!=null)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&biliHost!=null;
    if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&(ep.Room==LiveGzLabel||ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1);
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
     (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&canSwitchSeries&&!IsMdd(ep.Site));
@@ -214,7 +215,7 @@ partial class TV {
    watch.Reset();
    var time=Stopwatch.StartNew();
    Task pendingRecovery=null;
-   try{while(run==generation&&!closed){
+   try{while(run==generation&&!closed&&engine==player){
     object val;
     var name=player.Poll(out val);
     if(name==null){
@@ -265,7 +266,7 @@ partial class TV {
     if(width>0&&height>0)resolution.Text=width+" × "+height;
     if(pos>0.7&&(audioOnly||width>0)&&(live||length>0)){opened.TrySetResult(true);}
    }}catch(Exception ex){if(run!=generation||closed||opened.TrySetException(ex))return;}
-   if(run==generation&&!closed)await Recover();
+   if(run==generation&&!closed&&engine==player)await Recover();
   }
   int recoveries;
   async Task Recover(bool simulated=false,Func<bool> restored=null){
@@ -315,7 +316,7 @@ partial class TV {
    if(closed||changing)return;
    changing=true;
    try{
-    if(!recovering){recoveries=0;lastGimy=null;}
+    if(!recovering){recoveries=0;lastGimy=null;biliHost=null;biliHosts.Clear();}
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
@@ -323,10 +324,12 @@ partial class TV {
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
      var previousGimy=recovering&&e==initial&&Gimy(e.Site)?lastGimy:null;
-     if(recovering&&e==initial&&e.Room==null&&!t4&&previousGimy==null)throw new Exception("当前线路已中断");
+     bool bili=e.Cid!=null||e.EP!=null;
+     if(recovering&&e==initial&&e.Room==null&&!t4&&previousGimy==null&&!bili)throw new Exception("当前线路已中断");
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
      try{
-      if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async url=>{
+      if(bili)await PlayBili(e,restored);
+      else if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async url=>{
        try{await LoadTrack(e,url);lastGimy=GimyPath(url);}
        catch{generation++;Stop();throw;}
       },previousGimy);

@@ -273,7 +273,6 @@ partial class TV {
   return await RabbitPage(src,p);
  }
  static async Task<string> Resolve(Entry e){
-  if(e.Cid!=null||e.EP!=null)return await BiliUrl(e);
   if(e.Id==null)return e.Url;
   var html=Encoding.UTF8.GetString(await Get(home+"/play/"+Uri.EscapeDataString(e.Id)));
   var url=WebUtility.HtmlDecode(Regex.Match(html,"video-src=\"([^\"]+)").Groups[1].Value);

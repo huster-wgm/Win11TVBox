@@ -55,11 +55,87 @@ partial class TV {
   if(collection&&parts.Count>0)parts.AddRange(BiliCollection(video,e.BV));
   return parts;
  }
- static async Task<string> BiliUrl(Entry e){
-  var data=await Request((e.EP!=null?"pgc/player/web/playurl?ep_id="+e.EP:"x/player/playurl?bvid="+e.BV+"&cid="+Uri.EscapeDataString(e.Cid))+"&qn=64&fnval=0",e.EP!=null?"result":"data");
+ static List<string> BiliLines(D data){
   var links=Items(data,"durl").ToList();
-  if(links.Count!=1||!Media(Read(links[0],"url"))||Read(data,"is_preview")=="1")throw new Exception("请在官网查看播放权限");
-  return Read(links[0],"url");
+  if(links.Count!=1||!Media(Read(links[0],"url"))||data.ContainsKey("is_preview")&&SiteFlag(data,"is_preview")=="1")
+   throw new Exception("请在官网查看播放权限");
+  var main=new Uri(Read(links[0],"url"));
+  var urls=new List<string>{main.OriginalString};
+  object backups;
+  if(links[0].TryGetValue("backup_url",out backups)&&backups is System.Collections.IEnumerable&&!(backups is string)){
+   var hosts=new HashSet<string>(StringComparer.OrdinalIgnoreCase){main.IdnHost};
+   foreach(var url in ((System.Collections.IEnumerable)backups).OfType<string>().Take(8)){
+    if(!Media(url))continue;
+    var uri=new Uri(url);
+    if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.Fragment!=""||!uri.IdnHost.EndsWith(".bilivideo.com",StringComparison.OrdinalIgnoreCase)||
+       uri.Segments.Last()!=main.Segments.Last()||!hosts.Add(uri.IdnHost))continue;
+    urls.Add(url);
+    if(urls.Count==3)break;
+   }
+  }
+  return urls;
+ }
+ static async Task<List<string>> BiliUrls(Entry e){
+  var data=await Request((e.EP!=null?"pgc/player/web/playurl?ep_id="+e.EP:"x/player/playurl?bvid="+e.BV+"&cid="+Uri.EscapeDataString(e.Cid))+"&qn=64&fnval=0",e.EP!=null?"result":"data");
+  return BiliLines(data);
+ }
+ partial class Deck {
+  readonly HashSet<string> biliHosts=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  string biliHost;
+  async Task PlayBili(Entry ep,Func<bool> restored){
+   if(biliHost==null&&engine!=null){Stop();clock.Text="正在读取分集…";}
+   var links=await BiliUrls(ep);
+   var ordered=links.OrderBy(x=>biliHost!=null&&x==links[0]);
+   foreach(string link in ordered.Take(tv.autoSwitch?3:1)){
+    if(closed||restored!=null&&restored())throw new OperationCanceledException();
+    string host=new Uri(link).IdnHost;
+    if(!biliHosts.Add(host))continue;
+    try{
+     if(testingDeck)Log("B 站"+(link==links[0]?"首选":"备用")+"线路 "+host);
+     await LoadTrack(ep,link);
+     biliHost=host;
+     return;
+    }catch(Exception){
+     if(closed||!tv.autoSwitch)throw;
+     generation++;Stop();clock.Text="正在切换同集线路…";
+    }
+   }
+   throw new System.IO.IOException("B 站本集暂无其他可用线路");
+  }
+  public async Task VerifyBiliRecovery(){
+   var currentPart=queue[current];string host=biliHost;double before=pos;
+   if(!testingDeck||before<5||!CanRecover())throw new Exception("B 站续播起点无效");
+   tv.autoSwitch=false;
+   try{
+    await Recover(true);
+    if(recoveries!=0||biliHost!=host||biliHosts.Count!=1)throw new Exception("关闭自动换源时仍换线");
+   }finally{tv.autoSwitch=true;}
+   await Recover(true);
+   if(queue[current]!=currentPart||host==biliHost||!DecoderActive)throw new Exception("B 站换线失败 "+clock.Text);
+   await WaitFor(()=>Math.Abs(pos-before)<3,15000,"B 站恢复进度");
+   double resumed=pos;
+   await WaitFor(()=>pos>resumed+.8&&pos<before+6,10000,"B 站继续播放");
+   AssertEmbedded();
+   Log("PASS B 站关闭换源保护、同集换线 "+host+" -> "+biliHost+" "+Stamp(before)+" -> "+Stamp(pos));
+  }
+ }
+ async Task CheckBiliBackup(){
+  var data=Json(@"{'durl':[{'url':'https://a.bilivideo.com/item.mp4','backup_url':[
+   'https://a.bilivideo.com/item.mp4?again','https://b.bilivideo.com/other.mp4','http://b.bilivideo.com/item.mp4',
+   'https://b.bilivideo.com.example.org/item.mp4','https://b.bilivideo.com/item.mp4','https://c.bilivideo.com/item.mp4']}] }");
+  if(!BiliLines(data).Select(x=>new Uri(x).Host[0]).SequenceEqual("abc"))throw new Exception("备用地址过滤错误");
+  data["is_preview"]=true;
+  bool denied=false;
+  try{BiliLines(data);}catch(Exception){denied=true;}
+  if(!denied)throw new Exception("未排除试看");
+  Log("PASS B 站备用地址排序、域名、文件、重复与试看隔离");
+  var saved=list;var auto=autoSwitch;
+  try{
+   autoSwitch=true;
+   list=await Episodes(new Entry{BV="BV1xc411N7mT",Title="B 站同集换线"});
+   var deck=new Deck(this,list[0],true);
+   try{await deck.Start(true);await deck.VerifyBiliRecovery();}finally{deck.Close();}
+  }finally{list=saved;autoSwitch=auto;}
  }
  Source sub;List<Entry> parent;string oldFilter;
  void Adjust(){

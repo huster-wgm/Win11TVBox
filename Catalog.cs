@@ -210,6 +210,7 @@ partial class TV {
     if(name=="兔小贝"){await CheckRabbit();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
     if(name=="哔哩合集"){await CheckBiliCollection();continue;}
+    if(name=="哔哩备线"){await CheckBiliBackup();continue;}
     if(name=="官网停滞"||name=="官网失联"||name=="官网跳转"){await CheckWebStall(name=="官网失联",name=="官网跳转");continue;}
     if(name=="停滞换源"){await CheckStall();continue;}
     if(name=="分批检索"){await CheckLateResults();continue;}
