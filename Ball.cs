@@ -11,6 +11,18 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string BallRoot="https://www.88kanqiu.one";
  const string BallLabel="88 看球";
+ const string LiveGzLabel="吃瓜";
+ static string LiveGzId(string url){
+  if(!Media(url))return null;
+  var uri=new Uri(url);
+  if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.IdnHost!="pullgz721.qmuiw.com"||uri.Fragment!="")return null;
+  var m=Regex.Match(uri.AbsolutePath,@"\A/live/sd-([12]-[1-9][0-9]{5,11})\z");
+  return m.Success?m.Groups[1].Value:null;
+ }
+ static void MarkLiveGz(Entry e,string id){
+  e.Room=LiveGzLabel;e.Id=id;
+  e.Detail=LiveGzLabel+"   ·   "+(id[0]=='1'?"足球":"篮球")+"   ·   "+id.Substring(2);
+ }
  static readonly string[] ballTabs={"当前赛事","近一小时开赛","足球","篮球","未来 24 小时"};
  static string BallHint(int group,int count){
   if(group==4)return count==0?"未来 24 小时暂无赛程":"北京时间   ·   点击待开赛场次检查直播信号，开播后在当前窗口播放";
@@ -28,16 +40,17 @@ partial class TV {
  static bool BallAlternative(D site){
   return Read(site,"type")=="3"&&Regex.IsMatch(Read(site,"api"),@"\Acsp_(LiveGz|K9580)(Guard)?\z");
  }
- static async Task<string> BallRead(string path,string referer=null){
+ static async Task<string> BallRead(string path,string referer=null,CancellationToken stop=default(CancellationToken)){
   for(int attempt=0;;attempt++){
-   using(var limit=new CancellationTokenSource(5500)){
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    limit.CancelAfter(5500);
     try{return Encoding.UTF8.GetString(await Get(BallRoot+path,desktop,limit.Token,referer));}
-    catch(TaskCanceledException){if(attempt!=0)throw new IOException("88 看球响应超时，请稍后刷新");}
+    catch(TaskCanceledException){stop.ThrowIfCancellationRequested();if(attempt!=0)throw new IOException("88 看球响应超时，请稍后刷新");}
    }
   }
  }
- static async Task<List<Entry>> BallPage(int group){
-  return BallSchedule(await BallRead("/"),group,DateTime.UtcNow.AddHours(8));
+ static async Task<List<Entry>> BallPage(int group,CancellationToken stop=default(CancellationToken)){
+  return BallSchedule(await BallRead("/",null,stop),group,DateTime.UtcNow.AddHours(8));
  }
  static List<Entry> BallSchedule(string html,int group,DateTime now){
   var rows=new List<Entry>();var seen=new HashSet<string>();
@@ -72,8 +85,10 @@ partial class TV {
   if(Read(data,"shareStatus")!="0")return links;
   foreach(var item in Items(data,"links")){
    if(Read(item,"shareLock")!="0")continue;
-   const string prefix="https://play.88player.top/m3u8.html?url=";
+   // The wrapper is never loaded. Only the enclosed HTTPS manifest is eligible.
+   const string wrapper="://play.88player.top/m3u8.html?url=";
    string url=Read(item,"url");
+   string prefix=url.StartsWith("http:",StringComparison.Ordinal)?"http"+wrapper:"https"+wrapper;
    if(!url.StartsWith(prefix,StringComparison.Ordinal))continue;
    string target=url.Substring(prefix.Length);
    if(!target.StartsWith("https://",StringComparison.Ordinal))target=Uri.UnescapeDataString(target);
@@ -136,12 +151,73 @@ partial class TV {
     HlsManifest(Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:2,\n")))throw new IOException("赛事并行验线错误");
   Log("PASS 慢线路取消、错误页过滤、首个解码失败后补位、主清单和媒体清单");
  }
- static async Task<List<string>> BallStreams(Entry room){
+ static async Task<List<string>> BallStreams(Entry room,CancellationToken stop=default(CancellationToken)){
   if(!Regex.IsMatch(room.Id,@"\A\d{1,12}\z"))throw new IOException("赛事编号无效");
-  string payload=Read(Json(await BallRead("/live/"+room.Id+"/source",room.Url)),"data");
+  string payload=Read(Json(await BallRead("/live/"+room.Id+"/source",room.Url,stop)),"data");
   if(payload.Length<=8||payload.Length>500000)throw new IOException("暂无赛事信号");
   // The public feed wraps its base64 JSON in a six-character prefix and a two-character suffix.
   return BallLinks(Json(Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(6,payload.Length-8)))));
+ }
+ static async Task<Tuple<Entry,List<string>>> ResolveLiveGz(string id,Func<bool> cancelled,CancellationToken stop){
+  var events=await BallPage(id[0]=='1'?2:3,stop);
+  return await FindLiveGzMatch(id,events,e=>BallStreams(e,stop),()=>stop.IsCancellationRequested||cancelled());
+ }
+ static async Task<Tuple<Entry,List<string>>> FindLiveGzMatch(string id,IEnumerable<Entry> schedule,
+   Func<Entry,Task<List<string>>> lookup,Func<bool> cancelled){
+  if(!Regex.IsMatch(id??"",@"\A[12]-[1-9][0-9]{5,11}\z"))return null;
+  int sport=id[0]=='1'?2:3;
+  string path="/live/"+id.Substring(2)+".m3u8";
+  var candidates=schedule.Where(e=>e.Room==BallLabel&&!e.Upcoming&&MatchSport(e.ChannelGroup)==sport)
+   .GroupBy(e=>e.Id).Select(g=>g.First()).Take(40).ToList();
+  var hits=new List<Tuple<Entry,List<string>>>();
+  for(int n=0;n<candidates.Count;n+=4){
+   if(cancelled())throw new OperationCanceledException();
+   var batch=await Task.WhenAll(candidates.Skip(n).Take(4).Select(async match=>{
+    try{
+     var lines=await lookup(match);
+     if(lines.Any(line=>new Uri(line).IdnHost=="hello.ooo0ooo.top"&&new Uri(line).AbsolutePath==path))
+      return Tuple.Create(match,lines);
+    }catch(OperationCanceledException){throw;}
+    catch(Exception){/* No public signal for this match. */}
+    return null;
+   }));
+   hits.AddRange(batch.Where(x=>x!=null));
+   if(hits.Count>1)return null;
+  }
+  if(cancelled())throw new OperationCanceledException();
+  return hits.SingleOrDefault();
+ }
+ static async Task CheckLiveGz(){
+  const string input="https://pullgz721.qmuiw.com/live/sd-2-3951446?auth_key=sample";
+  const string marker="https://hello.ooo0ooo.top/live/3951446.m3u8";
+  const string prefix="http://play.88player.top/m3u8.html?url=";
+  var room=AddressEntry(input,true);
+  if(room.Room!=LiveGzLabel||room.Id!="2-3951446"||AddressEntry(input,false).Room!=null||
+    LiveGzId(input.Replace(".com/",".com.example/"))!=null||LiveGzId(input.Replace("sd-2","sd-3"))!=null)
+   throw new IOException("吃瓜直播链接识别错误");
+  var links=BallLinks(new D{{"shareStatus",0},{"links",new object[]{
+   new D{{"shareLock",0},{"url",prefix+Uri.EscapeDataString(marker)}},
+   new D{{"shareLock",1},{"url",prefix+marker+"?locked"}},
+   new D{{"shareLock",0},{"url",prefix+Uri.EscapeDataString(marker.Replace("https:","http:"))}}
+  }}});
+  if(links.Single()!=marker)throw new IOException("公开信号过滤错误");
+  var events=new[]{
+   new Entry{Room=BallLabel,ChannelGroup="NCAA",Id="134908"},
+   new Entry{Room=BallLabel,ChannelGroup="NCAA",Id="134909"},
+   new Entry{Room=BallLabel,ChannelGroup="英超",Id="3"},
+   new Entry{Room=BallLabel,ChannelGroup="NCAA",Id="4",Upcoming=true}
+  };
+  int calls=0;
+  var hit=await FindLiveGzMatch(room.Id,events,e=>{
+   calls++;
+   return Task.FromResult(e==events[1]?new List<string>{marker.Replace("446","4460")}:links);
+  },()=>false);
+  if(calls!=2||hit==null||hit.Item1!=events[0]||hit.Item2.Single()!=marker||
+   await FindLiveGzMatch(room.Id,events,e=>Task.FromResult(links),()=>false)!=null)
+   throw new IOException("同场编号识别错误");
+  try{await FindLiveGzMatch(room.Id,events,e=>Task.FromResult(links),()=>true);throw new IOException("取消失败");}
+  catch(OperationCanceledException){}
+  Log("PASS 吃瓜同场样本：直播识别、公开 HTTPS、完整编号、项目、待开赛、重复与取消");
  }
  async Task CheckSchedule(){
   const string sample="<li class=\"list-group-item live-list-group-time\">2026-12-22</li>"+

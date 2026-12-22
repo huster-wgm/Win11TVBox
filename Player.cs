@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -192,7 +193,7 @@ partial class TV {
   readonly ProgressWatch watch=new ProgressWatch();
   bool CanRecover(){
    var ep=queue[current];
-   if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1;
+   if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&(ep.Room==LiveGzLabel||ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1);
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
     (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!ep.ShortForm&&!ShortDrama(ep.Site)&&!IsMdd(ep.Site));
   }
@@ -369,6 +370,26 @@ partial class TV {
    Get<TextBlock>("nowPlaying").Text=room.Title;
    Get<TextBlock>("trackTitle").Text=room.Title;
    Get<TextBlock>("trackInfo").Text=room.Detail;
+   if(room.Room==LiveGzLabel){
+    if(!recovering||!tv.autoSwitch||lastRoomStream!=room.Url){
+     try{await LoadTrack(room,room.Url);lastRoomStream=room.Url;return;}
+     catch(Exception){if(closed||!tv.autoSwitch)throw;}
+     generation++;Stop();
+    }
+    clock.Text="正在核对同场赛事…";
+    Tuple<Entry,List<string>> match;
+    using(var stop=new System.Threading.CancellationTokenSource(6000)){
+     try{
+      match=await ResolveLiveGz(room.Id,()=>closed||!tv.autoSwitch,stop.Token);
+     }catch(OperationCanceledException){
+      if(closed)throw;
+      throw new System.IO.IOException(tv.autoSwitch?"同场信号查询超时":"已关闭自动换源");
+     }
+    }
+    if(match==null)throw new System.IO.IOException("吃瓜线路不可用，未找到编号和项目一致的公开备线");
+    await PlayPlatform(match.Item1,recovering,match.Item2);
+    return;
+   }
    if(room.RelayUrl!=null){
     bool alternateFirst=recovering&&tv.autoSwitch&&lastRoomStream==room.RelayUrl;
     if(alternateFirst){
@@ -401,7 +422,7 @@ partial class TV {
    if(match.Room==BiliLive)AssertFrames();
    Log("PASS "+match.Room+" 同一直播间模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
   }
-  async Task PlayPlatform(Entry room,bool recovering){
+  async Task PlayPlatform(Entry room,bool recovering,List<string> verified=null){
    bool embedded=!HasMpv&&(room.Room==Huya||room.Room==YY);
    if(embedded){
     try{
@@ -415,7 +436,7 @@ partial class TV {
      generation++;Stop();
     }
    }
-   var links=room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck);
+   var links=verified??(room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck));
    if(closed)throw new OperationCanceledException();
    if(embedded)links.RemoveAll(u=>new Uri(u).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase));
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
@@ -529,7 +550,7 @@ partial class TV {
    string url=ep.LocalFile!=null?ep.LocalFile:resolvedUrl!=null?resolvedUrl:Lessons(ep.Site)?await LessonVideo(ep):ep.PlayId!=null?(IsWebVod(ep.Site)?await tv.WebVideo(ep,()=>closed||generation!=run,test):ep.Site.Api!=null?FeedStream(ep,headers):DirectStream(ep)):ep.LibPath!=null?await tv.StreamFor(ep,()=>closed||generation!=run,test):await Resolve(ep);
    if(closed||generation!=run)return;
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   string referer=ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
+   string referer=ep.Room==LiveGzLabel?headers.Referer:ep.Room!=null?ep.Url:ep.LibPath!=null?"https://www.libvio.pw/":ep.EP!=null||ep.Cid!=null?"https://www.bilibili.com/":headers.Referer;
    string agent=headers.Agent;
    if(ep.RelayUrl!=null){
     if(resolvedUrl==ep.RelayUrl)referer=null;

@@ -446,8 +446,11 @@ partial class TV {
    return new Entry{Title=bv,Label="B 站",BV=bv,Part=part,DirectInput=true,Url="https://www.bilibili.com/video/"+bv+"/?p="+part};
   }
   if(mixed)return null;
-  return new Entry{Url=uri.AbsoluteUri,Title=uri.Host,Detail=live?"网络直播":"网络媒体",
+  var direct=new Entry{Url=uri.AbsoluteUri,Title=uri.Host,Detail=live?"网络直播":"网络媒体",
    Label="打开链接",DirectInput=true,LiveInput=live};
+  string sport=live?LiveGzId(direct.Url):null;
+  if(sport!=null)MarkLiveGz(direct,sport);
+  return direct;
  }
  static async Task<Entry> DirectVideo(Entry input){
   var parts=(await Episodes(input)).ToArray();
@@ -528,6 +531,7 @@ partial class TV {
    ok.Content=preview?"官网预览":"播放";
    hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
     bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
+    value!=null&&LiveGzId(value.Url)!=null?"吃瓜赛事直链。勾选直播流并开启自动换源后，原线路失败时会核对 88 看球同场公开信号。":
     value!=null&&value.DirectParts!=null?DirectSummary(value):
     "支持 TVBox 片单，格式为 标题$HTTPS音视频地址，多项用 # 或换行，备用线路用 $$$ 分隔。";
   };

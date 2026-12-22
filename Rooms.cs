@@ -13,6 +13,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string YY="YY",YyOrigin="https://www.yy.com";
  static void IdentifyRelay(Entry item){
+  var sport=LiveGzId(item.Url);
+  if(sport!=null){MarkLiveGz(item,sport);return;}
   var m=Regex.Match(item.Url,@"\Ahttps://lunbo\.ottiptv\.cc/(huya|douyu|yy)/([1-9][0-9]{0,14})\z");
   if(!m.Success)return;
   var provider=m.Groups[1].Value;
