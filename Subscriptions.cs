@@ -224,7 +224,7 @@ partial class TV {
    if(type=="3"&&key=="AiDj"&&ConfigName(address)=="饭太硬"&&(api=="csp_AiDj"||api=="csp_AiDjGuard")&&!site.ContainsKey("ext")){
     if(used.Add(ShortLabel))plan.Resources.Add(ShortSource(Read(site,"searchable","1")!="0"));
     plan.Unsupported++;
-    plan.Details.Add(name+"    /    原站未适配 · 360 合集与三条短剧分集片库（替代） · 不参与影视换源");
+    plan.Details.Add(name+"    /    原站未适配 · 360 合集与三条短剧分集片库（替代） · 仅分集短剧间换源");
     continue;
    }
    if(type=="3"&&(api=="csp_DoubaoGuard"||api=="csp_Doubao")){

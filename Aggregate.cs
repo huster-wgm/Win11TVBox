@@ -558,6 +558,11 @@ partial class TV {
    throw new Exception("片单内 "+count+" 条同集线路均无法播放。"+last.Message);
   }
   if(first.Series==""&&first.Label!="LIVE")throw last;
+  if(first.ShortForm||ShortDrama(first.Site)){
+   var alternateShort=await SwitchShort(first,local,attempt,cancel,changeQueue);
+   if(alternateShort!=null)return alternateShort;
+   throw new Exception("没有可用的同年、同集数短剧备线。"+last.Message);
+  }
   if(ready!=null&&ready.Selected!=null&&await attempt(ready.Selected)){
    changeQueue(ready.Pool);return ready.Selected;
   }

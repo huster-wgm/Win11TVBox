@@ -191,11 +191,12 @@ partial class TV {
    }
   }
   readonly ProgressWatch watch=new ProgressWatch();
+  bool canSwitchSeries;
   bool CanRecover(){
    var ep=queue[current];
    if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&(ep.Room==LiveGzLabel||ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1);
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
-    (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&!ep.ShortForm&&!ShortDrama(ep.Site)&&!IsMdd(ep.Site));
+    (live||!String.IsNullOrWhiteSpace(ep.Series)&&!Listening(ep.Site)&&!Music(ep.Site)&&canSwitchSeries&&!IsMdd(ep.Site));
   }
   bool CheckProgress(ProgressWatch state,long now,double position){
    return state.Tick(now,position,!paused&&!drag&&opened.Task.Status==TaskStatus.RanToCompletion&&
@@ -316,6 +317,7 @@ partial class TV {
     if(!recovering)recoveries=0;
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
+    canSwitchSeries=SwitchableSeries(initial,pool);
     var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&ProbeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
@@ -335,7 +337,7 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&!initial.ShortForm&&!ShortDrama(initial.Site)&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
     if(closed)return;
     Actual=Origin(active);
     if(active!=initial){

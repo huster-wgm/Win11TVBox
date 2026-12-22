@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using D=System.Collections.Generic.Dictionary<string,object>;
@@ -16,12 +17,80 @@ partial class TV {
  }
  static IEnumerable<Source> ShortSections(Catalog primary){
   yield return new Source{Name=ShortLabel,Section="360 合集",Category="catalog",Site=primary};
+  foreach(var item in ShortLines())yield return item;
+ }
+ static IEnumerable<Source> ShortLines(){
   foreach(var line in new[]{Tuple.Create("ff","非凡","api.ffzyapi.com","36"),Tuple.Create("nl","电影天堂","api.dyttcj.com","36"),Tuple.Create("gy","暴风","bfzyapi.com","58")}){
    // These endpoints already participate in global searches as 热播, 奶酪 and 光影.
    var site=new Catalog{Key="short-"+line.Item1,Name="短剧 · "+line.Item2,ShortType=line.Item4,
     Api="https://"+line.Item3+"/api.php/provide/vod/",Format="1",Searchable=false,Changeable=false};
    yield return new Source{Name=ShortLabel,Section=line.Item2,Category="catalogShort",Site=site};
   }
+ }
+ static string ShortLine(Entry ep){
+  if(!ep.ShortForm||ep.Site==null||!Hls(ep.PlayId)||String.IsNullOrWhiteSpace(ep.Series)||
+     ep.Series.Length>100||YearOf(ep.Year)==""||YearOf(ep.Year)!=ep.Year)return null;
+  switch(ep.Site.Key){
+   case "short-ff":return "ff";
+   case "short-nl":return "nl";
+   case "short-gy":return "gy";
+   case "光影":return "gy";
+   case "奶酪":return "nl";
+   case "热播":return ep.Label=="ff"?"ff":null;
+   default:return null;
+  }
+ }
+ // Compilations and split/merged episodes do not have a reliable cross-site timeline.
+ static bool ShortSequence(Entry first,Entry[] rows){
+  if(rows.Length<2||rows.Length>1000)return false;
+  var ids=new HashSet<string>();
+  for(int i=0;i<rows.Length;i++){
+   var ep=rows[i];
+   if(!ep.ShortForm||ep.Year!=first.Year||Canon(ep.Series)!=Canon(first.Series)||!Hls(ep.PlayId)||
+      !ids.Add(ep.PlayId)||EpisodeKey(ep.Title)!="集"+(i+1))return false;
+  }
+  return true;
+ }
+ static int ShortCount(Entry first,Entry[] pool){
+  if(ShortLine(first)==null)return 0;
+  var rows=pool.Where(e=>e.Site==first.Site&&e.Label==first.Label).ToArray();
+  return rows.Contains(first)&&ShortSequence(first,rows)?rows.Length:0;
+ }
+ static bool SwitchableSeries(Entry first,Entry[] pool){
+  return !first.ShortForm&&!ShortDrama(first.Site)||ShortCount(first,pool)>0;
+ }
+ IEnumerable<Func<CancellationToken,Task<Entry[]>>> ShortJobs(Entry first,int count){
+  var source=ShortLine(first);
+  if(source==null||count<2)yield break;
+  var allowed=Providers(first.Series,false).Where(x=>x.Site!=null).Select(x=>x.Site.Key).ToArray();
+  foreach(var target in ShortLines()){
+   string line=target.Site.Key.Substring(6);
+   if(line==source||!allowed.Contains(line=="ff"?"热播":line=="nl"?"奶酪":"光影"))continue;
+   yield return async stop=>{
+    using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+     deadline.CancelAfter(4500);
+     var data=await Feed(line,"ac=detail&pg=1&t="+target.Site.ShortType+"&wd="+Uri.EscapeDataString(first.Series),deadline.Token);
+     var hits=ShortCards(target.Site,data).Where(f=>Canon(f.Title)==Canon(first.Series)&&f.Year==first.Year).ToArray();
+     if(hits.Length!=1||ReboPages(data)>1)return null;
+     var entries=await FeedEpisodes(hits[0],deadline.Token);
+     var groups=entries.GroupBy(e=>e.Label).Select(g=>g.ToArray())
+      .Where(rows=>rows.Length==count&&ShortSequence(first,rows)).ToArray();
+     return groups.Length==1?groups[0]:null;
+    }
+   };
+  }
+ }
+ async Task<Entry> SwitchShort(Entry first,Entry[] pool,Func<Entry,Task<bool>> attempt,Func<bool> cancel,Action<Entry[]> changeQueue){
+  int count=ShortCount(first,pool);
+  if(count==0)return null;
+  status.Text="正在核对同名短剧的年份、集数和分集编号…";
+  Entry selected=null;
+  await ProbeRoutes(ShortJobs(first,count),async rows=>{
+   var same=rows.Single(x=>EpisodeKey(x.Title)==EpisodeKey(first.Title));
+   if(same.PlayId==first.PlayId||!await attempt(same))return false;
+   changeQueue(rows);selected=same;return true;
+  },cancel);
+  return selected;
  }
  static bool ShortRow(D row,string type="46"){
   return row!=null&&Read(row,"type_id")==type&&Read(row,"type_name").Contains("短剧")&&
@@ -38,6 +107,66 @@ partial class TV {
    film.Detail=((count>1?count+" 集可选":Read(film.NativeRow,"vod_remarks"))+"  "+film.Year).Trim();
   }
   return cards;
+ }
+ async Task CheckShortSwitch(bool stall=false){
+  var saved=scopeLevels;var previous=list;bool enabled=autoSwitch;
+  try{
+   scopeLevels=new Dictionary<string,int>(saved);
+   var src=ShortLines().First();
+   var a=new Entry{Title="第01集",Site=src.Site,Series="测试",Year="2026",ShortForm=true,PlayId="https://example.org/a.m3u8"};
+   var b=new Entry{Title="第2集",Site=src.Site,Series=a.Series,Year=a.Year,ShortForm=true,PlayId="https://example.org/b.m3u8"};
+   var pair=new[]{a,b};
+   if(ShortCount(b,pair)!=2||ShortCount(a,new[]{a})!=0||ShortCount(a,new[]{a,b,b})!=0)throw new IOException("分集序列错误");
+   foreach(var title in new[]{"合集","第3集","下集","第01集"}){
+    b.Title=title;if(ShortCount(a,pair)!=0)throw new IOException("误匹配 "+title);
+   }
+   b.Title="第02集";b.ShortForm=false;
+   if(ShortCount(a,pair)!=0)throw new IOException("混入正片");
+   b.ShortForm=true;b.Year="2025";
+   if(ShortCount(a,pair)!=0)throw new IOException("混入其他年份");
+   b.Year=a.Year;b.Series="测试第二季";
+   if(ShortCount(a,pair)!=0)throw new IOException("混入其他季");
+   scopeLevels["site-奶酪"]=1;scopeLevels["site-光影"]=0;
+   if(ShortJobs(a,2).Any())throw new IOException("短剧忽略了来源权限");
+   scopeLevels["site-奶酪"]=2;autoSwitch=true;
+   if(ShortJobs(a,2).Count()!=1)throw new IOException("奶酪不可用");
+   Log("PASS 短剧合集、缺集、重复、电影、年份、季数和换源权限隔离");
+   var ff=await NativePage(src,1);
+   var nl=await NativePage(ShortLines().ElementAt(1),1);
+   foreach(var film in ff.Where(f=>nl.Count(x=>x.Title==f.Title&&x.Year==f.Year)==1)){
+    if(stall)list=await ReadFilm(film);
+    else{
+     scopeLevels["site-热播"]=2;
+     var provider=Providers(film.Title,false).Single(x=>x.Name=="奶酪");
+     var matches=(await SearchProvider(provider,1,CancellationToken.None)).Where(f=>f.Title==film.Title&&f.Year==film.Year&&f.ShortForm).ToArray();
+     if(matches.Length!=1)continue;
+     list=await ReadFilm(matches[0]);
+    }
+    var start=list.FirstOrDefault(e=>EpisodeKey(e.Title)=="集2");
+    if(start==null||ShortCount(start,list.ToArray())==0)continue;
+    Log("短剧换源 "+film.Title+" "+film.Year+" "+list.Count+" 集");
+    var deck=new Deck(this,start,true);
+    try{
+     if(stall){
+      await deck.Start(true);
+      if(deck.Actual!="短剧 · 非凡")throw new IOException("非凡未出画");
+      await deck.VerifyStall();
+     }else await deck.Start(true,true,true);
+     if(deck.Actual!=(stall?"短剧 · 电影天堂":"短剧 · 非凡"))throw new IOException("短剧未切至预期来源");
+     deck.VerifyShortQueue(list.Count,stall?"short-nl":"short-ff");
+     Log("PASS "+Origin(start)+" -> "+deck.Actual+" 第 2 集主窗口实播，完整队列 "+list.Count+" 集");
+     return;
+    }finally{deck.Close();}
+   }
+   throw new IOException("近期暂无两站同名的分集短剧");
+  }finally{scopeLevels=saved;list=previous;autoSwitch=enabled;}
+ }
+ partial class Deck {
+  public void VerifyShortQueue(int count,string site){
+   if(current!=1||queue.Length!=count||!ShortSequence(queue[current],queue)||queue.Any(x=>x.Site.Key!=site))
+    throw new IOException("换源后集号或队列错误");
+   AssertEmbedded();
+  }
  }
  async Task CheckShortSeries(){
   var sd=new Catalog{Key="片库A",Name="片库A"};

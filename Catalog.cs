@@ -9,7 +9,7 @@ partial class TV {
 
  static string CatalogHint(Catalog site){
   if(Pd(site))return "懂片帝   ·   检索当天推荐和追剧周表，不发起 AI 会话";
-  if(ShortDrama(site))return site.Key=="short-360"?"360 合集   ·   整部播放，其他片库可按集选择":site.Name+"   ·   标有集数的短剧可以选集播放";
+  if(ShortDrama(site))return site.Key=="short-360"?"360 合集   ·   整部播放，其他片库可按集选择":site.Name+"   ·   标有集数的短剧可选集，开启自动换源后会核对年份和完整集号";
   if(Wencai(site))return "文采   ·   追剧影视，选择片名查看分集";
   if(Gimy(site))return "橘猫   ·   剧迷多线，自动选择可用线路";
   if(Gz(site))return "瓜子   ·   官网片库，选择片名查看分集";
@@ -126,6 +126,8 @@ partial class TV {
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"){await CheckGimyRoute();continue;}
     if(name=="短剧分集"){await CheckShortSeries();continue;}
+    if(name=="短剧换源"){await CheckShortSwitch();continue;}
+    if(name=="短剧续播"){await CheckShortSwitch(true);continue;}
     if(name=="短剧片库"){await CheckShortDrama();continue;}
     if(name=="多线片库"){await CheckFyLines();continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
