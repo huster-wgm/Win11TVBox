@@ -203,12 +203,16 @@ partial class TV {
     clock.Text=ex.Message;
    }
   }
-  void Stop(){
+  void Stop(bool keepAlbum=false){
    CancelPdTrial();systemVideo=false;stationWinner=null;
    ClearComments();
    if(opened!=null)opened.TrySetCanceled();
    if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
-   if(bookPlayer!=null){bookPlayer.Close();bookPlayer=null;audioCommands.Clear();}
+   if(bookPlayer!=null){
+    audioCommands.Clear();
+    if(!keepAlbum){bookPlayer.Close();bookPlayer=null;}
+   }
+   playingAlbum=null;
    if(engine!=null){engine.Dispose();engine=null;}
   }
   static string Stamp(double value){return TimeSpan.FromSeconds(Math.Max(0,value)).ToString(@"hh\:mm\:ss");}
@@ -566,7 +570,9 @@ partial class TV {
    }
   }
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
-   bool test=testingDeck;int run=++generation;trackGeneration=run;Stop();
+   bool test=testingDeck;int run=++generation;trackGeneration=run;
+   var album=Listening(ep.Site)&&playingAlbum!=null&&playingAlbum==ep.PlayId&&playingChapter!=ep.ListenNumber?bookPlayer:null;
+   Stop(album!=null);
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.FeedSound||ep.DirectInput&&AudioUrl(ep.Url);
    var music=Get<Grid>("musicPanel");
    music.Visibility=audioOnly?Visibility.Visible:Visibility.Collapsed;
@@ -594,10 +600,15 @@ partial class TV {
    if(officialRoom){await StartRoomVideo(ep,run);return;}
    if(Pd(ep.Site)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)||Music(ep.Site)){
-    bookPlayer=new SiteParser(tv);
     string name=Music(ep.Site)?"一听音乐网":"听友 FM";
-    if(Music(ep.Site))await StartMusic(bookPlayer,ep,()=>closed||generation!=run);
-    else await StartListening(bookPlayer,ep,()=>closed||generation!=run);
+    bool reused=album!=null&&await ReuseListening(ep,run);
+    if(closed||run!=generation)return;
+    if(!reused){
+     if(album!=null)album.Close();
+     bookPlayer=new SiteParser(tv);
+     if(Music(ep.Site))await StartMusic(bookPlayer,ep,()=>closed||generation!=run);
+     else await StartListening(bookPlayer,ep,()=>closed||generation!=run);
+    }
     if(closed||run!=generation)return;
     opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     var audio=opened.Task;
@@ -606,7 +617,8 @@ partial class TV {
     if(closed||run!=generation)return;
     if(!audio.IsCompleted)throw new Exception(name+" 音频加载超时");
     await audio;
-    if(test)Log(name+" 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
+    if(Listening(ep.Site)){playingAlbum=ep.PlayId;playingChapter=ep.ListenNumber;}
+    if(test)Log(name+(reused?" 复用专辑页":"")+" 音频就绪 "+elapsed.ElapsedMilliseconds+"ms");
     return;
    }
    var headers=option==null?new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer}:option.Headers;

@@ -116,34 +116,91 @@ partial class TV {
     HTMLMediaElement.prototype.play=function(...args){
      if(this instanceof HTMLAudioElement){
       window.tvAudio=this;
-      this.addEventListener('ended',()=>window.tvEnded=true,{once:true});
+      if(!this.dataset.tvObserved){
+       this.dataset.tvObserved='1';
+       this.addEventListener('ended',()=>{if(window.tvAudio===this)window.tvEnded=true});
+      }
      }
      return start.apply(this,args);
     }
    })()");
    core.Navigate(ListenRoot+"/listening/album/"+ep.PlayId);
+   await SelectListening(view,ep,cancelled);
+ }
+ static async Task SelectListening(SiteParser view,Entry ep,Func<bool> cancelled,bool reuse=false){
    var opts=new JavaScriptSerializer().Serialize(new {title=ep.Series,n=ep.ListenNumber});
    await ListenWait(view,"const opt="+opts+@";
-    if(!document.querySelector('.listening-album__chapter-main'))return;
+    if(location.pathname!=='/listening/album/"+ep.PlayId+@"'||!document.querySelector('.listening-album__chapter-main'))return;
     if(document.querySelector('h1')?.innerText.trim()!==opt.title)return {error:'专辑名不匹配'};
     const find=()=>[...document.querySelectorAll('.listening-album__chapter-main')].find(b=>Number(b.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1])===opt.n);
     if(find())return {ready:true};
     const groups=[...document.querySelectorAll('button')].filter(x=>/^\d+-\d+$/.test(x.innerText));
     if(!groups.length){
       const picker=document.querySelector('button[aria-label=""选择章节范围""]');
-      if(picker&&!picker.dataset.used){picker.dataset.used='1';picker.click()}
+      if(picker&&!picker.dataset.tvUsed){picker.dataset.tvUsed='1';picker.click()}
       return;
     }
     const range=groups.find(x=>{const [a,b]=x.innerText.split('-').map(Number);return a<=opt.n&&opt.n<=b});
     if(!range)return {error:'当前章节不在专辑内'};
-    if(!range.dataset.used){range.dataset.used='1';range.click()}",cancelled);
+    if(!range.dataset.tvUsed){range.dataset.tvUsed='1';range.click()}",cancelled);
    var ok=await view.web.ExecuteScriptAsync("(()=>{const n="+ep.ListenNumber+@";
      const button=[...document.querySelectorAll('.listening-album__chapter-main')].find(b=>Number(b.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1])===n);
-     if(!button||button.disabled)return false;button.click();return true})()");
+     if(!button||button.disabled)return false;
+     document.querySelectorAll('button[data-tv-used]').forEach(x=>delete x.dataset.tvUsed);
+     window.tvEnded=false;button.click();return true})()");
    if(ok!="true")throw new IOException("当前章节不能播放");
+   if(reuse){
+    for(int i=0;i<25;i++){
+     if(cancelled()||view.closed)throw new OperationCanceledException();
+     if(await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
+       if(!a||!a.currentSrc||a.currentSrc===window.tvPrevious||a.paused||a.readyState<2)return false;
+       delete window.tvPrevious;window.tvEnded=false;return true})()")=="true")return;
+     await Task.Delay(120);
+    }
+    throw new IOException("未确认新章节，重新打开专辑");
+   }
  }
  partial class Deck {
   SiteParser bookPlayer;
+  string playingAlbum;
+  int playingChapter;
+  public async Task CheckChapterSwitch(){
+   var page=bookPlayer;
+   foreach(int n in new[]{52,50,51}){
+    await Switch(Array.FindIndex(queue,e=>e.ListenNumber==n));
+    if(page==null||page.closed||bookPlayer!=page||playingChapter!=n||queue[current].ListenNumber!=n||
+       episodes.SelectedItem!=queue[current]||paused||pos<=0||!opened.Task.IsCompleted||opened.Task.IsFaulted)
+      throw new IOException("未在原专辑页切换到第 "+n+" 集");
+    AssertEmbedded();
+    Log("PASS 原专辑页切到第 "+n+" 集 "+Stamp(length));
+   }
+   Send("seek",length-3,"absolute");
+   await WaitFor(()=>!changing&&playingChapter==52&&pos>0&&length>0&&!paused,22000,"听书片尾自动连播");
+   if(bookPlayer!=page||page.closed||queue[current].ListenNumber!=52||episodes.SelectedItem!=queue[current]||
+      await page.web.ExecuteScriptAsync("("+activeChapter+")==52")!="true")
+    throw new IOException("听书自动连播页面或队列错误");
+   AssertEmbedded();
+   Log("PASS 听书第 51 集片尾自动连播至第 52 集，复用同一专辑页");
+  }
+  const string activeChapter=@"Number(document.querySelector('.is-playing .listening-album__chapter-main')?.innerText.match(/(?:^|\n)第\s*(\d+)\s*集/)?.[1]||0)";
+  async Task<bool> ReuseListening(Entry ep,int run){
+   var view=bookPlayer;
+   if(view==null||view.closed)return false;
+   try{
+    view.web.CoreWebView2.IsMuted=true;
+    // The site can advance just before the browser fires 'ended'. Clicking that
+    // chapter again would toggle pause instead of adopting the new audio.
+    if(await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
+      if(!a||a.paused||a.readyState<2||("+activeChapter+")!=="+ep.ListenNumber+@")return false;
+      window.tvEnded=false;return true})()")=="true")return true;
+    if(await view.web.ExecuteScriptAsync(@"(()=>{const a=window.tvAudio;
+      if(!a?.currentSrc)return false;
+      window.tvPrevious=a.currentSrc;a.pause();return true})()")!="true")return false;
+    var timer=System.Diagnostics.Stopwatch.StartNew();
+    await SelectListening(view,ep,()=>closed||run!=generation||timer.ElapsedMilliseconds>4500,true);
+    return true;
+   }catch(Exception){return false;}
+  }
   double bookSpeed,bookVolume;
   readonly List<object[]> audioCommands=new List<object[]>();
   async Task ReadAudio(SiteParser player,int run){
@@ -170,14 +227,17 @@ partial class TV {
         if(button)button.click();else if(pause)a.pause();else a.play().catch(e=>window.audioFailure=e.name);
        }
       }
-      return {rate:a.playbackRate,volume:a.volume,pos:a.currentTime,length:a.duration||0,paused:a.paused,muted:a.muted,end:!!window.tvEnded,error:!!a.error}
+      return {chapter:"+activeChapter+@",rate:a.playbackRate,volume:a.volume,pos:a.currentTime,length:a.duration||0,paused:a.paused,muted:a.muted,end:!!window.tvEnded,error:!!a.error}
      })()");
      if(closed||generation!=run||player.closed)return;
      if(result!="null"){
       var state=Json(result);
       bookSpeed=Convert.ToDouble(state["rate"]);bookVolume=Convert.ToDouble(state["volume"]);
       if((bool)state["error"])throw new IOException("音频未能加载");
-      if((bool)state["end"]){
+      bool advanced=initialized&&!changing&&playingAlbum!=null&&current+1<queue.Length&&
+       queue[current+1].PlayId==playingAlbum&&queue[current+1].ListenNumber==Convert.ToInt32(state["chapter"])&&
+       !(bool)state["paused"]&&Convert.ToDouble(state["length"])>0;
+      if((bool)state["end"]||advanced){
        player.web.CoreWebView2.IsMuted=true;
        if(!changing&&current+1<queue.Length){current++;await Next();}
        else{clock.Text="播放结束";if(Music(queue[current].Site))player.Close();}
@@ -208,7 +268,7 @@ partial class TV {
   for(int n=0;n<300&&loading;n++)await Task.Delay(100);
   if(loading||rows.Items.Count==0||!Listening(section.Site))throw new Exception("听书加载失败 "+status.Text);
  }
- async Task CheckListen(){
+ async Task CheckListen(bool switchChapters=false){
   ChangeTab(true);
   nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>Listening(x.Site));
   await WaitForBooks();
@@ -228,7 +288,11 @@ partial class TV {
   if(rows.Items[0]!=target||target.ListenNumber!=51)throw new Exception("跨组章节错误");
   rows.SelectedItem=target;
   Capture(w,"chapters.png");
-  await Watch(target,true);
+  if(switchChapters){
+   var deck=new Deck(this,target,true);
+   try{await deck.Start(true);await deck.CheckChapterSwitch();}
+   finally{deck.Close();}
+  }else await Watch(target,true);
   if(parent!=books||rows.SelectedItem!=target||Find<Canvas>("siteHost").Children.Count!=0)throw new Exception("听书返回或资源释放失败");
   Back();
   if(list!=books)throw new Exception("未返回专辑列表");
