@@ -116,7 +116,7 @@ partial class TV {
    }finally{deck.Close();}
   }finally{list=saved;liveQueue=previous;autoSwitch=swap;}
  }
- async Task CheckNativeFrames(bool clickOnly=false){
+ async Task CheckNativeFrames(bool clickOnly=false,bool burst=false){
   var original=list;
   if(BiliCdn("https://a.bilivideo.com.example.org/v.mp4")||BiliCdn("http://a.bilivideo.com/v.mp4")||
      BiliCdn("https://a.bilivideo.com:4483/v.mp4")||!BiliCdn("https://a.edge.mountaintoys.cn:4483/v.mp4")||
@@ -132,6 +132,7 @@ partial class TV {
    try{
     await deck.Start(true);
     deck.AssertFrames();
+    if(burst){await deck.VerifySeekBurst();return;}
     if(clickOnly){await deck.VerifyPlayingSeek();return;}
     await deck.VerifyResumeGuard();
     await deck.VerifyLocalOverlay();
@@ -143,6 +144,23 @@ partial class TV {
   }finally{list=original;}
  }
  partial class Deck {
+  public async Task VerifySeekBurst(){
+   var native=engine as FramePlayer;
+   if(!testingDeck||native==null||live)throw new InvalidOperationException();
+   await Task.Delay(250);
+   int sent=native.SeekRequests;
+   SeekTo(32);SeekTo(120);SeekTo(70);
+   Send("seek",10,"relative");Send("seek",10,"relative");
+   Send("set","pause",true);
+   if(native.SeekRequests!=sent+1)throw new IOException("连续定位提交了中间请求");
+   await WaitFor(()=>paused&&Math.Abs(pos-90)<2,15000,"burst paused target");
+   await Task.Delay(2300);
+   if(native.SeekRequests!=sent+2||!paused||Math.Abs(pos-90)>2)throw new IOException("连续跳转未保留最后位置或暂停状态");
+   int frames=native.Frames;
+   Send("set","pause",false);
+   await WaitFor(()=>!paused&&pos>91&&pos<100&&native.Frames>frames+2,22000,"resume after burst");
+   Log("PASS 连续三次定位和两次快进只提交首尾两次请求，保留暂停并从 90 秒恢复出画");
+  }
   public async Task VerifyPlayingSeek(){
    var native=engine as FramePlayer;
    if(!testingDeck||native==null||live)throw new InvalidOperationException();
@@ -480,8 +498,23 @@ partial class TV {
   int pending,width,height;
   bool copying,started,paused;
   bool soughtPaused;
+  // Submit isolated clicks immediately. During a burst keep only the newest
+  // destination, so HLS does not fetch a segment for every intermediate click.
+  const int SeekBurstMs=200;
+  readonly System.Diagnostics.Stopwatch seekInterval=new System.Diagnostics.Stopwatch();
+  double? pendingSeek;
+  public int SeekRequests{get;private set;}
+  void ApplySeek(double target){
+   pendingSeek=null;
+   if(!audio)seekInterval.Restart();
+   seekTarget=target;
+   player.PlaybackSession.Position=TimeSpan.FromSeconds(target);
+   SeekRequests++;
+   soughtPaused=paused;
+   if(paused&&!audio)seekWatch.Restart();
+  }
   readonly System.Diagnostics.Stopwatch seekWatch=new System.Diagnostics.Stopwatch();
-  double pausedTarget;
+  double seekTarget;
   public int SeekRetries{get;private set;}
   public void SimulateMissedSeek(){
    player.PlaybackSession.Position=TimeSpan.FromSeconds(60);
@@ -583,14 +616,17 @@ partial class TV {
    }
    if(action=="seek"){
     double target=Convert.ToDouble(cmd[1]);
-    if(Equals(cmd[2],"relative"))target+=session.Position.TotalSeconds;
-    if(session.CanSeek){
+    bool burst=seekInterval.IsRunning&&seekInterval.ElapsedMilliseconds<SeekBurstMs;
+    if(Equals(cmd[2],"relative"))target+=pendingSeek??(burst?seekTarget:session.Position.TotalSeconds);
+    if(session.CanSeek||burst||pendingSeek.HasValue){
      resumeWatch.Reset();
      seekWatch.Reset();
-     pausedTarget=Math.Max(0,Math.Min(duration,target));
-     session.Position=TimeSpan.FromSeconds(pausedTarget);
-     soughtPaused=paused;
-     if(paused&&!audio)seekWatch.Restart();
+     target=Math.Max(0,Math.Min(duration,target));
+     if(burst){
+      pendingSeek=target;
+      seekInterval.Restart();
+     }else if(session.CanSeek)ApplySeek(target);
+     else pendingSeek=target;
     }
     return;
    }
@@ -630,15 +666,24 @@ partial class TV {
    double length=session.NaturalDuration.TotalSeconds;
    if(duration!=length){value=duration=length;return "duration";}
    var pos=session.Position.TotalSeconds;
+   if(pendingSeek.HasValue){
+    if(seekInterval.ElapsedMilliseconds<SeekBurstMs)return null;
+    if(session.CanSeek){
+     ApplySeek(pendingSeek.Value);
+     return null;
+    }
+    if(seekInterval.ElapsedMilliseconds<2000)return null;
+    pendingSeek=null;
+   }
    // A second seek during HLS buffering can settle on an earlier request.
    // Correct at most once, only while the user is still paused.
    if(seekWatch.IsRunning){
     long elapsed=seekWatch.ElapsedMilliseconds;
     if(!paused||elapsed>12000)seekWatch.Reset();
     else if(elapsed>=2000&&session.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Paused&&
-     session.CanSeek&&Math.Abs(pos-pausedTarget)>5){
+     session.CanSeek&&Math.Abs(pos-seekTarget)>5){
      seekWatch.Reset();
-     session.Position=TimeSpan.FromSeconds(pausedTarget);
+     session.Position=TimeSpan.FromSeconds(seekTarget);
      SeekRetries++;
     }
    }
@@ -646,7 +691,7 @@ partial class TV {
    // Retry only an explicit resume while the session remains paused, with backoff.
    if(resumeWatch.IsRunning){
     long elapsed=resumeWatch.ElapsedMilliseconds;
-    if(paused||pos>resumeAt+.2||elapsed>12000)resumeWatch.Reset();
+    if(paused||elapsed>12000||session.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Playing&&pos>resumeAt+.2)resumeWatch.Reset();
     else if(elapsed>=(resumeStep==0?800:resumeStep==1?3200:7500)&&session.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Paused){
      if(++resumeStep==3)resumeWatch.Reset();
      ResumeRetries++;
