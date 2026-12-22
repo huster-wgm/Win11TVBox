@@ -249,9 +249,10 @@ partial class TV {
   if(list!=first)throw new IOException("聚剧分享返回异常");
   Log("PASS 聚剧公开频道检索、标题匹配与分享详情");
  }
- async Task CheckSeedCombined(){
+ async Task CheckSeedCombined(bool webFailure=false){
   if(!hasSeed||cloudSites.Length==0)throw new IOException("订阅没有聚剧和网盘来源");
   var saved=scopeLevels;
+  bool savedSwitch=autoSwitch;
   try{
    ChangeTab(true);
    scopeLevels=new Dictionary<string,int>(saved);scopeLevels.Remove(SeedOptIn);
@@ -267,8 +268,22 @@ partial class TV {
    if(cache.Rows[0].Any(x=>x.Detail.StartsWith(SeedPostsLabel)))throw new IOException("聚剧独立片目受污染");
    sub=queryCloud();ShowList(1);await WaitShelf();
    if(sub.SeedCache!=cache||!list.Any(x=>x.Site==seedCatalog))throw new IOException("未恢复聚剧游标");
-   await SwitchIndexTab(SeedPosts);await WaitShelf();
+   if(webFailure){
+    autoSwitch=true;
+    await OpenSeed(sub.Url);
+    if(sharePage!=null||sub.Section!=SeedPosts||!Find<Grid>("libraryView").IsVisible)
+     throw new IOException("原站未触发频道回退，请检查实际响应");
+   }else await SwitchIndexTab(SeedPosts);
+   await WaitShelf();
    if(list!=cache.Rows[0]||sub.SeedCache!=cache)throw new IOException("切换频道没有复用已有片目");
+   if(webFailure){
+    var card=list.First(x=>x.PanShares!=null);
+    await OpenShare(card,playing,version);
+    if(parent!=cache.Rows[0]||list.Count==0||list.Any(x=>!CanPreviewShare(x.ShareLink)))throw new IOException("频道回退详情错误");
+    Log("PASS 聚剧原站失败后复用同一关键词的频道缓存，确认 "+list.Count+" 条分享");
+    await CheckShareVod(list.First(),true);
+    return;
+   }
    await SwitchIndexTab("cloud");await WaitShelf();
    var film=list.First(x=>x.Site==seedCatalog);
    rows.SelectedItem=film;rows.ScrollIntoView(film);
@@ -280,7 +295,7 @@ partial class TV {
    sub=queryCloud();ShowList(1);await WaitShelf();
    if(sub.SeedCache!=null||list.Any(x=>x.Site==seedCatalog))throw new IOException("关闭后仍在检索聚剧或沿用旧缓存");
    Log("PASS 聚剧网盘联合检索、缓存游标、跨源播放、关闭后隔离");
-  }finally{scopeLevels=saved;recent.Clear();}
+  }finally{autoSwitch=savedSwitch;scopeLevels=saved;recent.Clear();CloseSharePreview();}
  }
  static bool SeedSite(string address,D site){
   var api=Read(site,"api");

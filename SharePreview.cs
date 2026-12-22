@@ -426,6 +426,20 @@ partial class TV {
      activeDeck!=null||ShareSearchTerm(card)==null)return;
   string name=card.WoggWeb?"玩偶":"聚剧";
   string reason=code>0?"HTTP "+code:"加载失败";
+  // Only reuse results already requested by this search. Never submit a new term to Telegram here.
+  if(!card.WoggWeb&&IncludeSeed&&original.Section=="cloud"&&original.SeedCache!=null){
+   var pages=original.SeedCache.Rows;
+   int at=this.page-1;
+   if(at<0||at>=pages.Count||pages[at].Count==0)at=pages.FindIndex(items=>items.Count>0);
+   if(at>=0){
+    CloseSharePreview();
+    original.Section=SeedPosts;
+    ShowList(at+1);
+    Find<TextBlock>("heading").Text=original.Caption+"   ·   聚剧网页 "+reason+"，已切到聚剧频道";
+    if(Environment.GetCommandLineArgs().Contains("--test"))Log("聚剧网页 "+reason+"，复用公开频道第 "+(at+1)+" 页");
+    return;
+   }
+  }
   FindShareVod(card);
   if(sharePage!=null||sub!=original||sub.Section!=null)return;
   Find<TextBlock>("heading").Text=original.Caption+"   ·   "+name+" "+reason+"，已切到影视";
