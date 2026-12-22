@@ -19,6 +19,47 @@ using Windows.Foundation;
 using NativePlayer=Windows.Media.Playback.MediaPlayer;
 
 partial class TV {
+ async Task CheckStationGateway(){
+  var sample=Playlist("频道,https://stream.example.org/live/news?quality=hd",new Source()).Single();
+  if(!TryFrames(sample,sample.Url,null,null)||TryFrames(sample,sample.Url,desktop,null)||
+     TryFrames(sample,sample.Url,"","https://example.org/")||TryFrames(sample,sample.Url+"2",null,null)||
+     TryFrames(AddressEntry(sample.Url,true),sample.Url,null,null))throw new IOException("直播入口适用范围错误");
+  foreach(var path in new[]{"index.html","demo.flv","app.js","show.mp4","channel#part",""}){
+   var copy=sample.CopyWebRow();copy.Url="https://stream.example.org/"+path;
+   if(TryFrames(copy,copy.Url,null,null))throw new IOException("错误识别直播地址 "+path);
+  }
+  var root=new Uri(sample.Url);
+  foreach(var rejected in new[]{"http://example.org/v.m3u8","https://localhost/v.m3u8","https://127.0.0.1/v.m3u8",
+    "https://user@cdn.example.org/v.m3u8","https://cdn.example.org:8080/v.m3u8","/page.html","/live.m3u8#fragment"})
+   if(GatewayLocation(root,302,new Uri(rejected,UriKind.RelativeOrAbsolute))!=null)throw new IOException("直播跳转范围错误");
+  var relative=new Uri("next.m3u8?a=b",UriKind.Relative);
+  if(GatewayLocation(root,307,relative)!="https://stream.example.org/live/next.m3u8?a=b"||
+     GatewayLocation(root,403,relative)!=null||FrameRetryKey(sample.Url)==FrameRetryKey(sample.Url+"2"))
+   throw new IOException("直播相对路径或失败隔离错误");
+  Log("PASS 直播入口限制协议、地址、请求头及独立冷却");
+  var saved=list;var queue=liveQueue;bool enabled=autoSwitch;
+  try{
+   var src=sources.Single(x=>x.Name=="直播   Supprise");
+   var channels=await Load(src,1);
+   var items=channels.Where(x=>StationGateway(x,x.Url)).ToList();
+   Log("可尝试原生解码的无后缀和 PHP 直播入口 "+items.Count);
+   foreach(var name in new[]{"CCTV9","浙江卫视4K"}){
+    var item=items.First(x=>x.Title==name);
+    list=liveQueue=new List<Entry>{item};autoSwitch=false;
+    var original=item.Url;
+    var deck=new Deck(this,item,true);
+    try{await deck.Start(true);deck.AssertFrames();}
+    finally{deck.Close();}
+    if(item.Url!=original||item.PlaylistSource!=src||activeDeck!=null)throw new IOException("直播入口丢失");
+    Log("PASS "+name+" 无后缀直播入口 Windows 原生出画，保留原频道地址");
+   }
+   var channel=items.First(x=>x.Title=="CCTV9");
+   var other=channels.First(x=>SameStation(channel,x)&&Hls(x.Url)&&new Uri(x.Url).Host=="play.kankanlive.com");
+   list=liveQueue=new List<Entry>{channel,other};
+   var race=new Deck(this,channel,true);
+   try{await race.CheckGatewayRace(channel,other);}finally{race.Close();}
+  }finally{list=saved;liveQueue=queue;autoSwitch=enabled;}
+ }
  async Task CheckHeaderStation(){
   await CheckManifestHeaders();
   var src=sources.Single(s=>s.Name=="直播   Supprise");
@@ -102,19 +143,30 @@ partial class TV {
    await VerifyControls(winner);
    Log("PASS 同址不同 UA 并行原生试播保留一个画面");
   }
-  async Task StartProbe(FramePlayer decoder,Entry entry){
+  public async Task CheckGatewayRace(Entry gateway,Entry plain){
+   var winner=await RaceStations(new[]{gateway,plain});
+   if(winner!=gateway&&winner!=plain)throw new IOException("直播入口并行试播失败");
+   AssertFrames();
+   await VerifyControls(winner);
+   Log("PASS 无后缀入口和同台 HLS 并行原生出画 "+Origin(winner));
+  }
+  async Task<bool> StartProbe(FramePlayer decoder,Entry entry,int run){
    try{
-    if(HeaderStation(entry,entry.Url,entry.UA,entry.Referer))
+    var target=StationGateway(entry,entry.Url)?await GatewayTarget(entry.Url):entry.Url;
+    if(target==null||closed||generation!=run)return false;
+    if(!Hls(target)||HeaderStation(entry,entry.Url,entry.UA,entry.Referer))
      await decoder.PrepareHls(entry.Url,entry.UA,entry.Referer,testingDeck,true);
-    decoder.Send("loadfile",entry.Url,"replace");
+    decoder.Send("loadfile",target,"replace");
+    return true;
    }catch(Exception ex){
     if(testingDeck)Log("Windows 直播备线未就绪 "+ex.GetType().Name);
+    return false;
    }
   }
   // Keep the probes muted and detached. The winner continues with the same decoder.
   async Task<Entry> NativeStation(Entry[] stations,int run){
    var probes=new List<KeyValuePair<Entry,FramePlayer>>();
-   var starts=new Dictionary<FramePlayer,Task>();
+   var starts=new Dictionary<FramePlayer,Task<bool>>();
    FramePlayer selected=null;
    var timer=System.Diagnostics.Stopwatch.StartNew();
    try{
@@ -123,7 +175,7 @@ partial class TV {
      try{
       var decoder=new FramePlayer(host,volume.Value,true,false);
       probes.Add(new KeyValuePair<Entry,FramePlayer>(entry,decoder));
-      starts[decoder]=StartProbe(decoder,entry);
+      starts[decoder]=StartProbe(decoder,entry,run);
      }catch(Exception){break;}
     }
     while(!closed&&generation==run&&timer.ElapsedMilliseconds<3000){
@@ -131,7 +183,7 @@ partial class TV {
      foreach(var pair in probes){
       var decoder=pair.Value;
       if(!starts[decoder].IsCompleted){pending=true;continue;}
-      if(decoder.Finished)continue;
+      if(!starts[decoder].Result||decoder.Finished)continue;
       pending=true;
       if(!decoder.Rendering)continue;
       Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
@@ -163,8 +215,40 @@ partial class TV {
   }
  }
  static readonly Dictionary<string,DateTime> frameRetry=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
+ static bool GatewayHost(Uri uri){
+  return uri.HostNameType==UriHostNameType.Dns&&uri.IsDefaultPort&&uri.Host.Contains(".")&&
+   uri.Fragment==""&&!System.Text.RegularExpressions.Regex.IsMatch(uri.IdnHost.TrimEnd('.'),@"\.(local|invalid|localhost|internal|lan)$");
+ }
+ static string GatewayLocation(Uri from,int code,Uri location){
+  Uri target;
+  if((code!=301&&code!=302&&code!=303&&code!=307&&code!=308)||location==null||
+     !Uri.TryCreate(from,location,out target)||!Hls(target.AbsoluteUri)||!GatewayHost(target)||
+     from.Scheme=="https"&&target.Scheme!="https")return null;
+  return target.AbsoluteUri;
+ }
+ static async Task<string> GatewayTarget(string url){
+  using(var limit=new CancellationTokenSource(2200))
+  using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
+   req.Headers.UserAgent.ParseAdd(desktop);
+   using(var res=await playlistClient.SendAsync(req,System.Net.Http.HttpCompletionOption.ResponseHeadersRead,limit.Token).ConfigureAwait(false)){
+    if(res.IsSuccessStatusCode){
+     var type=res.Content.Headers.ContentType;
+     return type!=null&&type.MediaType.EndsWith("mpegurl",StringComparison.OrdinalIgnoreCase)?url:null;
+    }
+    return GatewayLocation(req.RequestUri,(int)res.StatusCode,res.Headers.Location);
+   }
+  }
+ }
+ static bool StationGateway(Entry ep,string url){
+  if(ep.PlaylistSource==null||ep.Room!=null||ep.Label!="LIVE"||ep.Url!=url||ep.UA!=null||ep.Referer!=null||!Media(url))return false;
+  var uri=new Uri(url);
+  if(!GatewayHost(uri)||uri.AbsolutePath.EndsWith("/"))return false;
+  string ext=Path.GetExtension(uri.AbsolutePath);
+  return ext==""||ext.Equals(".php",StringComparison.OrdinalIgnoreCase);
+ }
  static bool TryFrames(Entry ep,string url,string agent,string referer){
-  if(!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||ep.Room!=null)return false;
+  if(!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||ep.Room!=null)return false;
+  if(!Hls(url))return StationGateway(ep,url)&&FramesReady(url);
   bool direct=(ep.PlaylistSource!=null||ep.DirectInput)&&ep.Url==url;
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   return FramesReady(url);
@@ -209,6 +293,8 @@ partial class TV {
  }
  static string FrameRetryKey(string url){
   var uri=new Uri(url);
+  if(!Hls(url)&&(uri.AbsolutePath.EndsWith(".php",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(uri.AbsolutePath)==""))
+   return FileKey(url);
   // A single expired sports manifest says nothing about other events on the CDN.
   return LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"?uri.IdnHost+uri.AbsolutePath:uri.IdnHost;
  }

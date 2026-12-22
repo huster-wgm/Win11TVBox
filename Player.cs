@@ -832,6 +832,14 @@ partial class TV {
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
+        var mediaTarget=target;
+        if(StationGateway(ep,target)){
+         mediaTarget=await GatewayTarget(target);
+         if(closed||generation!=run)return;
+         if(mediaTarget==null)throw new System.IO.IOException("频道入口未返回 HLS 清单");
+         adaptive=!Hls(mediaTarget);
+         if(test)Log("直播入口定位 HLS "+new Uri(mediaTarget).IdnHost);
+        }
         var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,audio:nativeAudio);
         engine=frames;
         if(mp4||adaptive||mp3){
@@ -852,7 +860,7 @@ partial class TV {
          if(closed||generation!=run)return;
         }
         if(rate!=0)Send("set","speed",rates[rate]);
-        Send("loadfile",target,"replace");
+        Send("loadfile",mediaTarget,"replace");
         var events=ReadEvents(engine,run);
         var start=opened.Task;
         await WaitForDecoder(start,events,Math.Max(100,nativeLimit-(int)nativeTime.ElapsedMilliseconds),warm);

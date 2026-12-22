@@ -204,6 +204,7 @@ partial class TV {
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}
     if(name=="原生直播"){await CheckStations(true);continue;}
     if(name=="直播请求头"){await CheckHeaderStation();continue;}
+    if(name=="直播入口"){await CheckStationGateway();continue;}
     if(name=="糯米目录"){await CheckNmMap();continue;}
     if(name=="糯米筛选"){await CheckNmFilters();continue;}
     if(name=="糯米重载"){await CheckNmStored();continue;}
