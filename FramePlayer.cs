@@ -205,13 +205,16 @@ partial class TV {
    Send("set","pause",true);
    await Task.Delay(900);
    if(!paused||native.ResumeRetries!=retries)throw new IOException("手动暂停触发了恢复");
+   int prior=native.Frames;
    Send("seek",24,"absolute");
-   await WaitFor(()=>Math.Abs(pos-24)<2,10000,"seek for delayed pause");
+   // Position can jump before the paused frame is decoded. Inject the delayed
+   // pause only once the seek is complete, or the pending seek can undo it.
+   await WaitFor(()=>Math.Abs(pos-24)<2&&native.Frames>prior&&native.SessionPaused,15000,"seek for delayed pause");
    Send("set","pause",false);
    native.SimulateDelayedPause();
    int before=native.Frames;
    await WaitFor(()=>pos>25&&native.Frames>before+2,15000,"delayed pause recovery");
-   if(native.ResumeRetries!=retries+1)throw new IOException("未执行单次恢复");
+   if(native.ResumeRetries!=retries+1)throw new IOException("未执行单次恢复，实际 "+(native.ResumeRetries)+" 次");
    Log("PASS 暂停跳转后模拟内核仍暂停，单次恢复出画，手动再次暂停不触发");
   }
   public async Task CheckHeaderRace(Entry item){
@@ -421,13 +424,16 @@ partial class TV {
   if(slowVod)frameRetry["slow:"+FileKey(url)]=DateTime.UtcNow.AddSeconds(30);
   else frameRetry[FrameRetryKey(url)]=DateTime.UtcNow.AddMinutes(5);
  }
- static int VodStartupGrace(long elapsed,bool progress){
-  return progress&&elapsed<8000?Math.Min(2500,8000-(int)elapsed):0;
+ static int VodStartupGrace(long elapsed,bool progress,bool receivedMedia=false){
+  int ceiling=receivedMedia?11000:8000;
+  return progress&&elapsed<ceiling?Math.Min(2500,ceiling-(int)elapsed):0;
  }
  static void CheckVodStartup(){
   const string url="https://media.example.org/ep2.m3u8";
   if(VodStartupGrace(5500,false)!=0||VodStartupGrace(5500,true)!=2500||
-     VodStartupGrace(7900,true)!=100||VodStartupGrace(8100,true)!=0)throw new IOException("点播首帧等待上限错误");
+     VodStartupGrace(7900,true)!=100||VodStartupGrace(8100,true)!=0||
+     VodStartupGrace(8500,true,true)!=2500||VodStartupGrace(10990,true,true)!=10||
+     VodStartupGrace(11000,true,true)!=0||VodStartupGrace(8500,false,true)!=0)throw new IOException("点播首帧等待上限错误");
   DelayFrames(url,true);
   string key="slow:"+FileKey(url);
   try{
@@ -435,7 +441,7 @@ partial class TV {
    frameRetry[key]=DateTime.UtcNow.AddSeconds(-1);
    if(!FramesReady(url))throw new IOException("单集超时未恢复");
   }finally{frameRetry.Remove(key);}
-  Log("PASS 原生点播无进度不延长，缓冲中最多等待至 8 秒，超时按地址隔离及过期恢复");
+  Log("PASS 原生点播无进度不延长，常规缓冲上限 8 秒，标准片库已收分片上限 11 秒，超时按地址隔离及过期恢复");
  }
  // WinRT owns the audio clock. Keep at most one GPU readback outstanding.
  sealed class FramePlayer:IPlayerEngine {
@@ -455,6 +461,11 @@ partial class TV {
   public Task PrepareFlv(string url,string referer,bool test){flv=new LiveFlv(url,referer,test);return flv.Open();}
   MediaSource source;
   AdaptiveMediaSource adaptive;
+  int startupSegments;
+  public int StartupSegments{get{return Volatile.Read(ref startupSegments);}}
+  public double ResumeFrom;
+  public bool ResumedOnOpen{get;private set;}
+  int resumeFrame;
   Windows.Web.Http.HttpClient hlsClient;
   IAsyncOperation<AdaptiveMediaSourceCreationResult> opening;
   public async Task PrepareHls(string url,string agent,string referer,bool test,bool live,byte[] playlist=null,bool webVod=false){
@@ -484,6 +495,10 @@ partial class TV {
       throw new IOException("HLS 清单 "+result.Status);
      }
      adaptive=result.MediaSource;
+     if(!live)adaptive.DownloadCompleted+=(sender,args)=>{
+      if(!disposed&&Frames==0&&args.ResourceType==AdaptiveMediaSourceResourceType.MediaSegment)
+       Interlocked.Increment(ref startupSegments);
+     };
      if(webVod){
       // Some CDNs return HTTP 200 for unusable segments. Don't walk a whole season
       // before falling back. Ignore cancelled downloads during seeks and after startup.
@@ -554,11 +569,12 @@ partial class TV {
   readonly System.Diagnostics.Stopwatch resumeWatch=new System.Diagnostics.Stopwatch();
   double resumeAt;
   public int ResumeRetries{get;private set;}
+  public bool SessionPaused{get{return !disposed&&player.PlaybackSession.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Paused;}}
   public void SimulateDelayedPause(){player.Pause();}
   public bool StartupProgress(){
    if(Finished)return false;
    var session=player.PlaybackSession;
-   return Frames>0||session.Position>TimeSpan.Zero||session.NaturalDuration>TimeSpan.Zero||session.BufferingProgress>0;
+   return Frames>0||StartupSegments>0||session.Position>TimeSpan.Zero||session.NaturalDuration>TimeSpan.Zero||session.BufferingProgress>0;
   }
   public string PlaybackDiagnostic{
    get{return disposed?"closed":player.PlaybackSession.PlaybackState+" frames="+Frames+" retries="+ResumeRetries+" "+failure;}
@@ -689,6 +705,20 @@ partial class TV {
    if(ended)return "eof";
    var session=player.PlaybackSession;
    int w=(int)session.NaturalVideoWidth,h=(int)session.NaturalVideoHeight;
+   // A replacement VOD can become seekable before the first picture is ready.
+   // A changed position alone does not mean a picture at that time has arrived.
+   if(ResumeFrom>4){
+    if(!ResumedOnOpen&&session.CanSeek&&session.NaturalDuration.TotalSeconds>ResumeFrom+3){
+     resumeFrame=Frames;
+     session.Position=TimeSpan.FromSeconds(ResumeFrom);
+     ResumedOnOpen=true;
+     return null;
+    }
+    if(ResumedOnOpen){
+     if(Frames<=resumeFrame+1||session.Position.TotalSeconds<ResumeFrom+.15)return null;
+     ResumeFrom=0;
+    }else if(Frames>0)ResumeFrom=0;
+   }
    if(audio){
     if(w>0||h>0)throw new InvalidDataException("音频地址返回了视频");
     if(session.NaturalDuration.TotalSeconds<=0)return null;

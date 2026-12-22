@@ -311,7 +311,7 @@ partial class TV {
    }
   }
  }
- async Task CheckFyLines(){
+ async Task CheckFyLines(bool startup=false){
   var metadata=Json("{'class':[{'type_id':'1','type_name':'电影'}],'list':[{'vod_id':'1','vod_name':'样例','vod_pic':'https://example.org/poster.jpg'}]}");
   var cancelled=new TaskCompletionSource<bool>();
   var fallback=await LineHome(async token=>{
@@ -366,6 +366,12 @@ partial class TV {
      bool enabled=autoSwitch;
      try{
       autoSwitch=true;
+      if(startup){
+       await player.Start(true,true);
+       if(!film.Versions.Any(x=>x.Site.Name==player.Actual))throw new IOException("首播离开了风云替代片库");
+       Log("PASS 风云替代开启自动换源后首播 "+player.Actual+" 仙逆第 2 集");
+       return;
+      }
       await player.Start(true);
       await player.VerifyWarmStall(film.Versions[1].Site.Name);
      }finally{player.Close();autoSwitch=enabled;}

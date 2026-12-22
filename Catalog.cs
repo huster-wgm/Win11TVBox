@@ -157,7 +157,7 @@ partial class TV {
     if(name=="短剧换源"){await CheckShortSwitch();continue;}
     if(name=="短剧续播"){await CheckShortSwitch(true);continue;}
     if(name=="短剧片库"){await CheckShortDrama();continue;}
-    if(name=="多线片库"){await CheckFyLines();continue;}
+    if(name=="多线片库"||name=="风云首播"){await CheckFyLines(name=="风云首播");continue;}
     if(name=="热门短视频"){await CheckClips();continue;}
     if(name=="短视频跨页"){await CheckClipPage();continue;}
     if(name=="哔哩直播换线"){await CheckNativeRoom(BiliLive,true);continue;}

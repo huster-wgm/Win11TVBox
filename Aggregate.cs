@@ -599,9 +599,9 @@ partial class TV {
    .Select(g=>g.First()).Take(16).ToArray();
   Entry selected=null;
   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
-   // Background checks can use the remaining four-second warm-up budget for a second GET.
-   // Foreground retries still return promptly when no route passes.
-   limit.CancelAfter(background?4000:2400);
+   // The parent token bounds startup to 4s and stalled playback to 7.5s.
+   // Keep the shorter foreground budget and rotate large batches promptly.
+   limit.CancelAfter(background?7500:2400);
    var jobs=candidates.Select(ep=>new Func<CancellationToken,Task<Entry>>(async batch=>{
     using(var request=CancellationTokenSource.CreateLinkedTokenSource(batch,limit.Token)){
      await manifestSlots.WaitAsync(request.Token);
