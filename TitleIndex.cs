@@ -122,12 +122,15 @@ partial class TV {
  static List<Entry> MatchTitles(List<Entry> titles,List<Entry> films){
   var cards=titles.Select(x=>x.CopyWebRow()).ToList();
   if(films==null)return cards;
-  var candidates=films.Where(x=>x.IndexId==null&&!IsMdd(x.Site)&&
-   (x.FilmId!=null&&x.Site!=null&&!x.Site.Cloud||x.LibPath!=null)).ToLookup(x=>Canon(x.Title));
+  var playable=films.Where(x=>x.IndexId==null&&!IsMdd(x.Site)&&
+   (x.FilmId!=null&&x.Site!=null&&!x.Site.Cloud||x.LibPath!=null)).ToArray();
+  var candidates=playable.ToLookup(x=>Canon(x.Title));
+  var dated=playable.Where(x=>Canon(WithoutReleaseYear(x.Title,x.Year))!=Canon(x.Title))
+   .ToLookup(x=>Canon(WithoutReleaseYear(x.Title,x.Year)));
   foreach(var g in cards.GroupBy(x=>Canon(x.Title))){
    if(g.Key=="")continue;
    if(g.Count()!=1){
-    if(candidates.Contains(g.Key)||candidates.Any(h=>h.Any(x=>Canon(WithoutReleaseYear(x.Title,x.Year))==g.Key))){
+    if(candidates.Contains(g.Key)||dated.Contains(g.Key)){
      foreach(var version in g.GroupBy(CzCount).Where(x=>x.Key>0&&x.Count()==1)){
       var row=version.First();
       row.IndexCount=version.Key;
@@ -136,12 +139,17 @@ partial class TV {
     }
     continue;
    }
-   var hits=candidates[g.Key].ToArray();
-   if(hits.Length==0)continue;
    var card=g.First();
-   if(hits.Length>1){
+   var count=CzCount(card);
+   string kind=count==0?null:count==1?"电影":"剧集";
+   var hits=candidates[g.Key].Where(x=>CompatibleType(x.WorkType,kind)).ToArray();
+   // The index has no reliable year. A year-suffixed result always needs a choice.
+   bool byYear=hits.Length==0;
+   if(byYear)hits=dated[g.Key].Where(x=>CompatibleType(x.WorkType,kind)).ToArray();
+   if(hits.Length==0)continue;
+   if(byYear||hits.Length>1||hits[0].ShortForm){
     card.IndexOptions=hits;
-    card.Detail=hits.Length+" 个同名结果  ·  选择版本  /  "+card.Detail;
+    card.Detail=hits.Length+(byYear?" 个带年份候选":" 个同名结果")+"  ·  选择版本  /  "+card.Detail;
     continue;
    }
    var match=hits[0];
@@ -227,6 +235,7 @@ partial class TV {
     (option.ShortForm?"  ·  短剧":option.WorkType==null?"":"  ·  "+option.WorkType)+"  ·  "+Origin(option)+
     (option.Versions==null?"":" 等 "+option.Versions.Length+" 源");
    if(verified!=null)label="全"+card.IndexCount+"集  ·  "+label;
+   else if(Canon(option.Title)!=Canon(card.Title))label=option.Title+"  ·  "+label;
    var item=new MenuItem{Header=label,Tag=option,ToolTip=option.Detail};
    item.Click+=(s,e)=>{
     if(!current())return;
@@ -414,6 +423,22 @@ partial class TV {
      MatchTitles(CzTitles("1|电影|||$$$2|电影|||"),new List<Entry>{one}).Any(x=>x.IndexMatch!=null)||
      demo[0].IndexMatch!=null)throw new Exception("同名或缓存隔离错误");
   Log("PASS 厂长同名冲突、重复片目和缓存隔离");
+  var series=one.CopyWebRow();series.WorkType="剧集";
+  var movie=conflict.CopyWebRow();movie.WorkType="电影";
+  var dated=series.CopyWebRow();dated.Title+="2000";
+  var multiple=CzTitles("1|电影||全12集");
+  var single=CzTitles("2|电影||全1集");
+  var choices=new List<Entry>{series,movie,dated};
+  var suggested=MatchTitles(multiple,new List<Entry>{movie,dated}).Single();
+  if(MatchTitles(multiple,choices).Single().IndexMatch!=series||
+     MatchTitles(single,choices).Single().IndexMatch!=movie||
+     MatchTitles(multiple,new List<Entry>{movie}).Single().IndexMatch!=null||
+     suggested.IndexMatch!=null||suggested.IndexOptions==null||suggested.IndexOptions.Single()!=dated||
+     MatchTitles(single,new List<Entry>{dated}).Single().IndexOptions!=null)
+   throw new Exception("厂长集数、年份候选隔离错误");
+  dated.Year="2001";
+  if(MatchTitles(multiple,new List<Entry>{dated}).Single().IndexOptions!=null)throw new Exception("错误截断片名");
+  Log("PASS 厂长按集数过滤片剧冲突，带年份候选仅供手动选择");
   ChangeTab(true);ResetIndex();
   query.Text="仙逆";
   var timer=System.Diagnostics.Stopwatch.StartNew();
