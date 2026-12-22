@@ -774,7 +774,7 @@ partial class TV {
      Log("done");Environment.ExitCode=passed?0:1;app.Shutdown();
     }else await tv.Refresh();};
    if (probeShelf||probeRoom||probeVod||probeAudio||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
-   app.MainWindow=tv.w;try{app.Run(tv.w);}finally{PluginPackage.Release();}
+   app.MainWindow=tv.w;try{app.Run(tv.w);}finally{CloseGzWorker();PluginPackage.Release();}
   }catch(Exception ex){Log(ex.ToString());}
  }
 }

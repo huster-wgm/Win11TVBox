@@ -167,6 +167,7 @@ partial class TV {
     if(name=="吃瓜播放"){await CheckGzPage(true);continue;}
     if(name=="吃瓜赛程"){await CheckGzPage();continue;}
     if(name=="吃瓜缓存"){await CheckGzCache();continue;}
+    if(name=="吃瓜复用"){await CheckGzReuse();continue;}
     if(name=="吃瓜同场"){await CheckLiveGz();continue;}
     if(name=="赛事日程"){await CheckSchedule();continue;}
     if(name=="体育直播"||name=="赛事换线"){await CheckBall(name=="赛事换线");continue;}

@@ -1,12 +1,13 @@
 'use strict';
-// One request per invocation. Only the bundled, pinned adapter can supply a schedule.
+// Sequential requests only. The client discards the process on any interrupted exchange.
 const {open}=require('./PluginHost.cjs');
-const deadline=setTimeout(()=>process.exit(2),16000);
+const input=require('node:readline').createInterface({input:process.stdin,crlfDelay:Infinity});
+let host;
+let deadline=setTimeout(()=>process.exit(0),30000);
 async function read(key){
  const match=/^([12])-([1-9]\d{5,11})$/.exec(key);
  if(!match&&!['1-hot','1-0','2-0'].includes(key))throw Error();
- const host=await open('livegz','');
- try{
+ if(!host)host=await open('livegz','');
   if(!match){
    // Retry a failed schedule read once within the same overall deadline.
    const schedule=()=>host.call('category',key,1,false,{});
@@ -45,8 +46,15 @@ async function read(key){
    }
   }
   return {lines};
- }finally{host.close();}
 }
-read(process.argv[2]).then(result=>{
- process.stdout.write(JSON.stringify(result),()=>{clearTimeout(deadline);process.exit(0);});
-}).catch(()=>process.exit(1));
+async function run(){
+ for await(const key of input){
+  clearTimeout(deadline);
+  deadline=setTimeout(()=>process.exit(2),16000);
+  const result=await read(key);
+  process.stdout.write(JSON.stringify({key,result})+'\n');
+  clearTimeout(deadline);
+  deadline=setTimeout(()=>process.exit(0),30000);
+ }
+}
+run().then(()=>process.exit(0),()=>process.exit(1));

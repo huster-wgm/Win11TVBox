@@ -93,39 +93,65 @@ partial class TV {
  static bool GzSite(D site){
   return Read(site,"type")=="3"&&Read(site,"key")=="吃瓜"&&Read(site,"api")=="csp_LiveGzGuard";
  }
- static async Task<D> GzRequest(string key,Func<bool> cancelled){
-  if(!Regex.IsMatch(key,@"\A(?:1-hot|[12]-(?:0|[1-9]\d{5,11}))\z"))throw new IOException("吃瓜赛事编号无效");
+ static readonly SemaphoreSlim gzGate=new SemaphoreSlim(1,1);
+ static Process gzWorker;
+ static readonly Stopwatch gzIdle=new Stopwatch();
+ static void CloseGzWorker(){
+  var worker=gzWorker;gzWorker=null;gzIdle.Reset();
+  if(worker==null)return;
+  using(worker){
+   try{if(!worker.HasExited)worker.Kill();}catch(InvalidOperationException){}
+  }
+ }
+ static Process StartGzWorker(){
   var folder=PluginPackage.Folder;
-  var info=new ProcessStartInfo(Path.Combine(folder,"node.exe"),"LiveGz.cjs "+key){
-   WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
+  var info=new ProcessStartInfo(Path.Combine(folder,"node.exe"),"LiveGz.cjs"){
+   WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,
    StandardOutputEncoding=Encoding.UTF8,RedirectStandardError=true};
   info.EnvironmentVariables.Remove("NODE_OPTIONS");
   info.EnvironmentVariables.Remove("NODE_PATH");
+  var worker=Process.Start(info);
+  worker.BeginErrorReadLine();
+  return worker;
+ }
+ static async Task<D> GzRequest(string key,Func<bool> cancelled){
+  if(!Regex.IsMatch(key,@"\A(?:1-hot|[12]-(?:0|[1-9]\d{5,11}))\z"))throw new IOException("吃瓜赛事编号无效");
   await PluginPackage.Require();
-  if(cancelled())throw new OperationCanceledException();
-  return await RunGzWorker(info,cancelled);
+  while(!await gzGate.WaitAsync(80))if(cancelled())throw new OperationCanceledException();
+  try{
+   if(cancelled())throw new OperationCanceledException();
+   // Leave a margin before the worker's own 30-second idle deadline.
+   if(gzWorker!=null&&(gzWorker.HasExited||gzIdle.ElapsedMilliseconds>=25000))CloseGzWorker();
+   if(gzWorker==null)gzWorker=StartGzWorker();
+   return await RunGzWorker(gzWorker,key,cancelled);
+  }finally{gzGate.Release();}
  }
  sealed class GzUnavailable:IOException {public GzUnavailable(string message):base(message){}}
- static async Task<D> RunGzWorker(ProcessStartInfo info,Func<bool> cancelled){
-  using(var worker=Process.Start(info)){
+ static async Task<D> RunGzWorker(Process worker,string key,Func<bool> cancelled){
+   bool complete=false;
    try{
-    worker.BeginErrorReadLine();
-    var read=worker.StandardOutput.ReadToEndAsync();
+    var request=Encoding.ASCII.GetBytes(key+"\n");
+    worker.StandardInput.BaseStream.Write(request,0,request.Length);
+    worker.StandardInput.BaseStream.Flush();
+    var read=worker.StandardOutput.ReadLineAsync();
     var timer=Stopwatch.StartNew();
-    while(!worker.HasExited){
+    while(!read.IsCompleted){
      if(cancelled())throw new OperationCanceledException();
      if(timer.ElapsedMilliseconds>18000)throw new GzUnavailable("吃瓜响应超时");
-     await Task.Delay(80);
+     await Task.WhenAny(read,Task.Delay(80));
     }
     if(cancelled())throw new OperationCanceledException();
-    var result=await read;
-    if(worker.ExitCode!=0||result.Length>65536||result.Length==0)throw new GzUnavailable("吃瓜未返回有效数据");
-    return Json(result);
-   }finally{
-    try{if(!worker.HasExited)worker.Kill();}catch(InvalidOperationException){}
-   }
-  }
-
+    var line=await read;
+    if(String.IsNullOrEmpty(line)||line.Length>65536)throw new GzUnavailable("吃瓜未返回有效数据");
+    var reply=Json(line);
+    var result=Field(reply,"result");
+    if(Read(reply,"key")!=key||!result.ContainsKey(key.EndsWith("-0")||key=="1-hot"?"list":"lines"))
+     throw new GzUnavailable("吃瓜返回了其他赛事的数据");
+    complete=true;gzIdle.Restart();
+    return result;
+   }catch(GzUnavailable){throw;}
+   catch(IOException){throw new GzUnavailable("吃瓜连接中断");}
+   finally{if(!complete)CloseGzWorker();}
  }
  static List<Entry> GzCards(D result,DateTime now){
   var rows=new List<Entry>();
@@ -246,6 +272,33 @@ partial class TV {
    lines.Add(new GzLine{Url=url,UA=headers.Agent,Name=path.Contains("hd-zh-")?"中文解说":path.Contains("hd-en-")?"英文解说":"赛场原声"});
   }
   return lines;
+ }
+ static async Task CheckGzReuse(){
+  CloseGzWorker();
+  var timer=Stopwatch.StartNew();
+  var football=await GzRequest("1-0",()=>false);
+  long first=timer.ElapsedMilliseconds;
+  var worker=gzWorker;
+  timer.Restart();
+  var basketball=await GzRequest("2-0",()=>false);
+  long second=timer.ElapsedMilliseconds;
+  if(worker!=gzWorker||worker.HasExited||!Items(football,"list").Any()||!Items(basketball,"list").Any()||
+     Items(football,"list").Any(x=>!Read(x,"id").StartsWith("1-"))||Items(basketball,"list").Any(x=>!Read(x,"id").StartsWith("2-")))
+   throw new IOException("赛程进程复用或项目隔离错误");
+  Log("PASS 吃瓜同一进程实测 足球 "+first+"ms，篮球 "+second+"ms");
+  int polls=0;
+  var interrupted=GzRequest("1-hot",()=>++polls>1);
+  var fresh=GzRequest("1-0",()=>false);
+  try{await interrupted;throw new IOException("取消未生效");}catch(OperationCanceledException){}
+  var result=await fresh;
+  if(gzWorker==worker||!Items(result,"list").Any()||Items(result,"list").Any(x=>!Read(x,"id").StartsWith("1-")))
+   throw new IOException("取消请求后新进程数据异常");
+  Log("PASS 取消热门赛事请求后新进程返回足球赛程");
+  worker=gzWorker;
+  for(int n=0;n<340&&!worker.HasExited;n++)await Task.Delay(100);
+  if(!worker.HasExited||worker.ExitCode!=0)throw new IOException("空闲进程未正常退出");
+  if(!Items(await GzRequest("2-0",()=>false),"list").Any()||gzWorker==worker)throw new IOException("未能重新启动适配器");
+  Log("PASS 吃瓜后台空闲退出和按需重新启动");
  }
  async Task CheckGzCache(){
   string file="test-gz-"+Guid.NewGuid().ToString("N")+".json",path=Path.Combine(cachePath,file);
