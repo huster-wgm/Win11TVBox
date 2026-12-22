@@ -246,7 +246,7 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    Log("PASS 手机回环推送音频片单、原生播放、切曲、切换视频并返回音频");
   }
  }
- async Task CheckPlaylistPush(bool multi=false){
+ async Task CheckPlaylistPush(bool multi=false,bool json=false){
   const string first="01$https://example.org/1.mp4#02$https://example.org/2.mp4";
   if(multi){
    var partial=AddressEntry(first+"$$$第1集$https://example.org/a.mp4",false);
@@ -280,6 +280,17 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
   if(parts==null)throw new IOException("热播样本缺少前两集");
   var value=String.Join("#",parts.Select(e=>e.Title+"$"+DirectStream(e)));
   if(multi)value=first+"$$$"+String.Join("#",value.Split('#').Reverse());
+  if(json){
+   var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+   var row=new System.Collections.Generic.Dictionary<string,object>{{"vod_play_url",value}};
+   var single=AddressEntry(serializer.Serialize(row),false);
+   if(single==null||single.DirectParts.Length!=2)throw new IOException("详情导入失败");
+   foreach(var invalid in new[]{"{","{\"list\":[{},{}]}","{\"url\":\"https://localhost/a.mp4\"}","{\"jx\":1,\"url\":\"https://example.org/a.mp4\"}",
+     "{\"vod_play_url\":\"测试$https://example.org/1.m3u8#错误$plugin:1\"}","{\"url\":\"https://example.org/a.mp4#注入$https://example.org/2.mp4\"}"})
+    if(AddressEntry(invalid,false)!=null)throw new IOException("未拒绝无效 JSON");
+   value=serializer.Serialize(new{list=new[]{row}});
+   Log("PASS TVBox 单详情、无效条目、外部解析及非媒体拒绝");
+  }
   var entry=AddressEntry(await PushFixture(value),false);
   var target=multi?entry.DirectRoutes[1]:entry;
   if(target.DirectParts.Length!=2||target.Url!=DirectStream(parts[0])||target.DirectParts[1].Url!=DirectStream(parts[1]))

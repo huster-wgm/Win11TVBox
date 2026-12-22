@@ -192,6 +192,16 @@ partial class TV {
   const string marker="https://hello.ooo0ooo.top/live/3951446.m3u8";
   const string prefix="http://play.88player.top/m3u8.html?url=";
   var room=AddressEntry(input,true);
+  var play=new D{{"parse",0},{"url",input},{"header",new D{{"Referer","https://example.org/"}}}};
+  var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+  var parsed=AddressEntry(json.Serialize(play),true);
+  var bundle=AddressEntry("直播$"+input+"#篮球$https://example.org/b.m3u8",true);
+  if(parsed==null||parsed.Id!=room.Id||parsed.Room!=LiveGzLabel||parsed.Referer!=null||parsed.Url!=input||
+     bundle==null||bundle.Id!=room.Id||bundle.DirectParts.Length!=2||bundle.DirectParts[1].Room!=null||
+     AddressEntry(json.Serialize(play),false)!=null||DirectSummary(bundle).Contains("auth_key"))throw new IOException("吃瓜 JSON 或片单导入错误");
+  play["parse"]=1;
+  if(AddressEntry(json.Serialize(play),true)!=null)throw new IOException("错误接受二次解析");
+  Log("PASS 吃瓜直播 JSON、片单及请求头隔离");
   if(room.Room!=LiveGzLabel||room.Id!="2-3951446"||AddressEntry(input,false).Room!=null||
     !RoomHls(room,input,null,null)||RoomHls(room,input,null,input)||RoomHls(room,input+"2",null,null)||
     LiveGzId(input.Replace(".com/",".com.example/"))!=null||LiveGzId(input.Replace("sd-2","sd-3"))!=null)

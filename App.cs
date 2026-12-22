@@ -398,11 +398,14 @@ partial class TV {
    if(sep<1||sep>80)return null;
    string name=row.Substring(0,sep).Trim(),url=row.Substring(sep+1).Trim();
    if(name.Length==0||name.Contains("://")||name.Any(Char.IsControl)||Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]")||
-      url.Length>4096||url.Contains("|")||url.Contains("$$$")||!(FeedMedia(url)||!live&&AudioUrl(url)))return null;
+      url.Length>4096||url.Contains("|")||url.Contains("$$$")||!(FeedMedia(url)||!live&&AudioUrl(url)||live&&LiveGzId(url)!=null))return null;
    var uri=new Uri(url);
    if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.HostNameType!=UriHostNameType.Dns||!uri.Host.Contains(".")||
       Regex.IsMatch(uri.Host.TrimEnd('.'),@"\.(?:local|localhost|internal|lan)$",RegexOptions.IgnoreCase))return null;
-   items.Add(new Entry{Title=name,Detail=uri.IdnHost,Url=uri.AbsoluteUri,Label="推送片单",DirectInput=true,LiveInput=live});
+   var item=new Entry{Title=name,Detail=uri.IdnHost,Url=uri.AbsoluteUri,Label="推送片单",DirectInput=true,LiveInput=live};
+   string match=live?LiveGzId(item.Url):null;
+   if(match!=null)MarkLiveGz(item,match);
+   items.Add(item);
   }
   var queue=items.ToArray();
   foreach(var ep in queue)ep.DirectParts=queue;
@@ -410,14 +413,41 @@ partial class TV {
  }
  static string DirectSummary(Entry entry){
   var all=entry.DirectParts.SelectMany(x=>x.DirectRoutes??new[]{x}).ToArray();
-  var hosts=all.Select(x=>x.Detail).Distinct().ToList();
+  var hosts=all.Select(x=>new Uri(x.Url).IdnHost).Distinct().ToList();
   int lines=all.Select(x=>x.Label).Distinct().Count();
   return "片单 "+entry.DirectParts.Length+" 项"+(lines>1?"，"+lines+" 条线路":"")+"，按 L 选集。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
    (hosts.Count>3?" 等 "+hosts.Count+" 个站点":"");
  }
+ // Accept a single TVBox detail or direct play response. Never execute a parser or forward JSON headers.
+ static Entry DirectJson(string text,bool live){
+  try{
+   var row=new JavaScriptSerializer{MaxJsonLength=16384,RecursionLimit=12}.Deserialize<D>(text);
+   if(row==null||!T4Direct(row))return null;
+   object value;
+   if(row.TryGetValue("list",out value)){
+    var rows=value as System.Collections.IList;
+    if(rows==null||rows.Count!=1||row.ContainsKey("url")||row.ContainsKey("vod_play_url"))return null;
+    row=rows[0] as D;
+    if(row==null||!T4Direct(row))return null;
+   }
+   if(row.TryGetValue("vod_play_url",out value)){
+    string parts=value as string;
+    if(row.ContainsKey("url")||String.IsNullOrWhiteSpace(parts))return null;
+    return DirectPlaylist(parts.Trim(),live);
+   }
+   if(!row.TryGetValue("url",out value))return null;
+   string url=value as string;
+   if(!Media(url)||url.Contains("#")||url.Contains("$$$"))return null;
+   return DirectLine("直接播放$"+url,live);
+  }catch(ArgumentException){return null;}
+   catch(InvalidOperationException){return null;}
+   catch(FormatException){return null;}
+   catch(OverflowException){return null;}
+ }
  static Entry AddressEntry(string input,bool live){
   string text=(input??"").Trim();
   if(text.Length==0||text.Length>16384)return null;
+  if(text.StartsWith("{"))return DirectJson(text,live);
   if(Regex.IsMatch(text,@"\A(?!https?://)[^$#\r\n]{1,80}\$\s*https?://",RegexOptions.IgnoreCase))return DirectPlaylist(text,live);
   // Only recognized provider URLs may be extracted from mixed clipboard text.
   string url=text;
@@ -524,6 +554,7 @@ partial class TV {
   actions.Children.Add(ok);actions.Children.Add(cancel);content.Children.Add(actions);
   Action describe=()=>{
    var value=AddressEntry(input.Text,false);
+   if(value==null&&live.IsChecked==true)value=AddressEntry(input.Text,true);
    bool preview=value!=null&&value.ShareLink!=null;
    bool bili=value!=null&&value.BV!=null;
    bool audioList=value!=null&&value.DirectParts!=null&&value.DirectParts.Any(x=>(x.DirectRoutes??new[]{x}).Any(e=>AudioUrl(e.Url)));
@@ -532,11 +563,12 @@ partial class TV {
    ok.Content=preview?"官网预览":"播放";
    hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
     bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
-    value!=null&&LiveGzId(value.Url)!=null?"吃瓜赛事直链。勾选直播流并开启自动换源后，原线路失败时会核对 88 看球同场公开信号。":
     value!=null&&value.DirectParts!=null?DirectSummary(value):
-    "支持 TVBox 片单，格式为 标题$HTTPS音视频地址，多项用 # 或换行，备用线路用 $$$ 分隔。";
+    value!=null&&LiveGzId(value.Url)!=null?"吃瓜赛事直链。勾选直播流并开启自动换源后，原线路失败时会核对 88 看球同场公开信号。":
+    "支持 TVBox 详情或直链 JSON、标题$HTTPS地址。用 # 分集、$$$ 分线。吃瓜赛事请勾选直播流。";
   };
-  input.TextChanged+=(s,e)=>describe();describe();
+  input.TextChanged+=(s,e)=>describe();
+  live.Checked+=(s,e)=>describe();live.Unchecked+=(s,e)=>describe();describe();
   input.PreviewKeyDown+=(s,e)=>{
    if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.None){
     e.Handled=true;ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
