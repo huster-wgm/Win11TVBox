@@ -60,7 +60,8 @@ public class Entry {
  public string Year="",Series="";
  public string Room;
  public bool DirectInput,LiveInput;
- internal Entry[] DirectParts,DirectRoutes;
+ internal Entry[] DirectParts,DirectRoutes,DirectTitles;
+ internal int DirectTitleIndex;
  public string ShareLink,IndexId;
  internal string DriveHome;
  public bool IsIndexCard{get{return IndexId!=null;}}
@@ -383,9 +384,15 @@ partial class TV {
   return !ep.LiveInput&&Regex.IsMatch(ep.Title,@"^(?:第|[Ee][Pp])?[0-9]+(?:集|话|期)?$")?
    "n:"+EpisodeKey(ep.Title):"t:"+ep.Title;
  }
- static Entry DirectPlaylist(string text,bool live){
+ static Entry DirectPlaylist(string text,bool live,string from=""){
   var lines=text.Split(new[]{"$$$"},StringSplitOptions.None);
-  if(lines.Length==1)return DirectLine(text,live);
+  var labels=from.Split(new[]{"$$$"},StringSplitOptions.None).Select(s=>s.Trim()).ToArray();
+  bool named=labels.Length==lines.Length&&labels.All(T4Label);
+  if(lines.Length==1){
+   var only=DirectLine(text,live);
+   if(only!=null&&named)foreach(var ep in only.DirectParts)ep.Label="线路 1 · "+labels[0];
+   return only;
+  }
   if(lines.Length>5)return null;
   var groups=new Dictionary<string,List<Entry>>();
   Entry[] primary=null;
@@ -400,7 +407,7 @@ partial class TV {
     if(!seen.Add(key))return null;
     if(i==0)groups[key]=new List<Entry>();
     if(!groups.ContainsKey(key))return null;
-    ep.Label="片单线路 "+(i+1);
+    ep.Label=named?"线路 "+(i+1)+" · "+labels[i]:"片单线路 "+(i+1);
     if(!groups[key].Any(x=>x.Url==ep.Url))groups[key].Add(ep);
    }
   }
@@ -440,14 +447,43 @@ partial class TV {
   foreach(var ep in queue)ep.DirectParts=queue;
   return queue[0];
  }
+ static IEnumerable<Entry> DirectItems(Entry entry){
+  return (entry.DirectTitles??new[]{entry}).SelectMany(title=>title.DirectParts);
+ }
  static string DirectSummary(Entry entry){
-  var all=entry.DirectParts.SelectMany(x=>x.DirectRoutes??new[]{x}).ToArray();
+  var parts=DirectItems(entry).ToArray();
+  var all=parts.SelectMany(x=>x.DirectRoutes??new[]{x}).ToArray();
   var hosts=all.Select(x=>new Uri(x.Url).IdnHost).Distinct().ToList();
   int lines=all.Select(x=>x.Label).Distinct().Count();
-  return "片单 "+entry.DirectParts.Length+" 项"+(lines>1?"，"+lines+" 条线路":"")+"，按 L 选集。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
+  string summary=entry.DirectTitles==null?"片单 "+parts.Length+" 项"+(lines>1?"，"+lines+" 条线路":"")+"，按 L 选集":
+   "片单 "+entry.DirectTitles.Length+" 部，共 "+parts.Length+" 项，按 L 选片和分集";
+  return summary+"。请核对所有地址。来源 "+String.Join("、",hosts.Take(3))+
    (hosts.Count>3?" 等 "+hosts.Count+" 个站点":"");
  }
- // Accept a single TVBox detail or direct play response. Never execute a parser or forward JSON headers.
+ static Entry DirectDetails(System.Collections.IList rows,bool live){
+  if(rows==null||rows.Count<1||rows.Count>20)return null;
+  var titles=new Entry[rows.Count];
+  int total=0;
+  for(int i=0;i<rows.Count;i++){
+   var row=rows[i] as D;
+   object value;
+   if(row==null||!T4Direct(row)||row.ContainsKey("url")||row.ContainsKey("list")||
+      !row.TryGetValue("vod_play_url",out value)||!(value is string))return null;
+   var first=DirectPlaylist(((string)value).Trim(),live,Read(row,"vod_play_from"));
+   if(first==null)return null;
+   titles[i]=first;
+   string name=Read(row,"vod_name").Trim();
+   if(name.Length>80||name.Contains("://")||name.Any(Char.IsControl)||Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]"))name="";
+   if(name==""&&rows.Count>1)name="节目 "+(i+1);
+   foreach(var ep in first.DirectParts.SelectMany(x=>x.DirectRoutes??new[]{x})){
+    if(++total>100)return null;
+    ep.Series=name;
+    if(rows.Count>1){ep.DirectTitles=titles;ep.DirectTitleIndex=i;}
+   }
+  }
+  return titles[0];
+ }
+ // Never execute a parser or forward JSON headers.
  static Entry DirectJson(string text,bool live){
   try{
    var row=new JavaScriptSerializer{MaxJsonLength=16384,RecursionLimit=12}.Deserialize<D>(text);
@@ -455,15 +491,12 @@ partial class TV {
    object value;
    if(row.TryGetValue("list",out value)){
     var rows=value as System.Collections.IList;
-    if(rows==null||rows.Count!=1||row.ContainsKey("url")||row.ContainsKey("vod_play_url"))return null;
+    if(rows==null||rows.Count==0||row.ContainsKey("url")||row.ContainsKey("vod_play_url"))return null;
+    if(rows.Count>1)return DirectDetails(rows,live);
     row=rows[0] as D;
     if(row==null||!T4Direct(row))return null;
    }
-   if(row.TryGetValue("vod_play_url",out value)){
-    string parts=value as string;
-    if(row.ContainsKey("url")||String.IsNullOrWhiteSpace(parts))return null;
-    return DirectPlaylist(parts.Trim(),live);
-   }
+   if(row.ContainsKey("vod_play_url"))return DirectDetails(new[]{row},live);
    if(!row.TryGetValue("url",out value))return null;
    if(value is System.Collections.IList)return DirectT4(row,live);
    string url=value as string;
@@ -588,7 +621,7 @@ partial class TV {
    if(value==null&&live.IsChecked==true)value=AddressEntry(input.Text,true);
    bool preview=value!=null&&value.ShareLink!=null;
    bool bili=value!=null&&value.BV!=null;
-   bool audioList=value!=null&&value.DirectParts!=null&&value.DirectParts.Any(x=>(x.DirectRoutes??new[]{x}).Any(e=>AudioUrl(e.Url)));
+   bool audioList=value!=null&&value.DirectParts!=null&&DirectItems(value).Any(x=>(x.DirectRoutes??new[]{x}).Any(e=>AudioUrl(e.Url)));
    if(audioList)live.IsChecked=false;
    live.IsEnabled=!preview&&!bili&&!audioList;
    ok.Content=preview?"官网预览":"播放";

@@ -244,7 +244,8 @@ partial class TV {
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}
     if(name=="插件片单"){await CheckPlaylistPush(true,true);continue;}
-    if(name=="多线推送"){await CheckPlaylistPush(true);continue;}
+    if(name=="片单换线"){await CheckPlaylistPush(true);continue;}
+    if(name=="多片推送"){await CheckPlaylistPush(true,true,true);continue;}
     if(name=="片单推送"){await CheckPlaylistPush();continue;}
     if(name=="分集推送"){await CheckBiliInput();continue;}
     if(name=="推送"){await CheckPhone();continue;}

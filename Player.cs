@@ -150,16 +150,39 @@ partial class TV {
    }
    strip.Visibility=Visibility.Visible;strip.Children.Add(button);
   }
+  void ShowDirectTitles(WrapPanel strip,Entry item){
+   var menu=new ContextMenu{MaxHeight=420};
+   var button=new Button{Content="切换节目  ·  "+(item.DirectTitleIndex+1)+" / "+item.DirectTitles.Length+"  ▾",
+    ContextMenu=menu,ToolTip=item.Series,Margin=new Thickness(0,0,5,5)};
+   menu.PlacementTarget=button;
+   menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+   button.Click+=(s,e)=>menu.IsOpen=true;
+   foreach(var title in item.DirectTitles){
+    bool selected=title.DirectTitleIndex==item.DirectTitleIndex;
+    var choice=new MenuItem{Header=(title.DirectTitleIndex+1)+"  "+title.Series+"  ·  "+title.DirectParts.Length+" 项",
+     Tag=title,IsChecked=selected,IsEnabled=!selected,MaxWidth=460,ToolTip=title.Series};
+    choice.Click+=async(s,e)=>{
+     if(closed||changing||queue[current]!=item||selected)return;
+     queue=pool=title.DirectParts;current=0;
+     episodes.ItemsSource=queue;episodes.SelectedIndex=current;episodes.ScrollIntoView(title);
+     Get<TextBlock>("queueTitle").Text=(live?"频道":"播放列表")+"  ·  "+queue.Length;
+     await Next();
+    };
+    menu.Items.Add(choice);
+   }
+   strip.Visibility=Visibility.Visible;strip.Children.Add(button);
+  }
   void ShowDirectRoutes(){
    var strip=Get<WrapPanel>("directRoutes");
    strip.Children.Clear();strip.Visibility=Visibility.Collapsed;
    if(HasT4Choices){ShowT4Choices(strip);return;}
    var item=queue[current];
+   if(item.DirectTitles!=null)ShowDirectTitles(strip,item);
    if(live&&item.PlaylistSource!=null){ShowStationRoutes(strip,item);return;}
    if(item.DirectRoutes==null||item.DirectRoutes.Length<2)return;
    strip.Visibility=Visibility.Visible;
    foreach(var ep in item.DirectRoutes){
-    var button=new Button{Content=ep.Label,ToolTip=ep.Detail,Tag=ep,IsEnabled=item!=ep,
+    var button=new Button{Content=ep.Label,ToolTip=ep.Detail,Tag=ep,IsEnabled=item!=ep,MaxWidth=216,
      Padding=new Thickness(9,6,9,6),Margin=new Thickness(0,0,5,5)};
     if(ep==item)button.Background=tv.selected;
     button.Click+=async(s,e)=>await PickDirectRoute(ep);
@@ -871,9 +894,9 @@ partial class TV {
   }
   public bool OfferDirectRoutes(){
    var routes=queue[current].DirectRoutes;
-   if(closed||!HasT4Choices&&(routes==null||routes.Length<2)&&StationRoutes(queue[current]).Length<2)return false;
+   if(closed||!HasT4Choices&&queue[current].DirectTitles==null&&(routes==null||routes.Length<2)&&StationRoutes(queue[current]).Length<2)return false;
    clock.Text="加载失败";
-   Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他线路或分集";
+   Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他节目、线路或分集";
    if(!drawer.IsVisible)ShowQueue();
    return true;
   }
@@ -899,11 +922,22 @@ partial class TV {
    try{await Start(false,false,true);}
    catch(Exception){if(!OfferDirectRoutes())throw;}
    if(!drawer.IsVisible)throw new Exception("首线失败未显示备选线路");
-   var button=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single(x=>x.IsEnabled);
+   var button=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single(x=>x.IsEnabled&&x.Tag is Entry);
    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    await WaitFor(()=>!changing&&pos>.5,20000,"手动换线");
    if(queue[0]!=button.Tag||current!=0||episodes.SelectedItem!=queue[0]||queue[1].Label!=queue[0].Label||width<=0)throw new Exception("手动换线队列异常");
    AssertEmbedded();Log("PASS 关闭自动换源后手动选择线路 2 原窗口实播，保留后续分集");
+  }
+  public async Task VerifyTitleSwitch(){
+   if(!drawer.IsVisible)ShowQueue();
+   var button=Get<WrapPanel>("directRoutes").Children.OfType<Button>().Single(x=>x.ContextMenu!=null);
+   var choice=button.ContextMenu.Items.OfType<MenuItem>().Single(x=>x.IsEnabled);
+   int before=generation;
+   choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+   await WaitFor(()=>!changing&&generation>before&&pos>.7&&width>0,22000,"切换节目");
+   if(queue.Length!=1||current!=0||queue[0]!=choice.Tag||queue[0].DirectTitleIndex!=1||
+      episodes.SelectedItem!=queue[0]||queue[0].DirectRoutes!=null)throw new Exception("切片后队列异常");
+   AssertEmbedded();Log("PASS 同名集号分片隔离，切换节目主窗口实播");
   }
   public async Task VerifyDirectNext(){
    if(!testingDeck||queue.Length!=2||!episodes.Items.Cast<Entry>().SequenceEqual(queue)||queue[0].DirectParts!=queue)
