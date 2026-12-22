@@ -584,7 +584,8 @@ partial class TV {
      var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
       bool mp4=BiliMp4(ep,target,agent,referer);
-      bool roomHls=RoomHls(ep,target,agent,referer);
+      bool headerStation=HeaderStation(ep,target,agent,referer);
+      bool roomHls=headerStation||RoomHls(ep,target,agent,referer);
       if(!audioOnly&&stations==null&&target!=null&&(mp4||roomHls||TryFrames(ep,target,agent,referer))){
        int nativeLimit=roomHls?8500:5500;
        var nativeTime=Stopwatch.StartNew();
@@ -612,7 +613,7 @@ partial class TV {
         if(closed||generation!=run)return;
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
         if(test&&roomHls)Log("Windows 直播尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        DelayFrames(target);
+        if(!headerStation)DelayFrames(target);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

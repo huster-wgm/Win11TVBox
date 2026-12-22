@@ -19,6 +19,28 @@ using Windows.Foundation;
 using NativePlayer=Windows.Media.Playback.MediaPlayer;
 
 partial class TV {
+ async Task CheckHeaderStation(){
+  await CheckManifestHeaders();
+  var src=sources.Single(s=>s.Name=="直播   Supprise");
+  var channels=await Load(src,1);
+  var stream=channels.First(x=>Hls(x.Url)&&new Uri(x.Url).Host=="tvcdn.stream3.hndt.com");
+  string address=stream.Url;
+  var feed=new Source{Name="原生请求头",UA=desktop};
+  var item=Playlist(stream.Title+","+address,feed).Single();
+  if(!HeaderStation(item,item.Url,desktop,null)||HeaderStation(item,item.Url,"other",null)||
+     HeaderStation(item,item.Url+"?extra",desktop,null))throw new Exception("频道请求头匹配错误");
+  var saved=list;var previous=liveQueue;var swap=autoSwitch;
+  try{
+   list=new List<Entry>{item};liveQueue=null;autoSwitch=false;
+   var deck=new Deck(this,item,true);
+   try{
+    await deck.Start(true);
+    deck.AssertFrames();
+    Log("PASS 直播列表自定义 UA Windows 原生实播");
+    await deck.CheckHeaderRace(item);
+   }finally{deck.Close();}
+  }finally{list=saved;liveQueue=previous;autoSwitch=swap;}
+ }
  async Task CheckNativeFrames(){
   var original=list;
   if(BiliCdn("https://a.bilivideo.com.example.org/v.mp4")||BiliCdn("http://a.bilivideo.com/v.mp4")||
@@ -44,24 +66,44 @@ partial class TV {
   }finally{list=original;}
  }
  partial class Deck {
+  public async Task CheckHeaderRace(Entry item){
+   if(!testingDeck)throw new InvalidOperationException();
+   var second=Playlist(item.Title+","+item.Url,new Source{Name="备线",UA="WinTVBox/1.0"}).Single();
+   var winner=await RaceStations(new[]{item,second});
+   if(winner==null)throw new IOException("带请求头的备线未出画");
+   AssertFrames();
+   await VerifyControls(winner);
+   Log("PASS 同址不同 UA 并行原生试播保留一个画面");
+  }
+  async Task StartProbe(FramePlayer decoder,Entry entry){
+   try{
+    if(HeaderStation(entry,entry.Url,entry.UA,entry.Referer))
+     await decoder.PrepareRoom(entry.Url,entry.UA,entry.Referer,testingDeck);
+    decoder.Send("loadfile",entry.Url,"replace");
+   }catch(Exception ex){
+    if(testingDeck)Log("Windows 直播备线未就绪 "+ex.GetType().Name);
+   }
+  }
   // Keep the probes muted and detached. The winner continues with the same decoder.
   async Task<Entry> NativeStation(Entry[] stations,int run){
    var probes=new List<KeyValuePair<Entry,FramePlayer>>();
+   var starts=new Dictionary<FramePlayer,Task>();
    FramePlayer selected=null;
    var timer=System.Diagnostics.Stopwatch.StartNew();
    try{
     var host=Get<Grid>("mediaHost");
-    foreach(var entry in stations.Where(e=>TryFrames(e,e.Url,e.UA,e.Referer)).Take(2)){
+    foreach(var entry in stations.Where(e=>TryFrames(e,e.Url,e.UA,e.Referer)||HeaderStation(e,e.Url,e.UA,e.Referer)).Take(2)){
      try{
       var decoder=new FramePlayer(host,volume.Value,true,false);
       probes.Add(new KeyValuePair<Entry,FramePlayer>(entry,decoder));
-      decoder.Send("loadfile",entry.Url,"replace");
+      starts[decoder]=StartProbe(decoder,entry);
      }catch(Exception){break;}
     }
     while(!closed&&generation==run&&timer.ElapsedMilliseconds<3000){
      bool pending=false;
      foreach(var pair in probes){
       var decoder=pair.Value;
+      if(!starts[decoder].IsCompleted){pending=true;continue;}
       if(decoder.Finished)continue;
       pending=true;
       if(!decoder.Rendering)continue;
@@ -100,6 +142,20 @@ partial class TV {
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   return FramesReady(url);
  }
+ // WinRT defaults apply to child playlists and segments too. Keep path-specific
+ // referrers on the embedded route which scopes headers to the original URL.
+ static bool HeaderStation(Entry ep,string url,string agent,string referer){
+  if(ep.PlaylistSource==null||ep.Room!=null||ep.Label!="LIVE"||ep.Url!=url||ep.UA!=agent||ep.Referer!=referer||
+     (agent==null&&referer==null)||!Hls(url)||!FramesReady(url))return false;
+  var uri=new Uri(url);
+  if(!uri.IsDefaultPort||uri.Fragment!=""||uri.Scheme!="https"&&referer!=null)return false;
+  var headers=new PlaybackHeaders();
+  headers.Set("ua",agent);headers.Set("referer",referer);
+  if(headers.Agent!=agent||headers.Referer!=referer)return false;
+  if(referer==null)return true;
+  var origin=new Uri(referer);
+  return origin.Scheme=="https"&&origin.IsDefaultPort&&origin.PathAndQuery=="/";
+ }
  static bool RoomHls(Entry ep,string url,string agent,string referer){
   if((ep.Room!=BiliLive&&ep.Room!=BallLabel&&ep.Room!=Douyu)||agent!=(ep.Room==Douyu?dyMobile:desktop)||ep.Label!="LIVE"||
      !System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[0-9]{1,15}\z")||!Hls(url))return false;
@@ -132,8 +188,8 @@ partial class TV {
    player.RealTimePlayback=true;
    var filter=new HttpBaseProtocolFilter{AllowAutoRedirect=false,UseProxy=false,CookieUsageBehavior=HttpCookieUsageBehavior.NoCookies};
    liveClient=new Windows.Web.Http.HttpClient(filter);
-   liveClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
-   liveClient.DefaultRequestHeaders.Referer=new Uri(referer);
+   if(agent!=null)liveClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
+   if(referer!=null)liveClient.DefaultRequestHeaders.Referer=new Uri(referer);
    var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
    var op=opening=AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),liveClient);
    op.Completed=(operation,status)=>host.Dispatcher.BeginInvoke(new Action(()=>{
