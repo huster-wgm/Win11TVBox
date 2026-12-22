@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -52,15 +53,24 @@ partial class TV {
   var first=data.FirstOrDefault(x=>x.TypeId==null);
   return first!=null?(first.LastPage<=0||page<first.LastPage):data.Count>0;
  }
+ static string WorkTypeOf(string category){
+  var name=Canon(category);
+  if(Regex.IsMatch(name,@"^(?:电影|影片|电影版|电影片|剧情片|喜剧片|动作片|恐怖片|科幻片|爱情片|动画片|战争片|悬疑片|惊悚片|犯罪片|冒险片|奇幻片|动漫电影|动画电影)$"))return "电影";
+  if(Regex.IsMatch(name,@"^(?:剧集|电视剧|连续剧|国产剧|内地剧|香港剧|台湾剧|港剧|台剧|美剧|欧美剧|日剧|日本剧|韩剧|韩国剧|泰剧|海外剧|网剧|网络剧)$"))return "剧集";
+  return null;
+ }
+ static bool CompatibleType(string left,string right){return left==null||right==null||left==right;}
  static List<Entry> CatalogFilms(Catalog site,D data){
   int lastPage;
   Int32.TryParse(Read(data,"pagecount"),out lastPage);
   if(site.Key=="热播")lastPage=0; // The alternate feed may have additional pages.
-  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{ShortForm=ShortDrama(site)||Read(x,"type_name").Contains("短剧"),LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
+  return Items(data,"list").Where(x=>Read(x,"vod_id")!="").Select(x=>new Entry{WorkType=WorkTypeOf(Read(x,"type_name")),ShortForm=ShortDrama(site)||Read(x,"type_name").Contains("短剧"),LastPage=lastPage,Site=site,Year=YearOf(Read(x,"vod_year")),FilmId=Read(x,"vod_id"),Title=Read(x,"vod_name"),Label=site.Name,Detail=Read(x,"vod_remarks")+"   "+Read(x,"vod_year"),Image=Read(x,"vod_pic").StartsWith("https://")?Read(x,"vod_pic"):null}).ToList();
  }
 
  static IEnumerable<Entry> ParseEpisodes(Entry film,D detail){
   if(detail==null)throw new Exception(film.Site.Name+" 未返回详情，当前没有可播放的分集。");
+  var kind=WorkTypeOf(Read(detail,"type_name"));
+  if(!CompatibleType(kind,film.WorkType))yield break;
   var title=Read(detail,"vod_name").Trim();
   var year=YearOf(Read(detail,"vod_year"));
   if(title=="")title=film.Title;
@@ -72,7 +82,7 @@ partial class TV {
    var flag=i<flags.Length?flags[i]:"";
    foreach(var pair in lines[i].Split('#')){
     if(String.IsNullOrWhiteSpace(pair))continue;
-    int cut=pair.IndexOf('$');yield return new Entry{ShortForm=film.ShortForm||Read(detail,"type_name").Contains("短剧"),Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)};
+    int cut=pair.IndexOf('$');yield return new Entry{WorkType=kind??film.WorkType,ShortForm=film.ShortForm||Read(detail,"type_name").Contains("短剧"),Series=title,Year=year,Site=film.Site,Title=cut>0?pair.Substring(0,cut):"正片",Detail=title+"   ·   "+flag,Label=flag,PlayId=pair.Substring(cut+1)};
    }
   }
  }
@@ -201,6 +211,8 @@ partial class TV {
     if(name=="分批检索"){await CheckLateResults();continue;}
     if(name=="同集预检"){await CheckWarmPlayback();continue;}
     if(name=="并行换源"){await CheckProbes();continue;}
+    if(name=="电影换源"){await CheckMovieSwitch();continue;}
+    if(name=="片剧隔离"){await CheckWorkTypes();continue;}
     if(name=="聚合"){await CheckRoutes();continue;}
     if(name=="立播"){await CheckLibPlayer();continue;}
     if(name=="资源翻页"){await CheckSixPages();continue;}

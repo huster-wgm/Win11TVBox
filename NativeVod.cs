@@ -55,7 +55,7 @@ partial class TV {
   foreach(var film in second){
    string k=key(film);
    if(!film.ShortForm&&!String.IsNullOrEmpty(film.Year)&&Canon(film.Title)!=""&&
-      left[k].Count()==1&&!left[k].First().ShortForm&&right[k].Count()==1)continue;
+      left[k].Count()==1&&!left[k].First().ShortForm&&CompatibleType(film.WorkType,left[k].First().WorkType)&&right[k].Count()==1)continue;
    merged.Add(film);
   }
   foreach(var film in merged)film.LastPage=pages;
@@ -247,7 +247,7 @@ partial class TV {
  static async Task<List<Entry>> ExtraLine(Entry film,string line,string year,CancellationToken stop){
   try{
    if(String.IsNullOrEmpty(year))return new List<Entry>();
-   Func<D,bool> same=x=>!Read(x,"type_name").Contains("短剧")&&Canon(Read(x,"vod_name"))==Canon(film.Title)&&
+   Func<D,bool> same=x=>CompatibleType(film.WorkType,WorkTypeOf(Read(x,"type_name")))&&!Read(x,"type_name").Contains("短剧")&&Canon(Read(x,"vod_name"))==Canon(film.Title)&&
     year==YearOf(Read(x,"vod_year"));
    List<D> matches;
    var query="ac=detail&wd="+Uri.EscapeDataString(film.Title);

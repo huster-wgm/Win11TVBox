@@ -15,14 +15,18 @@ partial class TV {
   foreach(var g in all.GroupBy(f=>f.RabbitVideo?"rabbit:"+f.Id:ShortDrama(f.Site)?"short:"+f.Site.Key+":"+f.FilmId:f.ShortForm?"series:"+Canon(f.Title):IsMdd(f.Site)?"preview:"+f.FilmId:f.BV!=null?"bv:"+f.BV:Canon(f.Title))){
    bool ambiguous=g.Select(f=>f.Year).Where(y=>!String.IsNullOrEmpty(y)).Distinct().Skip(1).Any();
    foreach(var edition in g.GroupBy(f=>ambiguous?f.Year??"":"")){
-    var rows=edition.ToArray();
-    if(rows.Length<2||g.Key==""||ambiguous&&edition.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length){
-     grouped.AddRange(rows);continue;
+    bool mixed=edition.Where(x=>x.WorkType!=null).Select(x=>x.WorkType).Distinct().Skip(1).Any();
+    foreach(var kind in edition.GroupBy(x=>mixed?x.WorkType:null)){
+     var rows=kind.ToArray();
+     if(rows.Length<2||g.Key==""||mixed&&kind.Key==null||ambiguous&&edition.Key==""||rows.Select(Origin).Distinct().Count()!=rows.Length){
+      grouped.AddRange(rows);continue;
+     }
+     var first=rows[0];
+     string workType=rows.Select(x=>x.WorkType).FirstOrDefault(x=>x!=null);
+     grouped.Add(new Entry{WorkType=workType,ShortForm=first.ShortForm,Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,AmbiguousFeedTitle=first.AmbiguousFeedTitle,LibPath=first.LibPath,Site=first.Site,
+      Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
+      Detail=(ambiguous?edition.Key+"   ·   ":"")+(mixed?kind.Key+"   ·   ":"")+rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
     }
-    var first=rows[0];
-    grouped.Add(new Entry{ShortForm=first.ShortForm,Title=first.Title,FilmId=first.FilmId,NativeRow=first.NativeRow,OtherFeed=first.OtherFeed,AmbiguousFeedTitle=first.AmbiguousFeedTitle,LibPath=first.LibPath,Site=first.Site,
-     Label=first.Label,Year=first.Year,Image=rows.Select(f=>f.Image).FirstOrDefault(pic=>pic!=null),
-     Detail=(ambiguous?edition.Key+"   ·   ":"")+rows.Length+" 个来源  ·  "+String.Join("、",rows.Select(Origin)),Versions=rows});
    }
   }
   return grouped.OrderByDescending(f=>Canon(f.Title)==Canon(term)).ThenByDescending(f=>f.Versions!=null).ToList();
@@ -61,12 +65,14 @@ partial class TV {
   return (m.Groups[2].Value=="期"?"期":"集")+m.Groups[1].Value;
  }
  static bool MatchEpisode(Entry a,Entry b){
-  if(a.FeedSound!=b.FeedSound)return false;
+  if(a.FeedSound!=b.FeedSound||!CompatibleType(a.WorkType,b.WorkType))return false;
+  // A one-item playlist labelled "01" can be a movie or an unfinished series.
+  if(a.Single!=b.Single&&(a.WorkType!="剧集"||b.WorkType!="剧集"))return false;
   if(Canon(a.Series)==""||!SameWork(a.Series,a.Year,b.Series,b.Year))return false;
   var x=EpisodeKey(a.Title);var y=EpisodeKey(b.Title);
   if(x!=""&&x==y)return true;
-  const string movie="^(正片|HD|HD中字|HD国语|HD高清|高清|全集|集1|1080P|蓝光)$";
-  return a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
+  const string movie="^(正片|(?:HD|BD)(?:中字|国语版?|高清)?|高清|全集|集1|1080P|蓝光)$";
+  return a.WorkType!="剧集"&&b.WorkType!="剧集"&&a.Single&&b.Single&&(x==Canon(a.Series)||Regex.IsMatch(x,movie))&&(y==Canon(b.Series)||Regex.IsMatch(y,movie));
  }
  IEnumerable<Source> Providers(string term,bool bili){
   return AvailableProviders(term,bili).Where(x=>ScopeLevel(ScopeKey(x),ScopeLimit(x))>=(bili?1:2));
@@ -260,20 +266,22 @@ partial class TV {
   if(data.Count==0)throw new Exception("没有可用分集");
   foreach(var g in data.GroupBy(e=>e.Label)){
    int n=g.Count();
-   foreach(var e in g){e.Single=n==1;if(e.Series=="")e.Series=film.Title;}
+   string kind=film.WorkType;
+   if(kind==null&&n>1&&g.All(e=>Regex.IsMatch(EpisodeKey(e.Title),@"^集\d+$")))kind="剧集";
+   foreach(var e in g){e.WorkType=e.WorkType??kind;e.Single=n==1;if(e.Series=="")e.Series=film.Title;}
   }
   return data;
  }
- async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken)){
+ async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken),string workType=null){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
-  var hits=results.Where(f=>!f.ShortForm&&SameWork(f.Title,f.Year,title,year)).ToArray();
+  var hits=results.Where(f=>!f.ShortForm&&CompatibleType(workType,f.WorkType)&&SameWork(f.Title,f.Year,title,year)).ToArray();
   if((Gz(src.Site)||Pd(src.Site))&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
   foreach(var f in hits.Take(3)){
    if(cancel())throw new OperationCanceledException();
    var a=await ReadFilm(f,stop);
-   if(!a[0].ShortForm&&SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
+   if(!a[0].ShortForm&&CompatibleType(workType,a[0].WorkType)&&SameWork(a[0].Series,a[0].Year,title,year))matches.Add(a);
   }
   return matches.Count==1?matches[0]:null;
  }
@@ -308,9 +316,9 @@ partial class TV {
   // A Guazi short drama with a placeholder year can share its title with a series.
   if(original.ShortForm||ShortDrama(original.Site)||Gz(original.Site)&&String.IsNullOrEmpty(original.Year))yield break;
   var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
-   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&SameWork(f.Title,f.Year,title,original.Year))
+   Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&CompatibleType(original.WorkType,f.WorkType)&&SameWork(f.Title,f.Year,title,original.Year))
   }).OrderByDescending(x=>x.Known!=null).ThenByDescending(x=>x.Known!=null&&KnownNativeFilm(x.Known)).ToArray();
-  foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop);
+  foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop,original.WorkType);
  }
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}
@@ -494,7 +502,7 @@ partial class TV {
      SameWork(first.Series,first.Year,x.Title,x.Year)&&KnownNativeFilm(x));
     if(known==null)continue;
     jobs.Add(async token=>{
-     var rows=await Equivalent(src,first.Series,first.Year,()=>token.IsCancellationRequested,known,token);
+     var rows=await Equivalent(src,first.Series,first.Year,()=>token.IsCancellationRequested,known,token,first.WorkType);
      return rows==null?null:await check(rows.ToArray(),token);
     });
     // Keep four requests active, filling freed slots until the shared deadline.
@@ -1053,6 +1061,57 @@ partial class TV {
     }finally{deck.Close();}
    }
   }finally{sources=original;}
+ }
+ async Task CheckMovieSwitch(){
+  const string title="唐人街探案2";
+  var saved=sources;var before=list;bool enabled=autoSwitch;
+  try{
+   autoSwitch=true;
+   sources=saved.Where(x=>x.Site!=null&&(x.Name=="光影"||x.Name=="奶酪")).ToList();
+   var from=Providers(title,false).Single(x=>x.Name=="光影");
+   var entries=await Equivalent(from,title,"2018",()=>false,null,CancellationToken.None,"电影");
+   if(entries==null||entries.Count!=1||entries[0].WorkType!="电影")throw new Exception("未核实光影电影版");
+   var first=entries[0].CopyWebRow();first.PlayId="forced-failure";
+   list=new List<Entry>{first};
+   var deck=new Deck(this,first,true);
+   try{
+    await deck.Start(true,true);
+    if(deck.Actual!="奶酪")throw new Exception("未换到奶酪电影版");
+    Log("PASS 电影版 "+title+" 2018 光影 "+first.Title+" 中断，奶酪主窗口实播");
+   }finally{deck.Close();}
+  }finally{sources=saved;list=before;autoSwitch=enabled;}
+ }
+ async Task CheckWorkTypes(){
+  var data=Json(@"{'list':[
+   {'vod_name':'同名','vod_year':'2024','type_name':'动作片','vod_id':'1','vod_play_url':'01$https://example.org/film.m3u8'},
+   {'vod_name':'同名','vod_year':'2024','type_name':'国产剧','vod_id':'2','vod_play_url':'01$https://example.org/a.m3u8#02$https://example.org/b.m3u8'}]}");
+  var a=new Catalog{Name="甲",Key="光影"};
+  var b=new Catalog{Name="乙",Key="奶酪"};
+  var left=NativeCards(a,data,"gy");var right=NativeCards(b,data,"nl");
+  var groups=GroupFilms(left.Concat(right).ToList(),"同名");
+  if(groups.Count!=2||groups.Any(g=>g.WorkType==null||!g.PosterDetail.Contains(g.WorkType)||g.Versions==null||g.Versions.Length!=2||
+     g.Versions.Any(f=>f.WorkType!=g.WorkType))||JoinRebo(left.Take(1).ToList(),right.Skip(1).ToList(),1).Count!=2)
+   throw new Exception("电影和剧集混入同一版本");
+  var film=(await ReadFilm(left[0])).Single();
+  var show=(await ReadFilm(left[1])).First();
+  var alternate=(await ReadFilm(right[1])).First();
+  alternate.PlayId="https://example.org/alternate.m3u8";
+  if(await Equivalent(new Source{Site=b},"同名","2024",()=>false,right[0],CancellationToken.None,"剧集")!=null)
+   throw new Exception("详情换源误选电影");
+  if(film.WorkType!="电影"||show.WorkType!="剧集"||MatchEpisode(film,show)||!MatchEpisode(show,alternate)||
+     ParseEpisodes(left[0],Items(data,"list").Last()).Any())throw new Exception("详情或分集类型不符");
+  var unknown=film.CopyWebRow();unknown.WorkType=null;
+  if(MatchEpisode(show,unknown))throw new Exception("单条 01 误判为连续剧");
+  var updating=show.CopyWebRow();updating.Single=true;
+  if(!MatchEpisode(updating,alternate))throw new Exception("同剧更新进度不同导致误拒绝");
+  var called=new List<Entry>();
+  var winner=await TryRoutes(show,new[]{show,film,alternate},e=>{
+   called.Add(e);
+   if(e==show)throw new Exception("模拟中断");
+   return Task.CompletedTask;
+  },()=>false,true,pool=>{});
+  if(winner!=alternate||!called.SequenceEqual(new[]{show,alternate}))throw new Exception("换源尝试了错误类型");
+  Log("PASS 同名同年片剧分组、01 分集、详情冲突、更新进度和中断换源隔离");
  }
  async Task CheckRoutes(){
   if(EpisodeKey("01")!=EpisodeKey("第1集")||EpisodeKey("02")==EpisodeKey("1")||MatchEpisode(new Entry{Series="信号",Year="2016",Title="1"},new Entry{Series="信号",Year="2026",Title="1"}))throw new Exception("分集匹配错误");

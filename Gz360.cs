@@ -99,7 +99,7 @@ partial class TV {
      row["query"]=path;row["page"]=page;
      url="gz:"+name+"\n"+kind+"\n"+year+"\n"+Read(row,"i");
     }
-    list.Add(new Entry{Site=src.Site,FilmId=url,NativeRow=row,Title=name,Label=src.Name,Year=year=="1970"?"":year,
+    list.Add(new Entry{WorkType=WorkTypeOf(kind),Site=src.Site,FilmId=url,NativeRow=row,Title=name,Label=src.Name,Year=year=="1970"?"":year,
      Image=pic.StartsWith("https://")&&Media(pic)?pic:null,Detail=kind+"   "+Read(row,"note"),LastPage=Read(data,"more")=="True"?page+1:page});
    }
    if(src.Category=="catalog")foreach(var type in gzGroups.Skip(1))

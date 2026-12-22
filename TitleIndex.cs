@@ -157,6 +157,7 @@ partial class TV {
  }
  static List<Entry> CzEdition(Entry film,List<Entry> parts,int count){
   var result=new List<Entry>();
+  if(!CompatibleType(film.WorkType,count==1?"电影":"剧集"))return result;
   foreach(var line in parts.GroupBy(e=>e.Label)){
    var items=line.ToArray();
    if(items.Length!=count||items.Any(e=>e.ShortForm||!SameWork(e.Series,e.Year,film.Title,film.Year)))continue;
@@ -223,7 +224,7 @@ partial class TV {
    MaxHeight=440,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
   foreach(var option in verified==null?card.IndexOptions:verified.Keys.ToArray()){
    var label=(String.IsNullOrEmpty(option.Year)?"年份未知":option.Year+" 年")+
-    (option.ShortForm?"  ·  短剧":"")+"  ·  "+Origin(option)+
+    (option.ShortForm?"  ·  短剧":option.WorkType==null?"":"  ·  "+option.WorkType)+"  ·  "+Origin(option)+
     (option.Versions==null?"":" 等 "+option.Versions.Length+" 源");
    if(verified!=null)label="全"+card.IndexCount+"集  ·  "+label;
    var item=new MenuItem{Header=label,Tag=option,ToolTip=option.Detail};
@@ -377,6 +378,13 @@ partial class TV {
   for(int i=0;i<150&&sub.Searching;i++)await Task.Delay(100);
   await SwitchIndexTab(CzSection);await WaitShelf();
   var cards=list;
+  var selected=sub.IndexVideos.Where(x=>x.Title=="唐人街探案2").ToArray();
+  foreach(var group in selected){
+   if(group.Versions!=null&&group.Versions.Any(x=>!CompatibleType(x.WorkType,group.WorkType)))
+    throw new Exception("真实搜索结果片剧混组");
+  }
+  var gz=selected.SelectMany(x=>x.Versions??new[]{x}).Where(x=>Gz(x.Site)).ToArray();
+  if(gz.Length>0)Log("瓜子同名结果 "+String.Join(" / ",gz.Select(x=>x.Year+" "+(x.WorkType??"类型未知"))));
   foreach(int count in new[]{16,1}){
    var card=cards.Single(x=>x.IndexCount==count);
    Play(card);

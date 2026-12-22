@@ -73,7 +73,7 @@
     <Border CornerRadius="7"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border>
    </Grid>
    <TextBlock Margin="1,9,0,0" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Title}"/>
-   <TextBlock Margin="1,4,0,0" Foreground="#9AA6B6" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"/>
+   <TextBlock Margin="1,4,0,0" Foreground="#9AA6B6" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding PosterDetail}"/>
   </StackPanel>
  </DataTemplate>
  <DataTemplate x:Key="Episode">
