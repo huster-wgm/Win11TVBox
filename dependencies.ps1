@@ -41,8 +41,8 @@ if ((Test-Path deps/wv.zip) -or ($web.Keys | Where-Object {!(Test-DependencyFile
 # LiveGz needs only the runtime. Batch diagnostics also use the other adapters.
 $marco='https://raw.githubusercontent.com/Pilipala9919/MarcoMovie/36217989b80e7b3398a03cfcc95b1c288cd3604e/'
 New-Item -ItemType Directory -Force deps/plugins | Out-Null
-$required = @(Get-Content plugins.sha256)
-if ($Diagnostics) { $required += Get-Content diagnostics.sha256 }
+$required = @(Get-Content src/Plugins/plugins.sha256)
+if ($Diagnostics) { $required += Get-Content src/Plugins/diagnostics.sha256 }
 foreach ($row in $required) {
     $hash,$name=$row.Split(' ')
     $url=switch ($name) {

@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationCore,PresentationFramework,WindowsBase
-$art=[Windows.Markup.XamlReader]::Parse((Get-Content "$PSScriptRoot/Logo.xaml" -Raw))
+$art=[Windows.Markup.XamlReader]::Parse((Get-Content "$PSScriptRoot/assets/Logo.xaml" -Raw))
 $sizes=16,20,24,32,40,48,64,96,128,256
 $out=[IO.MemoryStream]::new()
 $writer=[IO.BinaryWriter]::new($out)
@@ -27,4 +27,4 @@ foreach($size in $sizes){
  $frame.WriteTo($payload)
 }
 $payload.WriteTo($out)
-[IO.File]::WriteAllBytes("$PSScriptRoot/WinTVBox.ico",$out.ToArray())
+[IO.File]::WriteAllBytes("$PSScriptRoot/assets/WinTVBox.ico",$out.ToArray())
