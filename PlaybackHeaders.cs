@@ -105,7 +105,7 @@ partial class TV {
    var url="http://127.0.0.1:"+((System.Net.IPEndPoint)server.LocalEndpoint).Port+"/sample.m3u8";
    using(var a=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false))
    using(var b=new FramePlayer(new System.Windows.Controls.Grid(),0,true,false)){
-    var both=Task.WhenAll(a.PrepareRoom(url,"Player/1",root,false),b.PrepareRoom(url,"Player/2",null,false));
+    var both=Task.WhenAll(a.PrepareHls(url,"Player/1",root,false,true),b.PrepareHls(url,"Player/2",null,false,false));
     bool one=false,two=false;
     while(!both.IsCompleted){
      if(!server.Pending()){await Task.WhenAny(both,Task.Delay(20));continue;}

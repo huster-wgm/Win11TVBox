@@ -73,7 +73,9 @@ partial class TV {
   }
   public async Task CheckT4Recovery(){
    await Start(true);
-   if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"))throw new IOException("首选线路不正确");
+   if(!HasMpv)AssertFrames();
+   string suffix=HasMpv?"":" · Windows";
+   if(!Get<TextBlock>("sourceName").Text.EndsWith("主线"+suffix))throw new IOException("首选线路不正确");
    var first=lastT4;
    var before=pos;
    await Recover(true);
@@ -81,7 +83,8 @@ partial class TV {
    var resumed=pos;
    await WaitFor(()=>pos>resumed+.7,6000,"T4 切换后继续播放");
    AssertEmbedded();Log("PASS T4 断点续播 "+resumed.ToString("0.0")+" 秒");
-   if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"))throw new IOException("未换到备用线路");
+   if(!HasMpv)AssertFrames();
+   if(first==lastT4||!Get<TextBlock>("sourceName").Text.EndsWith("备用"+suffix))throw new IOException("未换到备用线路");
   }
  }
  static async Task ServeT4(TcpListener server,byte[] body){
@@ -96,6 +99,36 @@ partial class TV {
     await stream.WriteAsync(head,0,head.Length);await stream.WriteAsync(body,0,body.Length);
    }
   }
+ }
+ async Task CheckFeedHeaders(){
+  var src=sources.Single(x=>ShortDrama(x.Site)&&x.Site.Key=="short-nl");
+  var films=await NativePage(src,1);
+  var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First(x=>Hls(x.PlayId));
+  var prior=list;
+  try{
+   foreach(bool xml in new[]{true,false}){
+    string name=xml?"XML":"JSON";
+    string raw="01$"+video.PlayId+(xml?"|User-Agent=WinTVBox%2F1.0":"");
+    var data=xml?XmlFeed("<rss><list><video><id>7</id><name>样例</name><dl><dd flag='一'>"+
+     WebUtility.HtmlEncode(raw)+"</dd></dl></video></list></rss>"):
+     Json(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{
+      list=new[]{new{vod_id="7",vod_name="样例",vod_play_from="一",vod_play_url=raw}}
+     }));
+    var site=new Catalog{Format=xml?"0":"1",Api="https://example.org/feed",Agent=desktop,Key="fixture",Name=name};
+    var film=new Entry{Site=site,FilmId="7",Title="样例",NativeRow=Items(data,"list").Single()};
+    list=await FeedEpisodes(film);
+    var ep=list.Single();
+    string ua=xml?"WinTVBox/1.0":desktop;
+    if(!HeaderFeed(ep,null,video.PlayId,ua,null)||HeaderFeed(ep,null,video.PlayId,"other",null)||
+       HeaderFeed(ep,null,video.PlayId+"?extra",ua,null))throw new IOException(name+" 播放参数范围错误");
+    var deck=new Deck(this,ep,true);
+    try{
+     await deck.Start(true);
+     if(!HasMpv)deck.AssertFrames();
+     Log("PASS "+name+" 片库"+(xml?"地址覆盖":"继承默认")+" UA 主窗口实播");
+    }finally{deck.Close();}
+   }
+  }finally{list=prior;}
  }
  async Task CheckT4(){
   var sample=Json(@"{""url"":[""高清"",""https://example.org/a|User-Agent=A"",""https://example.org/a|User-Agent=A"",""file:///bad"",""http://localhost/test"",{""url"":""https://example.org/b"",""parse"":1},{""url"":""https://example.org/c"",""name"":""标清""}]}");

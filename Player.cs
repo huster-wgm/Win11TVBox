@@ -584,19 +584,19 @@ partial class TV {
      var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
       bool mp4=BiliMp4(ep,target,agent,referer);
-      bool headerStation=HeaderStation(ep,target,agent,referer);
-      bool roomHls=headerStation||RoomHls(ep,target,agent,referer);
-      if(!audioOnly&&stations==null&&target!=null&&(mp4||roomHls||TryFrames(ep,target,agent,referer))){
-       int nativeLimit=roomHls?8500:5500;
+      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer);
+      bool adaptive=customHls||RoomHls(ep,target,agent,referer);
+      if(!audioOnly&&stations==null&&target!=null&&(mp4||adaptive||TryFrames(ep,target,agent,referer))){
+       int nativeLimit=adaptive&&live?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
         var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
         engine=frames;
-        if(mp4||roomHls){
-         if(roomHls){
-          await frames.PrepareRoom(target,agent,referer,test);
-          if(test)Log("Windows 直播清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
+        if(mp4||adaptive){
+         if(adaptive){
+          await frames.PrepareHls(target,agent,referer,test,live);
+          if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
          else await frames.PrepareMp4(target);
          if(closed||generation!=run)return;
@@ -612,8 +612,8 @@ partial class TV {
        }catch(Exception ex){
         if(closed||generation!=run)return;
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
-        if(test&&roomHls)Log("Windows 直播尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        if(!headerStation)DelayFrames(target);
+        if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
+        if(!customHls)DelayFrames(target);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

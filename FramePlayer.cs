@@ -78,7 +78,7 @@ partial class TV {
   async Task StartProbe(FramePlayer decoder,Entry entry){
    try{
     if(HeaderStation(entry,entry.Url,entry.UA,entry.Referer))
-     await decoder.PrepareRoom(entry.Url,entry.UA,entry.Referer,testingDeck);
+     await decoder.PrepareHls(entry.Url,entry.UA,entry.Referer,testingDeck,true);
     decoder.Send("loadfile",entry.Url,"replace");
    }catch(Exception ex){
     if(testingDeck)Log("Windows 直播备线未就绪 "+ex.GetType().Name);
@@ -142,11 +142,22 @@ partial class TV {
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   return FramesReady(url);
  }
+ static bool HeaderStation(Entry ep,string url,string agent,string referer){
+  return ep.PlaylistSource!=null&&ep.Room==null&&ep.Label=="LIVE"&&ep.Url==url&&ep.UA==agent&&ep.Referer==referer&&
+   AdaptiveHeaders(url,agent,referer);
+ }
+ static bool HeaderFeed(Entry ep,T4Option option,string url,string agent,string referer){
+  if(ep.Site==null||ep.Site.Api==null||ep.PlayId==null||ep.Room!=null||ep.Label=="LIVE"||
+     !AdaptiveHeaders(url,agent,referer))return false;
+  if(ep.Site.Format=="4")
+   return option!=null&&option.Url==url&&option.Headers.Agent==agent&&option.Headers.Referer==referer;
+  var expected=new PlaybackHeaders();
+  return option==null&&FeedHls(ep,expected)==url&&expected.Agent==agent&&expected.Referer==referer;
+ }
  // WinRT defaults apply to child playlists and segments too. Keep path-specific
  // referrers on the embedded route which scopes headers to the original URL.
- static bool HeaderStation(Entry ep,string url,string agent,string referer){
-  if(ep.PlaylistSource==null||ep.Room!=null||ep.Label!="LIVE"||ep.Url!=url||ep.UA!=agent||ep.Referer!=referer||
-     (agent==null&&referer==null)||!Hls(url)||!FramesReady(url))return false;
+ static bool AdaptiveHeaders(string url,string agent,string referer){
+  if((agent==null&&referer==null)||!Hls(url)||!FramesReady(url))return false;
   var uri=new Uri(url);
   if(!uri.IsDefaultPort||uri.Fragment!=""||uri.Scheme!="https"&&referer!=null)return false;
   var headers=new PlaybackHeaders();
@@ -182,24 +193,27 @@ partial class TV {
   readonly NativePlayer player=new NativePlayer();
   MediaSource source;
   AdaptiveMediaSource adaptive;
-  Windows.Web.Http.HttpClient liveClient;
+  Windows.Web.Http.HttpClient hlsClient;
   IAsyncOperation<AdaptiveMediaSourceCreationResult> opening;
-  public async Task PrepareRoom(string url,string agent,string referer,bool test){
-   player.RealTimePlayback=true;
+  public async Task PrepareHls(string url,string agent,string referer,bool test,bool live){
+   player.RealTimePlayback=live;
    var filter=new HttpBaseProtocolFilter{AllowAutoRedirect=false,UseProxy=false,CookieUsageBehavior=HttpCookieUsageBehavior.NoCookies};
-   liveClient=new Windows.Web.Http.HttpClient(filter);
-   if(agent!=null)liveClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
-   if(referer!=null)liveClient.DefaultRequestHeaders.Referer=new Uri(referer);
+   // Two routes can share a URI but represent different media for different headers.
+   filter.CacheControl.ReadBehavior=HttpCacheReadBehavior.MostRecent;
+   filter.CacheControl.WriteBehavior=HttpCacheWriteBehavior.NoCache;
+   hlsClient=new Windows.Web.Http.HttpClient(filter);
+   if(agent!=null)hlsClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
+   if(referer!=null)hlsClient.DefaultRequestHeaders.Referer=new Uri(referer);
    var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   var op=opening=AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),liveClient);
+   var op=opening=AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),hlsClient);
    op.Completed=(operation,status)=>host.Dispatcher.BeginInvoke(new Action(()=>{
     opening=null;
     try{
      if(disposed||status==AsyncStatus.Canceled){done.TrySetCanceled();return;}
      var result=operation.GetResults();
      if(result.Status!=AdaptiveMediaSourceCreationStatus.Success){
-      if(test)Log("Windows 直播清单 "+result.Status+" HTTP "+(result.HttpResponseMessage==null?0:(int)result.HttpResponseMessage.StatusCode));
-      throw new IOException("直播清单 "+result.Status);
+      if(test)Log("Windows HLS 清单 "+result.Status+" HTTP "+(result.HttpResponseMessage==null?0:(int)result.HttpResponseMessage.StatusCode));
+      throw new IOException("HLS 清单 "+result.Status);
      }
      adaptive=result.MediaSource;
      done.TrySetResult(true);
@@ -362,7 +376,7 @@ partial class TV {
    if(source!=null)source.Dispose();
    if(input!=null)input.Dispose();
    if(adaptive!=null)adaptive.Dispose();
-   if(liveClient!=null)liveClient.Dispose();
+   if(hlsClient!=null)hlsClient.Dispose();
    if(!copying)ReleaseFrames();
   }
  }
