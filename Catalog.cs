@@ -41,6 +41,8 @@ partial class TV {
    foreach(var sport in ReplaySports.Where(x=>site.PlaybackUrl==null||x.Id<=55))
     sources.Insert(index++,new Source{Category="catalogReplay",Name=site.Name,Site=site,Section=sport.Name+"回放",Url=sport.Key});
   }
+  foreach(var site in cloudSites.Where(MacShare))
+   sources.Insert(index++,new Source{Category=MacBrowse,Site=site,Name=site.Name+" · 网盘",Section="首页"});
   if(plan.Seed)sources.InsertRange(index,SeedSections());
   if(plan.Mounted>0)sources.Insert(index,new Source{Name="我的云盘",Category="mounted",DriveSearch=plan.DriveSearch});
   foreach(var site in plan.Resources.Where(Lessons))sources.InsertRange(index,LessonSections(site));
@@ -201,6 +203,8 @@ partial class TV {
     if(name=="盘搜协议"||name=="ZPan"){await CheckZPan(name=="ZPan");continue;}
     if(name=="优汐"){await CheckManualShare();continue;}
     if(name=="玩偶"){await CheckWogg();continue;}
+    if(name=="网盘分类"){await CheckMacShelf();continue;}
+    if(name=="网盘分类播放"){await CheckMacShelf(true);continue;}
     if(name=="抠搜"){await CheckMacShares();continue;}
     if(name=="网盘"){await CheckCloud();continue;}
     if(name=="原窗返回"){await VerifyEmbeddedReturn();continue;}

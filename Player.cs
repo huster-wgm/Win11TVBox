@@ -773,7 +773,10 @@ partial class TV {
   async Task WaitFor(Func<bool> ok,int timeout,string action){
    var timer=Stopwatch.StartNew();
    while(!ok()){
-    if(closed||timer.ElapsedMilliseconds>timeout)throw new Exception(action+" failed at "+pos);
+    if(closed||timer.ElapsedMilliseconds>timeout){
+     var native=engine as FramePlayer;
+     throw new Exception(action+" failed at "+pos+(closed||native==null?"":" "+native.PlaybackDiagnostic));
+    }
     await Task.Delay(150);
    }
   }

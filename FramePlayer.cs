@@ -57,6 +57,7 @@ partial class TV {
    try{
     await deck.Start(true);
     deck.AssertFrames();
+    await deck.VerifyResumeGuard();
     await deck.VerifyLocalOverlay();
    }finally{deck.Close();}
    DelayFrames(ep.PlayId);
@@ -66,6 +67,27 @@ partial class TV {
   }finally{list=original;}
  }
  partial class Deck {
+  public async Task VerifyResumeGuard(){
+   var native=engine as FramePlayer;
+   if(!testingDeck||native==null||live)throw new InvalidOperationException();
+   int retries=native.ResumeRetries;
+   Send("set","pause",true);
+   await WaitFor(()=>paused,3000,"pause for seek");
+   Send("seek",20,"absolute");
+   await WaitFor(()=>Math.Abs(pos-20)<2,10000,"seek for resume guard");
+   Send("set","pause",false);
+   Send("set","pause",true);
+   await Task.Delay(900);
+   if(!paused||native.ResumeRetries!=retries)throw new IOException("手动暂停触发了恢复");
+   Send("seek",24,"absolute");
+   await WaitFor(()=>Math.Abs(pos-24)<2,10000,"seek for delayed pause");
+   Send("set","pause",false);
+   native.SimulateDelayedPause();
+   int before=native.Frames;
+   await WaitFor(()=>pos>25&&native.Frames>before+2,15000,"delayed pause recovery");
+   if(native.ResumeRetries!=retries+1)throw new IOException("未执行单次恢复");
+   Log("PASS 暂停跳转后模拟内核仍暂停，单次恢复出画，手动再次暂停不触发");
+  }
   public async Task CheckHeaderRace(Entry item){
    if(!testingDeck)throw new InvalidOperationException();
    var second=Playlist(item.Title+","+item.Url,new Source{Name="备线",UA="WinTVBox/1.0"}).Single();
@@ -247,6 +269,15 @@ partial class TV {
   volatile string failure;
   int pending,width,height;
   bool copying,started,paused;
+  bool soughtPaused;
+  int resumeStep;
+  readonly System.Diagnostics.Stopwatch resumeWatch=new System.Diagnostics.Stopwatch();
+  double resumeAt;
+  public int ResumeRetries{get;private set;}
+  public void SimulateDelayedPause(){player.Pause();}
+  public string PlaybackDiagnostic{
+   get{return disposed?"closed":player.PlaybackSession.PlaybackState+" frames="+Frames+" retries="+ResumeRetries+" "+failure;}
+  }
   bool? lastMute,lastPause;
   double duration,last=-1,speed=1;
   public int Frames{get;private set;}
@@ -336,14 +367,24 @@ partial class TV {
    if(action=="seek"){
     double target=Convert.ToDouble(cmd[1]);
     if(Equals(cmd[2],"relative"))target+=session.Position.TotalSeconds;
-    if(session.CanSeek)session.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,target)));
+    if(session.CanSeek){
+     resumeWatch.Reset();
+     session.Position=TimeSpan.FromSeconds(Math.Max(0,Math.Min(duration,target)));
+     soughtPaused=paused;
+    }
     return;
    }
    var key=(string)cmd[1];
    bool toggle=action=="cycle";
    if(key=="pause"){
     paused=toggle?!paused:Convert.ToBoolean(cmd[2]);
-    if(paused)player.Pause();else player.Play();
+    resumeWatch.Reset();
+    if(paused)player.Pause();
+    else{
+     player.Play();
+     if(soughtPaused){resumeStep=0;resumeAt=session.Position.TotalSeconds;resumeWatch.Restart();}
+    }
+    soughtPaused=false;
    }else if(key=="mute")player.IsMuted=toggle?!player.IsMuted:Convert.ToBoolean(cmd[2]);
    else if(key=="volume")player.Volume=Math.Max(0,Math.Min(1,Convert.ToDouble(cmd[2])/100));
    else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(Frames>0||audio&&duration>0)session.PlaybackRate=speed;}
@@ -368,6 +409,17 @@ partial class TV {
    double length=session.NaturalDuration.TotalSeconds;
    if(duration!=length){value=duration=length;return "duration";}
    var pos=session.Position.TotalSeconds;
+   // Position may change before the paused seek has finished fetching HLS data.
+   // Retry only an explicit resume while the session remains paused, with backoff.
+   if(resumeWatch.IsRunning){
+    long elapsed=resumeWatch.ElapsedMilliseconds;
+    if(paused||pos>resumeAt+.2||elapsed>12000)resumeWatch.Reset();
+    else if(elapsed>=(resumeStep==0?800:resumeStep==1?3200:7500)&&session.PlaybackState==Windows.Media.Playback.MediaPlaybackState.Paused){
+     if(++resumeStep==3)resumeWatch.Reset();
+     ResumeRetries++;
+     player.Play();
+    }
+   }
    if(Math.Abs(pos-last)<.01)return null;
    value=last=pos;return "time-pos";
   }

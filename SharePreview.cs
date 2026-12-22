@@ -68,11 +68,16 @@ partial class TV {
   return SafeShareTitle(term)?term:null;
  }
  string ShareSearchTerm(Entry entry){
-  if(entry==null||entry.ShareLink==null||sub==null&&!InSeedShelf)return null;
+  if(entry==null||entry.ShareLink==null||sub==null&&!InSeedShelf&&!InMacShelf)return null;
   if(entry==previewEntry&&shareOrigin!=null)entry=originEntry;
   if(entry.SeedQuery!=null){
    if(sub==null||(entry!=previewEntry&&entry!=originEntry)||sub.Category!="all"||sub.Url!=entry.SeedQuery||parent!=null)return null;
   }else if(entry.DirectInput||parent==null||!list.Contains(entry)||!CloudResults)return null;
+  if(InMacShelf&&parent!=null){
+   var item=parent.FirstOrDefault(x=>x.Site==entry.Site&&x.ShareRequest!=null&&
+    x.ShareRequest.Status==TaskStatus.RanToCompletion&&x.ShareRequest.Result.Contains(entry));
+   return item==null?null:item.SeedTitle;
+  }
   if(entry.Site==seedCatalog&&parent!=null){
    var card=parent.FirstOrDefault(x=>x.Site==seedCatalog&&x.PanShares!=null&&x.PanShares.Contains(entry));
    if(card==null)return null;
@@ -207,7 +212,7 @@ partial class TV {
    if(button!=null&&Equals(button.Tag,"seedFind")){
     e.Handled=true;
     var card=button.DataContext as Entry;
-    if(card!=null&&card.Site==seedCatalog&&card.SeedTitle!=null&&CloudResults&&parent==null&&list.Contains(card)&&sharePage==null)
+    if(card!=null&&(card.Site==seedCatalog||InMacShelf&&MacShare(card.Site))&&card.SeedTitle!=null&&CloudResults&&parent==null&&list.Contains(card)&&sharePage==null)
      SearchFromShare(card,card.SeedTitle);
     return;
    }

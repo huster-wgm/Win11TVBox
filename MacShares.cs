@@ -12,6 +12,77 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 partial class TV {
  const string KkMirror="https://tv.yydsys.top/";
  const string MacShareKey="mac-share-";
+ const string MacBrowse="mac-browse";
+ bool InMacShelf{get{return sub==null&&section!=null&&section.Category==MacBrowse;}}
+ // Accept only known relative MacCMS routes. All outgoing paths are reconstructed locally.
+ static List<Entry> MacShelfRows(Catalog site,string html,List<Source> tabs,string name){
+  var rows=new List<Entry>();
+  var ids=new HashSet<string>();
+  var types=new HashSet<string>();
+  var links=Regex.Matches(html,@"<a\b(?<attrs>[^>]{1,1200})>(?<body>[\s\S]{0,1500}?)</a>",RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
+  foreach(Match anchor in links){
+   string attrs=anchor.Groups["attrs"].Value;
+   string path=Regex.Match(attrs,@"(?:^|\s)href\s*=\s*[""']/([^""']{1,120})[""']",RegexOptions.IgnoreCase).Groups[1].Value;
+   var route=Regex.Match(path,@"\A(?<prefix>index\.php/)?vod(?:(?:/type/id/|type/|/show/id/)(?<type>[1-9]\d{0,5})|(?<detail>/detail/id/|detail/|play/)(?<id>[1-9]\d{0,11})(?:-1-1)?)\.html\z");
+   if(!route.Success)continue;
+   string title=RoomText(Regex.Match(attrs,@"(?:^|\s)title\s*=\s*[""']([^""']{1,140})[""']",RegexOptions.IgnoreCase).Groups[1].Value);
+   if(title=="")title=SixText(anchor.Groups["body"].Value);
+   if(title==""||title.Length>140||title.Any(Char.IsControl))continue;
+   string prefix=route.Groups["prefix"].Value,type=route.Groups["type"].Value;
+   if(type!=""){
+    if(tabs==null||tabs.Count>=25||title.Length>15||!types.Add(type))continue;
+    var sectionPath=path.Contains("vod/")?prefix+"vod/show/id/"+type:prefix+"vodshow/"+type;
+    tabs.Add(new Source{Category=MacBrowse,Name=name,Section=title,Site=site,Url=sectionPath});
+    continue;
+   }
+   var id=route.Groups["id"].Value;
+   if(rows.Count>=100||!ids.Add(id))continue;
+   string detail=prefix+(route.Groups["detail"].Value=="/detail/id/"?"vod/detail/id/":"voddetail/")+id+".html";
+   rows.Add(new Entry{Site=site,Title=title,FilmId=id,SharePath=detail,Label=site.Name,
+    SeedTitle=SeedVodTitle(title,null),Detail="网盘分享   ·   查看资源"});
+  }
+  return rows;
+ }
+ static string MacShelfPath(string category,int p){
+  if(category==null&&p==1)return "";
+  if(p<1||p>9999||!Regex.IsMatch(category??"",@"\A(?:index\.php/)?vod(?:/show/id/|show/)[1-9]\d{0,5}\z"))
+   throw new IOException("无效的网盘分类");
+  return category+(category.Contains("vod/show/")?(p==1?"":"/page/"+p):"--------"+p+"---")+".html";
+ }
+ async Task LoadMacShelf(Source src,int p,int id){
+  status.Text="正在读取 "+src.Site.Name+" 网盘目录…";
+  using(var batch=new CancellationTokenSource(9000)){
+   subscriptionSearch=batch;
+   try{
+    // Only the home page may choose a mirror. Category and detail IDs belong to that host.
+    List<Source> tabs=null;
+    string html=null;
+    Func<Source,int,CancellationToken,Task<List<Entry>>> load=async (candidate,number,stop)=>{
+     var site=candidate.Site;
+     if(!MacShare(site)||!site.PanRoot.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new IOException();
+     var data=await WoggFetch(site,MacShelfPath(src.Url,number),stop);
+     stop.ThrowIfCancellationRequested();
+     html=Encoding.UTF8.GetString(data);
+     tabs=src.Url==null?new List<Source>{src}:null;
+     var cards=MacShelfRows(site,html,tabs,src.Name);
+     if(tabs!=null&&tabs.Count==1&&cards.Count==0)throw new IOException("无法识别目录");
+     return cards;
+    };
+    var results=src.Url==null&&src.Site.WoggMirrors!=null?
+     await WoggPage(src,p,batch.Token,load):await load(src,p,batch.Token);
+    if(version!=id)return;
+    list=results;
+    if(tabs!=null)sections=tabs;
+    Find<System.Windows.Controls.Button>("next").IsEnabled=src.Url!=null&&p<9999&&list.Count>0&&
+     Regex.IsMatch(html,@"\shref\s*=\s*[""']/"+Regex.Escape(MacShelfPath(src.Url,p+1))+@"[""']",RegexOptions.IgnoreCase);
+    status.Text=list.Count>0?"选择片名查看网盘分享，点「搜点播」查找同名影片。":"此页没有可识别的资源，可选择分类或搜索片名。";
+   }catch(Exception){if(version==id)status.Text="网盘目录暂不可用，可在右上角搜索片名。";}
+   finally{
+    if(subscriptionSearch==batch)subscriptionSearch=null;
+    if(version==id){loading=false;Filter();}
+   }
+  }
+ }
  static bool MacShare(Catalog site){return site!=null&&site.Key!=null&&site.Key.StartsWith(MacShareKey,StringComparison.Ordinal);}
  static bool WoggApi(string api){
   return api.Equals("csp_WoGGGuard",StringComparison.OrdinalIgnoreCase)||api.Equals("csp_WoGG",StringComparison.OrdinalIgnoreCase);
@@ -175,11 +246,62 @@ partial class TV {
  static async Task<List<Entry>> FetchShareDetail(Entry film){
   if(!Regex.IsMatch(film.FilmId,@"\A[0-9]{1,12}\z"))throw new IOException("无效资源编号");
   var path="index.php/vod/detail/id/"+film.FilmId+".html";
+  if(film.SharePath!=null&&new[]{path,"vod/detail/id/"+film.FilmId+".html","index.php/voddetail/"+film.FilmId+".html","voddetail/"+film.FilmId+".html"}.Contains(film.SharePath))
+   return ShareLinks(film.Site,Encoding.UTF8.GetString(await WoggFetch(film.Site,film.SharePath,CancellationToken.None)));
   if(film.Site.Wogg){
-   if(film.SharePath=="index.php/voddetail/"+film.FilmId+".html"||film.SharePath=="voddetail/"+film.FilmId+".html")path=film.SharePath;
    return ShareLinks(film.Site,Encoding.UTF8.GetString(await WoggFetch(film.Site,path,CancellationToken.None)));
   }
   return ShareLinks(film.Site,Encoding.UTF8.GetString(await SharePageBytes(film.Site,path,CancellationToken.None)));
+ }
+ async Task CheckMacShelf(bool play=false){
+  var demo=new Catalog{Key=MacShareKey+"demo",Name="玩偶",Wogg=true};
+  var tabs=new List<Source>();
+  const string sample="<a href='/vodtype/3.html'>动漫</a><a href='/vodplay/123-1-1.html' title='测试片 (2026)'>详情</a>"+
+   "<a href='/voddetail/123.html'>重复</a><a href='//other.example/voddetail/2.html'>跨站</a><a href='/voddetail/3.html?token=x'>参数</a>";
+  var single=MacShelfRows(demo,sample,tabs,demo.Name).Single();
+  if(single.SharePath!="voddetail/123.html"||single.SeedTitle!="测试片"||MacShelfPath(tabs.Single().Url,2)!="vodshow/3--------2---.html")
+   throw new IOException("网盘分类路径或标题错误");
+  ChangeTab(true);
+  var target=VodNavigation().Single(x=>x.Category==MacBrowse&&x.Site.PanRoot==KkMirror);
+  nav.SelectedItem=target;await WaitShelf();
+  if(!InMacShelf||!CloudResults||sections.Count<3||list.Count==0)throw new IOException("首页不可用 "+status.Text);
+  Log("网盘首页 "+list.Count+" 项 "+String.Join(" / ",sections.Select(x=>x.Section)));
+  if(play){
+   var anime=sections.Single(x=>x.Section=="动漫");
+   SelectSection(anime);await WaitShelf();
+   var catalogue=list;
+   var chosen=list.First(x=>x.SeedTitle=="仙逆");
+   rows.ScrollIntoView(chosen);rows.UpdateLayout();
+   var button=ShareButton(rows.ItemContainerGenerator.ContainerFromItem(chosen));
+   if(button==null||!Equals(button.Tag,"seedFind"))throw new IOException("未显示搜点播按钮");
+   button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+   if(sub==null||sub.Url!="仙逆"||sub.Section!=null||chosen.ShareRequest!=null||sharePage!=null)
+    throw new IOException("片名搜索异常");
+   await WaitShelf();await CheckSeedEpisode();Back();
+   if(section!=anime||list!=catalogue||sub!=null||rows.SelectedItem!=chosen||chosen.ShareRequest!=null)
+    throw new IOException("点播返回后未恢复网盘分类");
+   Log("PASS 抠搜动漫分类直搜光影《仙逆》第 2 集主窗口实播，返回原片目，全程未请求网盘详情");
+   return;
+  }
+  SelectSection(sections.First(x=>x.Url!=null&&x.Url.EndsWith("/1")));await WaitShelf();
+  var first=list;
+  if(first.Count==0||!Find<System.Windows.Controls.Button>("next").IsEnabled)throw new IOException("未识别下一页 "+status.Text);
+  TurnPage(1);await WaitShelf();
+  if(list.Count==0||page!=2||list[0].FilmId==first[0].FilmId)throw new IOException("分类翻页失败");
+  var entries=list;
+  foreach(var film in entries.Where(x=>x.SeedTitle!=null).Take(4)){
+   await OpenShare(film,playing,version);
+   if(parent==null)continue;
+   var share=list.First();
+   if(parent!=entries||ShareSearchTerm(share)!=film.SeedTitle||ShareSearchTerm(new Entry{ShareLink=share.ShareLink})!=null)
+    throw new IOException("分享与片名不匹配");
+   Log("分类第 2 页 "+film.Title+" "+list.Count+" 条分享");
+   Back();
+   if(page!=2||parent!=null||list!=entries)throw new IOException("分类返回位置异常");
+   Log("PASS 玩偶路径样例、抠搜官网目录、翻页、分享详情、片名隔离和返回");
+   return;
+  }
+  throw new IOException("未取得可识别的分享详情");
  }
  static async Task CheckWogg(){
   var ext=new D{{"Cloud-drive","tvfan/Cloud-drive.txt"}};

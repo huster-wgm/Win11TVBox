@@ -301,6 +301,7 @@ partial class TV {
   else if(indexCancel!=null)ResetIndex();
   if(InDrive){await ShowDrive(id);return;}
   if(InDriveSearch){await SearchDrive(src,id);return;}
+  if(src.Category==MacBrowse){await LoadMacShelf(src,p,id);return;}
   if(InSeedShelf||src.Category=="all"&&src.Section==SeedPosts){await SearchSeed(src,p,id);return;}
   if(src.Category=="all"&&ManualMode(src.Section)){await SearchManual(src,p,id);return;}
   if(src.Category=="all"){await SearchAll(src,p,id);return;}
