@@ -482,23 +482,19 @@ partial class TV {
   }
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;Stop();
-   audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
+   audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&AudioUrl(ep.Url);
    var music=Get<Grid>("musicPanel");
-   music.Visibility=Music(ep.Site)?Visibility.Visible:Visibility.Collapsed;
-   Get<WindowsFormsHost>("surface").Visibility=Music(ep.Site)?Visibility.Collapsed:Visibility.Visible;
-   if(Music(ep.Site)){
+   music.Visibility=audioOnly?Visibility.Visible:Visibility.Collapsed;
+   Get<WindowsFormsHost>("surface").Visibility=audioOnly?Visibility.Collapsed:Visibility.Visible;
+   if(audioOnly){
     music.DataContext=ep;
+    Get<TextBlock>("audioSource").Text=Music(ep.Site)?"一听音乐网   /   在线试听":Listening(ep.Site)?"听友 FM   /   有声小说":"网络音频   /   "+new Uri(ep.Url).IdnHost;
     var titleText=ep.Title;
     if(!String.IsNullOrEmpty(ep.ListenCredit)&&titleText.EndsWith(" - "+ep.ListenCredit))
      titleText=titleText.Substring(0,titleText.Length-ep.ListenCredit.Length-3);
     Get<TextBlock>("songTitle").Text=titleText;
-    Get<TextBlock>("songArtist").Text=ep.ListenCredit;
-    Get<TextBlock>("songAlbum").Text=ep.Series;
-   }else if(audioOnly){
-    if(panel.Controls.Count==0)panel.Controls.Add(new System.Windows.Forms.Label{
-     Dock=System.Windows.Forms.DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
-     ForeColor=System.Drawing.Color.White,Font=new System.Drawing.Font("Microsoft YaHei UI",16),UseMnemonic=false});
-    panel.Controls[0].Text="♫   "+ep.Series+"\n\n"+ep.Title;
+    Get<TextBlock>("songArtist").Text=ep.DirectInput?System.IO.Path.GetExtension(new Uri(ep.Url).AbsolutePath).TrimStart('.').ToUpperInvariant()+"   ·   "+(current+1)+" / "+queue.Length:ep.ListenCredit;
+    Get<TextBlock>("songAlbum").Text=ep.DirectInput?ep.Label:ep.Series;
    }
    streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;clock.Text=live?"LIVE":"正在加载…";resolution.Text=audioOnly?"音频":"";
    Get<TextBlock>("sourceName").Text=Origin(ep)+(ep.RelayUrl==null?"":resolvedUrl==ep.RelayUrl?" · 轮播":" · 直播间");
@@ -587,19 +583,22 @@ partial class TV {
       bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
       bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer);
       bool adaptive=customHls||RoomHls(ep,target,agent,referer);
-      if(!audioOnly&&stations==null&&target!=null&&(mp4||adaptive||TryFrames(ep,target,agent,referer))){
+      var audioUri=audioOnly&&!live&&ep.DirectInput&&target==ep.Url&&agent==null&&referer==null?new Uri(target):null;
+      bool nativeAudio=audioUri!=null&&audioUri.Scheme=="https"&&audioUri.IsDefaultPort&&audioUri.Fragment=="";
+      bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);
+      if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(mp4||adaptive||TryFrames(ep,target,agent,referer)))){
        int nativeLimit=adaptive&&live?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
-        var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+        var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted,audio:nativeAudio);
         engine=frames;
-        if(mp4||adaptive){
+        if(mp4||adaptive||mp3){
          if(adaptive){
           await frames.PrepareHls(target,agent,referer,test,live);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
-         else await frames.PrepareMp4(directMp4?new Mp4Stream(target,agent,referer):new Mp4Stream(target,false));
+         else await frames.PrepareStream(directMp4||mp3?new MediaRangeStream(target,agent,referer,mp3):new MediaRangeStream(target,false));
          if(closed||generation!=run)return;
         }
         if(rate!=0)Send("set","speed",rates[rate]);
@@ -614,7 +613,7 @@ partial class TV {
         if(closed||generation!=run)return;
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
         if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        if(!customHls&&!directMp4)DelayFrames(target);
+        if(!customHls&&!directMp4&&!nativeAudio)DelayFrames(target);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -622,8 +621,8 @@ partial class TV {
        }
        if(engine!=null){
         Get<TextBlock>("sourceName").Text+=" · Windows";
-        if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms 帧 "+((FramePlayer)engine).Frames);
-        if(!live)EnableComments(ep);
+        if(test)Log("Windows MediaPlayer 就绪 "+elapsed.ElapsedMilliseconds+"ms"+(audioOnly?" 音频":" 帧 "+((FramePlayer)engine).Frames));
+        if(!live&&!audioOnly)EnableComments(ep);
         return;
        }
       }
@@ -691,7 +690,7 @@ partial class TV {
     AssertEmbedded();
     if(Clips(ep.Site)&&!queue.SequenceEqual(tv.rows.Items.Cast<Entry>()))throw new Exception("短视频队列未遵循筛选");
     if(!Clips(ep.Site)&&(ep.Cid!=null||ep.EP!=null)&&queue.Length!=(ep.DirectParts==null?tv.list.Count:ep.DirectParts.Length))throw new Exception("B 站队列未包含全部分集");
-    if(Music(ep.Site)){
+    if(audioOnly){
      if(!Get<Grid>("musicPanel").IsVisible||Get<WindowsFormsHost>("surface").IsVisible)throw new Exception("音乐播放页未显示");
      Capture(win,"music-player.png");
     }
@@ -711,8 +710,8 @@ partial class TV {
      await Task.Delay(500);
      var frames=engine as FramePlayer;
      if(frames!=null){
-      if(!frames.ControlsReady||frames.Frames<2)throw new Exception("原生视频控制或画面未就绪");
-      Log("PASS Windows 原生画面、静音、音量和倍速 "+frames.Frames+" 帧");
+      if(!frames.ControlsReady||!audioOnly&&frames.Frames<2)throw new Exception("原生播放控制或画面未就绪");
+      Log(audioOnly?"PASS Windows 原生音频、静音、音量和倍速":"PASS Windows 原生画面、静音、音量和倍速 "+frames.Frames+" 帧");
      }
      if(systemVideo&&await preview.web.ExecuteScriptAsync("document.querySelector('video').playbackRate===1.5&&document.querySelector('video').volume===.25")!="true")
       throw new Exception("系统视频倍速或音量未同步");
@@ -737,7 +736,7 @@ partial class TV {
     var priorFrames=native==null?0:native.Frames;
     var before=pos;Send("set","pause",false);
     await WaitFor(()=>!paused&&pos>before+1.2,18000,"resume");
-    if(native!=null&&native.Frames<=priorFrames+1)throw new Exception("恢复后画面未更新");
+    if(native!=null&&!audioOnly&&native.Frames<=priorFrames+1)throw new Exception("恢复后画面未更新");
     Log("PASS pause, seek, fullscreen, resume "+pos);
    }
   }

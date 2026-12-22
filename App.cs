@@ -382,6 +382,9 @@ partial class TV {
   }
   return primary[0];
  }
+ static bool AudioUrl(string url){
+  return Media(url)&&Regex.IsMatch(new Uri(url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
+ }
  static Entry DirectLine(string text,bool live){
   var items=new List<Entry>();
   foreach(var line in Regex.Split(text,@"#|\r?\n")){
@@ -391,7 +394,7 @@ partial class TV {
    if(sep<1||sep>80)return null;
    string name=row.Substring(0,sep).Trim(),url=row.Substring(sep+1).Trim();
    if(name.Length==0||name.Contains("://")||name.Any(Char.IsControl)||Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]")||
-      url.Length>4096||url.Contains("|")||url.Contains("$$$")||!FeedMedia(url))return null;
+      url.Length>4096||url.Contains("|")||url.Contains("$$$")||!(FeedMedia(url)||!live&&AudioUrl(url)))return null;
    var uri=new Uri(url);
    if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.HostNameType!=UriHostNameType.Dns||!uri.Host.Contains(".")||
       Regex.IsMatch(uri.Host.TrimEnd('.'),@"\.(?:local|localhost|internal|lan)$",RegexOptions.IgnoreCase))return null;
@@ -516,12 +519,14 @@ partial class TV {
    var value=AddressEntry(input.Text,false);
    bool preview=value!=null&&value.ShareLink!=null;
    bool bili=value!=null&&value.BV!=null;
-   live.IsEnabled=!preview&&!bili;
+   bool audioList=value!=null&&value.DirectParts!=null&&value.DirectParts.Any(x=>(x.DirectRoutes??new[]{x}).Any(e=>AudioUrl(e.Url)));
+   if(audioList)live.IsChecked=false;
+   live.IsEnabled=!preview&&!bili&&!audioList;
    ok.Content=preview?"官网预览":"播放";
    hint.Text=preview?"将在原窗口打开 "+value.Title+" 分享页，预览权限由网盘决定。":
     bili?"B 站  ·  "+value.BV+"  ·  从 P"+value.Part+" 开始播放。":
     value!=null&&value.DirectParts!=null?DirectSummary(value):
-    "支持 TVBox 片单，格式为 集名$HTTPS视频地址，多集用 # 或换行，备用线路用 $$$ 分隔。";
+    "支持 TVBox 片单，格式为 标题$HTTPS音视频地址，多项用 # 或换行，备用线路用 $$$ 分隔。";
   };
   input.TextChanged+=(s,e)=>describe();describe();
   input.PreviewKeyDown+=(s,e)=>{

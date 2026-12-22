@@ -36,12 +36,13 @@ partial class TV {
    host.EndsWith(".bilivideo.cn",StringComparison.OrdinalIgnoreCase)||
    host.EndsWith(".yirujs.com",StringComparison.OrdinalIgnoreCase);
  }
- // Give Media Foundation seekable MP4 bytes without a loopback server or disk file.
- sealed class Mp4Stream:Stream {
-  const int Block=512*1024;
+ // Give Media Foundation seekable media bytes without a loopback server or disk file.
+ sealed class MediaRangeStream:Stream {
+  const int MaxBlock=512*1024;
+  readonly int block;
   static readonly HttpClient client=new HttpClient(new HttpClientHandler{
    AllowAutoRedirect=false,UseCookies=false,UseProxy=false
-  }){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=Block};
+  }){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=MaxBlock};
   readonly CancellationTokenSource stop=new CancellationTokenSource();
   readonly Dictionary<long,byte[]> cache=new Dictionary<long,byte[]>();
   readonly Queue<long> order=new Queue<long>();
@@ -51,10 +52,20 @@ partial class TV {
   public int HttpError{get;private set;}
   long size,position;
   public long Received;
-  public Mp4Stream(string address,bool pd):this(address,desktop,pd?PdRoot+"/":"https://www.bilibili.com/"){
+  public MediaRangeStream(string address,bool pd):this(address,desktop,pd?PdRoot+"/":"https://www.bilibili.com/"){
    if(pd)redirect=PdMedia;else redirect=BiliCdn;
   }
-  public Mp4Stream(string address,string ua,string origin){url=address;agent=ua;referer=origin;}
+  public readonly string ContentType;
+  public MediaRangeStream(string address,string ua,string origin,bool mp3=false){
+   url=address;agent=ua;referer=origin;ContentType=mp3?"audio/mpeg":"video/mp4";
+   block=mp3?256*1024:MaxBlock;
+  }
+  bool ValidStart(byte[] bytes){
+   if(bytes.Length<8)return false;
+   if(ContentType=="audio/mpeg")return (bytes[0]==255&&(bytes[1]&224)==224)||
+    System.Text.Encoding.ASCII.GetString(bytes,0,3)=="ID3";
+   return System.Text.Encoding.ASCII.GetString(bytes,4,4)=="ftyp";
+  }
   public async Task Prime(){
    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,CancellationToken.None)){
     limit.CancelAfter(5000);
@@ -68,7 +79,7 @@ partial class TV {
    using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
     if(referer!=null)req.Headers.Referrer=new Uri(referer);
     if(agent!=null)req.Headers.UserAgent.ParseAdd(agent);
-    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,start+Block-1);
+    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,start+block-1);
     using(var response=await client.SendAsync(req,cancel).ConfigureAwait(false)){
      int status=(int)response.StatusCode;
      if(status>=400)HttpError=status;
@@ -84,8 +95,8 @@ partial class TV {
         !r.Length.HasValue||r.Length.Value<=start||(size!=0&&r.Length!=size))throw new InvalidDataException();
      size=r.Length.Value;
      bytes=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-     if(bytes.Length!=Math.Min(Block,size-start)||r.To!=start+bytes.Length-1||
-        start==0&&(bytes.Length<8||System.Text.Encoding.ASCII.GetString(bytes,4,4)!="ftyp"))throw new InvalidDataException();
+     if(bytes.Length!=Math.Min(block,size-start)||r.To!=start+bytes.Length-1||
+        start==0&&!ValidStart(bytes))throw new InvalidDataException();
      Received+=bytes.Length;
      if(order.Count>=4)cache.Remove(order.Dequeue());
      order.Enqueue(start);cache.Add(start,bytes);
@@ -99,7 +110,7 @@ partial class TV {
     int done=0;
     while(position<size&&done<count){
      linked.Token.ThrowIfCancellationRequested();
-     int index=(int)(position%Block);
+     int index=(int)(position%block);
      var bytes=await Fetch(position-index,linked.Token).ConfigureAwait(false);
      int n=Math.Min(count-done,bytes.Length-index);
      Buffer.BlockCopy(bytes,index,buffer,offset+done,n);

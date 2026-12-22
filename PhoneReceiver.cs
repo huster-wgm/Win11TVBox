@@ -84,7 +84,7 @@ label{display:block;margin-top:1.4rem}input,textarea,button{width:100%;box-sizin
 button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{color:#b5c2d6;line-height:1.6}</style>
 <h2>发送到 WinTVBox</h2><p>只在可信局域网使用。链接以明文传输，请勿发送账号、密码或私密链接。</p>
 <form method=post action=/send autocomplete=off><label>电脑显示的 6 位接收码<input name=code required inputmode=numeric pattern='[0-9]{6}' maxlength=6></label>
-<label>直链、网盘分享、B 站视频或片单（集名$HTTPS视频地址，分集用 #，线路用 $$$ 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
+<label>直链、网盘分享、B 站视频或片单（标题$HTTPS音视频地址，多项用 #，线路用 $$$ 分隔）<textarea name=url rows=4 required maxlength=16384 placeholder='https://'></textarea></label><button>发送链接</button></form></html>";
   static void Reply(Stream stream,string status,string body){
    var data=Encoding.UTF8.GetBytes(body);
    var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nContent-Length: "+data.Length+"\r\n\r\n");
@@ -201,6 +201,50 @@ button{margin-top:1.6rem;background:#91cfff;color:#0e1e33;font-weight:600}p{colo
    return;
   }
   throw new IOException("未验证 B 站链接第二集");
+ }
+ async Task CheckAudioPush(){
+  const string root="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-";
+  const string text="SoundHelix Song 1$"+root+"1.mp3#SoundHelix Song 2$"+root+"2.mp3";
+  foreach(string ext in new[]{"MP3","m4a","wav","aac","flac","ogg","opus"}){
+   var row="音轨$https://example.org/demo."+ext+"?test=1";
+   if(AddressEntry(row,false)==null||AddressEntry(row,true)!=null)throw new IOException("音轨格式异常 "+ext);
+  }
+  if(AddressEntry("曲目$https://localhost/file.mp3",false)!=null||AddressEntry("曲目$https://example.org/file.mp3|ua=x",false)!=null)
+   throw new IOException("音频片单地址未过滤");
+  var lesson=(await GuidePage(new Source{Site=sources.First(x=>Lessons(x.Site)).Site})).First();
+  var entry=AddressEntry(await PushFixture(text+"#教学视频$"+await LessonVideo(lesson)),false);
+  if(entry==null||entry.DirectParts.Length!=3)throw new IOException("音频片单推送错误");
+  var deck=new Deck(this,entry,true);
+  try{await deck.Start(true);await deck.VerifyAudioQueue();}finally{deck.Close();}
+ }
+ partial class Deck {
+  public async Task VerifyAudioQueue(){
+   var prior=engine;
+   for(int index=0;index<2;index++){
+    if(index!=0)await Switch(index);
+    if(!audioOnly||current!=index||engine==null||!HasMpv&&!(engine is FramePlayer)||preview!=null||
+       index>0&&prior==engine||Get<Grid>("musicPanel").DataContext!=queue[index]||!Get<Grid>("musicPanel").IsVisible||
+       Get<TextBlock>("songTitle").Text!=queue[index].Title||episodes.SelectedItem!=queue[index])
+     throw new IOException("原生音频队列或界面异常");
+    double at=pos;
+    await WaitFor(()=>pos>at+.8&&length>0&&!paused,6000,"音频连续播放");
+    var native=engine as FramePlayer;
+    if(native!=null){
+     if(native.Received<=0||native.Received>=native.FileSize)throw new IOException("未验证音频分段读取");
+     Log("PASS MP3 按需读取 "+native.Received+" / "+native.FileSize+" 字节");
+    }
+    AssertEmbedded();
+   }
+   await Switch(2);
+   if(audioOnly||current!=2||Get<Grid>("musicPanel").IsVisible||width<=0||episodes.SelectedItem!=queue[2])
+    throw new IOException("切回视频后界面异常");
+   if(!HasMpv)AssertFrames();
+   await Switch(0);
+   if(!audioOnly||current!=0||!Get<Grid>("musicPanel").IsVisible||width!=0||episodes.SelectedItem!=queue[0]||
+      !HasMpv&&!(engine is FramePlayer)||pos<=0)throw new IOException("重新播放音频失败");
+   AssertEmbedded();
+   Log("PASS 手机回环推送音频片单、原生播放、切曲、切换视频并返回音频");
+  }
  }
  async Task CheckPlaylistPush(bool multi=false){
   const string first="01$https://example.org/1.mp4#02$https://example.org/2.mp4";

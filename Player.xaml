@@ -88,12 +88,26 @@
    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="36">
     <Grid Width="850" Height="340">
      <Grid.ColumnDefinitions><ColumnDefinition Width="340"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <Border Background="#243E53" CornerRadius="16">
-      <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe Fluent Icons" FontSize="94" Foreground="#89CFFF" Text="&#xE8D6;"/>
+     <Border CornerRadius="16">
+      <Border.Background>
+       <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#305A76" Offset="0"/><GradientStop Color="#19334D" Offset=".55"/><GradientStop Color="#352B54" Offset="1"/>
+       </LinearGradientBrush>
+      </Border.Background>
+      <Grid>
+       <Ellipse Width="276" Height="276" Fill="#101B2A" Stroke="#6388A2"/>
+       <Ellipse Width="246" Height="246" Stroke="#263C52" StrokeThickness="14"/>
+       <Ellipse Width="222" Height="222" Stroke="#39526C"/>
+       <Ellipse Width="204" Height="204" Stroke="#2A4059" StrokeThickness="6"/>
+       <Ellipse Width="180" Height="180" Stroke="#304961"/>
+       <Ellipse Width="138" Height="138" Fill="#84CEFF"/>
+       <Path HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="#132A40" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+        Data="M4 29 V41 M18 17 V53 M32 4 V66 M46 23 V47 M60 12 V58 M74 26 V44"/>
+      </Grid>
      </Border>
      <Border CornerRadius="16"><Border.Background><ImageBrush ImageSource="{Binding Image}" Stretch="UniformToFill"/></Border.Background></Border>
      <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="46,0,0,0">
-      <TextBlock Foreground="#8CCEFF" FontSize="16" FontWeight="SemiBold" Text="一听音乐网   /   在线试听"/>
+      <TextBlock Name="audioSource" Foreground="#8CCEFF" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <TextBlock Name="songTitle" FontSize="33" Foreground="#FFFFFF" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="142" Margin="0,18,0,0"/>
       <TextBlock Name="songArtist" FontSize="22" Foreground="#D5E4F3" TextTrimming="CharacterEllipsis" Margin="0,12,0,0"/>
       <TextBlock Name="songAlbum" FontSize="16" Foreground="#9DAFC4" TextTrimming="CharacterEllipsis" Margin="0,24,0,0"/>

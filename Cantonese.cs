@@ -196,7 +196,7 @@ partial class TV {
   async Task StartSystemVideo(Entry ep,string url,int run,string agent,string referer,Entry[] stations,int timeout,Task warm){
    if(!Media(url)&&!(testingDeck&&tv.headerFixture!=null&&url==tv.headerFixture))throw new IOException("系统视频地址无效");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
-   var player=preview=new SiteParser(tv,Get<Grid>("mediaHost"));
+   var player=preview=new SiteParser(tv,audioOnly?null:Get<Grid>("mediaHost"));
    await player.Start(SystemOrigin);
    if(closed||generation!=run)return;
    var core=player.web.CoreWebView2;
@@ -265,7 +265,7 @@ partial class TV {
     "+(anonymous?"video.crossOrigin='anonymous';":"")+@"
     video.src="+new JavaScriptSerializer().Serialize(url)+";void 0");
    if(closed||generation!=run)return;
-   Get<TextBlock>("sourceName").Text="系统视频 · "+Get<TextBlock>("sourceName").Text;
+   Get<TextBlock>("sourceName").Text=(audioOnly?"系统音频 · ":"系统视频 · ")+Get<TextBlock>("sourceName").Text;
    var ready=opened.Task;
    var monitor=ReadPreview(player,run,ep,true,stations==null&&!anonymous&&(NativeHls(ep)||(live||ep.Site!=null&&ep.Site.Api!=null)&&Hls(url)));
    var finished=await WaitForDecoder(ready,monitor,timeout,warm);

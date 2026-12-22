@@ -226,18 +226,18 @@ partial class TV {
    if(await Task.WhenAny(done.Task,Task.Delay(5000))!=done.Task)throw new TimeoutException();
    await done.Task;
   }
-  Mp4Stream mp4;
+  MediaRangeStream mediaBytes;
   Windows.Storage.Streams.IRandomAccessStream input;
-  public int HttpError{get{return mp4==null?0:mp4.HttpError;}}
-  public async Task PrepareMp4(Mp4Stream stream){
-   mp4=stream;
-   await mp4.Prime();
+  public int HttpError{get{return mediaBytes==null?0:mediaBytes.HttpError;}}
+  public async Task PrepareStream(MediaRangeStream stream){
+   mediaBytes=stream;
+   await mediaBytes.Prime();
    // Framework references the SDK's combined Windows.winmd, while we build against the OS metadata.
    if(!disposed)input=(Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
-    .GetMethod("AsRandomAccessStream",new[]{typeof(Stream)}).Invoke(null,new object[]{mp4});
+    .GetMethod("AsRandomAccessStream",new[]{typeof(Stream)}).Invoke(null,new object[]{mediaBytes});
   }
-  public long FileSize{get{return mp4==null?0:mp4.Length;}}
-  public long Received{get{return mp4==null?0:mp4.Received;}}
+  public long FileSize{get{return mediaBytes==null?0:mediaBytes.Length;}}
+  public long Received{get{return mediaBytes==null?0:mediaBytes.Received;}}
   VideoFrame gpu,cpu;
   WriteableBitmap bitmap;
   volatile bool disposed,ended;
@@ -254,8 +254,10 @@ partial class TV {
    lastMute=lastPause=null;
    host.Children.Add(image);
   }
-  public FramePlayer(Grid host,double volume,bool mute,bool attach=true){
+  readonly bool audio;
+  public FramePlayer(Grid host,double volume,bool mute,bool attach=true,bool audio=false){
    this.host=host;
+   this.audio=audio;
    try{
     player.IsVideoFrameServerEnabled=true;
     player.IsMuted=mute;player.Volume=volume/100;
@@ -263,7 +265,7 @@ partial class TV {
     player.VideoFrameAvailable+=OnFrame;
     player.MediaFailed+=OnFailure;
     player.MediaEnded+=OnEnd;
-    if(attach)Attach();
+    if(attach&&!audio)Attach();
    }catch{player.Dispose();throw;}
   }
   void OnFrame(NativePlayer sender,object e){
@@ -325,7 +327,7 @@ partial class TV {
    var action=(string)cmd[0];
    var session=player.PlaybackSession;
    if(action=="loadfile"){
-    source=adaptive!=null?MediaSource.CreateFromAdaptiveMediaSource(adaptive):input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,"video/mp4");
+    source=adaptive!=null?MediaSource.CreateFromAdaptiveMediaSource(adaptive):input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,mediaBytes.ContentType);
     player.Source=source;player.Play();started=true;return;
    }
    if(action=="seek"){
@@ -341,7 +343,7 @@ partial class TV {
     if(paused)player.Pause();else player.Play();
    }else if(key=="mute")player.IsMuted=toggle?!player.IsMuted:Convert.ToBoolean(cmd[2]);
    else if(key=="volume")player.Volume=Math.Max(0,Math.Min(1,Convert.ToDouble(cmd[2])/100));
-   else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(Frames>0)session.PlaybackRate=speed;}
+   else if(key=="speed"){speed=Convert.ToDouble(cmd[2]);if(Frames>0||audio&&duration>0)session.PlaybackRate=speed;}
   }
   public string ReadProperty(string name){return "";}
   public string Poll(out object value,double timeout=0){
@@ -351,7 +353,10 @@ partial class TV {
    if(ended)return "eof";
    var session=player.PlaybackSession;
    int w=(int)session.NaturalVideoWidth,h=(int)session.NaturalVideoHeight;
-   if(Frames==0)return null;
+   if(audio){
+    if(w>0||h>0)throw new InvalidDataException("音频地址返回了视频");
+    if(session.NaturalDuration.TotalSeconds<=0)return null;
+   }else if(Frames==0)return null;
    if(lastPause==null&&speed!=1)session.PlaybackRate=speed;
    if(lastPause!=paused){lastPause=paused;value=paused;return "pause";}
    if(lastMute!=player.IsMuted){lastMute=player.IsMuted;value=lastMute.Value;return "mute";}
@@ -374,7 +379,7 @@ partial class TV {
    player.MediaFailed-=OnFailure;
    player.MediaEnded-=OnEnd;
    if(opening!=null){opening.Cancel();opening=null;}
-   if(mp4!=null)mp4.Dispose();
+   if(mediaBytes!=null)mediaBytes.Dispose();
    player.Dispose();
    if(source!=null)source.Dispose();
    if(input!=null)input.Dispose();

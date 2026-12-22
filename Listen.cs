@@ -100,7 +100,7 @@ partial class TV {
    return Enumerable.Range(1,count).Select(n=>{
     int start=(n-1)/50*50+1;
     return new Entry{Site=film.Site,Series=film.Title,Title="第 "+n+" 集",Detail=film.Title,Label=start+"–"+Math.Min(count,start+49),
-     PlayId=Read(data,"id"),ListenNumber=n};
+     PlayId=Read(data,"id"),ListenNumber=n,ListenCredit=film.ListenCredit};
    }).ToList();
   }finally{view.Close();}
  }
