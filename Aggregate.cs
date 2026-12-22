@@ -494,16 +494,37 @@ partial class TV {
   public Entry[] Pool;
   // Owned by one playback attempt. Never store signed playlists on catalogue rows.
   readonly Dictionary<string,Tuple<DateTime,VodTrack>> playlists=new Dictionary<string,Tuple<DateTime,VodTrack>>();
-  public Task<byte[]> Probe(Entry ep,CancellationToken stop){return ReadManifest(ep,stop,this);}
-  public void Remember(string key,string url,Uri response,byte[] bytes){
-   if(response==null||response.AbsoluteUri!=new Uri(url).AbsoluteUri||!ExtraEndpoint(url))return;
+  public bool Trace;
+  public async Task<byte[]> Probe(Entry ep,CancellationToken stop){
+   if(!Trace)return await ReadManifest(ep,stop,this);
+   var timer=System.Diagnostics.Stopwatch.StartNew();
+   string result="失败";
+   try{
+    var data=await ReadManifest(ep,stop,this);
+    result=HlsManifest(data)?"有效":"无效";
+    return data;
+   }catch(Exception ex){result=ex.GetType().Name+" "+System.Text.RegularExpressions.Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;throw;}
+   finally{Log("预检 "+Origin(ep)+" "+ep.Label+" "+result+" "+timer.ElapsedMilliseconds+"ms");}
+  }
+  public async Task<byte[]> Verify(string key,string url,Uri response,byte[] bytes,Func<string,Task<byte[]>> fetchChild,CancellationToken stop){
+   if(response==null||response.AbsoluteUri!=new Uri(url).AbsoluteUri||!ExtraEndpoint(url))return bytes;
+   var child=SingleHlsVariant(url,bytes);
+   if(child==null)return bytes;
+   if(child!=url){
+    if(!ExtraEndpoint(child))return bytes;
+    if(Trace)Log("预检同站子清单 "+new Uri(child).IdnHost);
+    stop.ThrowIfCancellationRequested();
+    bytes=await fetchChild(child);
+    stop.ThrowIfCancellationRequested();
+    if(bytes==null||!HlsManifest(bytes))return new byte[0];
+   }
    bool complete=CompleteVodPlaylist(bytes);
-   var child=complete?url:SingleHlsVariant(url,bytes);
-   if(!complete&&(child==null||child==url||!ExtraEndpoint(child)))return;
+   if(!complete&&child==url)return bytes;
    lock(playlists){
     if(playlists.Count>=4)playlists.Remove(playlists.OrderBy(p=>p.Value.Item1).First().Key);
     playlists[key]=Tuple.Create(DateTime.UtcNow.AddSeconds(12),new VodTrack{Url=child,Playlist=complete?bytes:null});
    }
+   return bytes;
   }
   public VodTrack Take(string url,string agent,string referer){
    string key=HlsKey(url,agent,referer);
@@ -549,10 +570,12 @@ partial class TV {
    if(!req.Headers.UserAgent.TryParseAdd(headers.Agent??mobile))return new byte[0];
    if(headers.Referer!=null)req.Headers.Referrer=new Uri(headers.Referer);
    using(var response=await (native?http:feedProbe).SendAsync(req,stop)){
+    if(batch.Trace)Log("预检主清单 "+new Uri(path).IdnHost+" HTTP "+(int)response.StatusCode);
     if(!response.IsSuccessStatusCode)return new byte[0];
     var bytes=await response.Content.ReadAsByteArrayAsync();
     if(!stop.IsCancellationRequested&&(int)response.StatusCode==200)
-     batch.Remember(key,path,response.RequestMessage.RequestUri,bytes);
+     return await batch.Verify(key,path,response.RequestMessage.RequestUri,bytes,
+      child=>ReadVodPlaylist(child,headers.Referer,stop,headers.Agent??mobile),stop);
     return bytes;
    }
   }
@@ -571,18 +594,20 @@ partial class TV {
  // One budget across all catalogues, including multi-line results for a single title.
  static readonly SemaphoreSlim manifestSlots=new SemaphoreSlim(4,4);
  static async Task<Entry> FindManifest(Entry first,Entry[] pool,HashSet<string> seen,
-    Func<Entry,CancellationToken,Task<byte[]>> fetch,CancellationToken stop,Func<bool> cancel){
+    Func<Entry,CancellationToken,Task<byte[]>> fetch,CancellationToken stop,Func<bool> cancel,bool background=false){
   var candidates=pool.Where(x=>MatchEpisode(first,x)&&ProbeHls(x)).GroupBy(PlaybackKey)
    .Select(g=>g.First()).Take(16).ToArray();
   Entry selected=null;
   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
-   limit.CancelAfter(2400);
+   // Background checks can use the remaining four-second warm-up budget for a second GET.
+   // Foreground retries still return promptly when no route passes.
+   limit.CancelAfter(background?4000:2400);
    var jobs=candidates.Select(ep=>new Func<CancellationToken,Task<Entry>>(async batch=>{
     using(var request=CancellationTokenSource.CreateLinkedTokenSource(batch,limit.Token)){
      await manifestSlots.WaitAsync(request.Token);
      try{
       lock(seen)if(!seen.Add(PlaybackKey(ep)))return null;
-      if(candidates.Length>4)request.CancelAfter(1100);
+      if(candidates.Length>4)request.CancelAfter(background?1600:1100);
       var data=await fetch(ep,request.Token);
       return !request.IsCancellationRequested&&HlsManifest(data)?ep:null;
      }finally{manifestSlots.Release();}
@@ -649,7 +674,7 @@ partial class TV {
   var seen=new HashSet<string>(StringComparer.Ordinal);
   if(ProbeHls(first))seen.Add(PlaybackKey(first));
   Func<Entry[],CancellationToken,Task<WarmRoute>> check=async (pool,token)=>{
-   var pick=await FindManifest(first,pool,seen,fetch,token,()=>false);
+   var pick=await FindManifest(first,pool,seen,fetch,token,()=>false,true);
    return pick==null?null:new WarmRoute{Selected=pick,Pool=pool};
   };
   if(local.Any(x=>x!=first&&MatchEpisode(first,x)&&ProbeHls(x)))
@@ -1238,16 +1263,29 @@ partial class TV {
   var fixture=new WarmRoute();
   var bytes=System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\npart.ts\n#EXT-X-ENDLIST\n");
   var key=HlsKey(path,desktop,referrer);
-  fixture.Remember(key,path,direct,bytes);
+  Func<string,Task<byte[]>> unexpected=child=>{throw new Exception("意外请求子清单");};
+  await fixture.Verify(key,path,direct,bytes,unexpected,CancellationToken.None);
   if(fixture.Take(path,mobile,referrer)!=null||fixture.Take(path,desktop,null)!=null||
      fixture.Take(path+"2",desktop,referrer)!=null||fixture.Take(path,desktop,referrer).Playlist!=bytes||
      fixture.Take(path,desktop,referrer)!=null)throw new Exception("预检清单未按请求隔离或重复复用");
-  fixture.Remember(key,path,new Uri(direct,"redirect.m3u8"),bytes);
-  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:4,\npart.ts\n"));
-  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nhttps://other.example.org/v.m3u8\n"));
+  var master=System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nv.m3u8\n");
+  await fixture.Verify(key,path,new Uri(direct,"redirect.m3u8"),master,unexpected,CancellationToken.None);
+  await fixture.Verify(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXTINF:4,\npart.ts\n"),unexpected,CancellationToken.None);
+  await fixture.Verify(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nhttps://other.example.org/v.m3u8\n"),unexpected,CancellationToken.None);
   if(fixture.Take(path,desktop,referrer)!=null)throw new Exception("误用跳转、滚动或跨站预检清单");
-  fixture.Remember(key,path,direct,System.Text.Encoding.UTF8.GetBytes("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\nv.m3u8\n"));
-  if(fixture.Take(path,desktop,referrer).Url!="https://media.example.org/v.m3u8")throw new Exception("预检子清单定位错误");
+  var bad=await fixture.Verify(key,path,direct,master,child=>Task.FromResult(System.Text.Encoding.UTF8.GetBytes("<html>404</html>")),CancellationToken.None);
+  if(HlsManifest(bad)||fixture.Take(path,desktop,referrer)!=null)throw new Exception("子清单错误页被选中");
+  using(var cancel=new CancellationTokenSource()){
+   try{
+    await fixture.Verify(key,path,direct,master,child=>{cancel.Cancel();return Task.FromResult(bytes);},cancel.Token);
+    throw new Exception("取消后仍复用子清单");
+   }catch(OperationCanceledException){if(fixture.Take(path,desktop,referrer)!=null)throw new Exception("取消后仍缓存");}
+  }
+  var verified=await fixture.Verify(key,path,direct,master,child=>Task.FromResult(bytes),CancellationToken.None);
+  var accepted=fixture.Take(path,desktop,referrer);
+  if(verified!=bytes||accepted==null||accepted.Url!="https://media.example.org/v.m3u8"||accepted.Playlist!=bytes)
+   throw new Exception("预检子清单定位或复用错误");
+  Log("PASS 同站单画质子清单内容检查、错误页过滤、取消及完整清单复用");
   Log("PASS 预检清单一次性复用、查询参数和请求头隔离、滚动清单、跳转及跨站限制");
   var saved=list;var oldParent=parent;var oldVersions=versions;
   try{
@@ -1259,7 +1297,7 @@ partial class TV {
     Label="模拟慢线路",PlayId="https://example.org/slow.m3u8"};
    parent=null;versions=null;
    var pool=new[]{first}.Concat(rows).ToArray();
-   var standby=new WarmRoute();
+   var standby=new WarmRoute{Trace=true};
    var timer=System.Diagnostics.Stopwatch.StartNew();
    bool failedCheck=false;
    {

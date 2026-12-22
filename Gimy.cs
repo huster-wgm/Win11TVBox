@@ -91,7 +91,7 @@ partial class TV {
   if(paths.Length!=1||lines.Last()!=paths[0]||paths[0].Contains("{$"))return url;
   var origin=new Uri(url);Uri child;
   if(!Uri.TryCreate(origin,paths[0],out child)||child.Scheme!="https"||child.IdnHost!=origin.IdnHost||
-     !child.IsDefaultPort||child.Fragment!=""||!Hls(child.AbsoluteUri))return url;
+     !child.IsDefaultPort||child.UserInfo!=""||child.Fragment!=""||!Hls(child.AbsoluteUri))return url;
   return child.AbsoluteUri;
  }
  sealed class VodTrack {public string Url;public byte[] Playlist;}
@@ -128,9 +128,8 @@ partial class TV {
      if(resolved==null)return null;
      if(url!=resolved){
       if(test)Log("橘猫已定位同站单画质播放清单 "+host);
-      try{bytes=await ReadVodPlaylist(resolved,GimyRoot+"/",timer.Token);}
-      catch(System.Net.Http.HttpRequestException){bytes=null;}
-      catch(OperationCanceledException){if(stop.IsCancellationRequested)return null;bytes=null;}
+      bytes=await ReadVodPlaylist(resolved,GimyRoot+"/",timer.Token);
+      if(bytes==null||!HlsManifest(bytes))return null;
      }
      return new VodTrack{Url=resolved,Playlist=bytes!=null&&CompleteVodPlaylist(bytes)?bytes:null};
     }catch(IOException){return null;}
