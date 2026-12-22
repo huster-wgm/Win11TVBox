@@ -314,20 +314,21 @@ partial class TV {
    if(closed||changing)return;
    changing=true;
    try{
-    if(!recovering)recoveries=0;
+    if(!recovering){recoveries=0;lastGimy=null;}
     var switching=test?System.Diagnostics.Stopwatch.StartNew():null;
     var initial=queue[current];
     canSwitchSeries=SwitchableSeries(initial,pool);
     var standby=tv.autoSwitch&&(!test||verifySwitch)&&!recovering&&ProbeHls(initial)?new WarmRoute():null;
     var active=await tv.TryRoutes(initial,pool,async e=>{
      bool t4=e.PlayId!=null&&e.Site!=null&&e.Site.Format=="4"&&e.Site.Api!=null;
-     if(recovering&&e==initial&&e.Room==null&&!t4)throw new Exception("当前线路已中断");
+     var previousGimy=recovering&&e==initial&&Gimy(e.Site)?lastGimy:null;
+     if(recovering&&e==initial&&e.Room==null&&!t4&&previousGimy==null)throw new Exception("当前线路已中断");
      if(test)Log("尝试 "+Origin(e)+" "+e.Title+" "+e.Label);
      try{
-      if(Gimy(e.Site))await PlayGimy(e,()=>closed,test,async url=>{
-       try{await LoadTrack(e,url);}
+      if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async url=>{
+       try{await LoadTrack(e,url);lastGimy=GimyPath(url);}
        catch{generation++;Stop();throw;}
-      });
+      },previousGimy);
       else if(Pd(e.Site))await PlayPd(e);
       else if(t4)await PlayT4(e,recovering&&e==initial,restored,e==initial&&!recovering?(bool?)null:initial.FeedSound);
       else if(e.Room==null)await LoadTrack(e,null,null,e==initial?standby:null);

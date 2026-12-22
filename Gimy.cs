@@ -110,7 +110,8 @@ partial class TV {
   }
   return null;
  }
- static async Task PlayGimy(Entry ep,Func<bool> cancelled,bool test,Func<string,Task> open){
+ static string GimyPath(string url){return new Uri(url).GetLeftPart(UriPartial.Path);}
+ static async Task PlayGimy(Entry ep,Func<bool> cancelled,bool test,Func<string,Task> open,string previous=null){
   if(!Regex.IsMatch(ep.PlayId??"",@"\A/eps/[0-9]{5,12}-[a-z0-9-]{1,48}\.html\z"))throw new IOException("橘猫分集地址无效");
   using(var limit=new CancellationTokenSource(11000)){
    try{
@@ -127,7 +128,7 @@ partial class TV {
      running.Remove(ready);
      string url=await ready;
      if(cancelled())throw new OperationCanceledException();
-     if(url!=null&&tried.Add(url)){
+     if(url!=null&&GimyPath(url)!=previous&&tried.Add(GimyPath(url))){
       if(test)Log("橘猫站内线路 "+new Uri(url).Host);
       try{await open(url);return;}
       catch(OperationCanceledException){throw;}
@@ -141,7 +142,21 @@ partial class TV {
    }finally{limit.Cancel();}
   }
  }
- async Task CheckGimyRoute(){
+ partial class Deck{
+  string lastGimy;
+  public async Task VerifyGimyResume(){
+   var path=lastGimy;var episode=queue[current];double before=pos;
+   if(path==null||before<5||!CanRecover())throw new IOException("剧迷续播起点无效");
+   await Recover(true);
+   if(path==lastGimy||queue[current]!=episode)throw new IOException("未切换到剧迷同集备用线路 "+clock.Text);
+   await WaitFor(()=>Math.Abs(pos-before)<3,15000,"剧迷恢复进度");
+   double resumed=pos;
+   await WaitFor(()=>pos>resumed+.8&&pos<before+6,10000,"剧迷换线后继续播放");
+   AssertEmbedded();
+   Log("PASS 剧迷同集续播 "+new Uri(path).Host+" -> "+new Uri(lastGimy).Host+" "+Stamp(before)+" -> "+Stamp(pos));
+  }
+ }
+ async Task CheckGimyRoute(bool resume=false){
   var original=sources;var saved=list;var prior=sub;
   var oldParent=parent;var oldVersions=versions;
   try{
@@ -173,6 +188,7 @@ partial class TV {
     await deck.Start(true,true,true);
     if(deck.Actual!="橘猫")throw new IOException("未切换到橘猫");
     Log("PASS 光影中断 -> 橘猫，凡人修仙传 2025 第 2 集主窗口实播");
+    if(resume)await deck.VerifyGimyResume();
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
  }
