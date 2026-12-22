@@ -277,21 +277,22 @@ partial class TV {
     plan.Details.Add(name+"    /    聚剧 · SeedHub 公开频道可分类浏览、单独检索或加入网盘联搜，原插件未适配");
     continue;
    }
-   else if(type=="3"&&WoggApi(api)){
-    var endpoints=WoggRoots(site,wogg??CachedText(WoggSetting(address),5256000));
+   else if(type=="3"&&(WoggApi(api)||WobgApi(api))){
+    bool explicitOnly=WobgApi(api);
+    var endpoints=WoggRoots(site,explicitOnly?null:wogg??CachedText(WoggSetting(address),5256000));
     string endpoint=endpoints.FirstOrDefault(),label=key==""?name:key;
     if(endpoint==null){
-     bool web=NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&AllowsSearch(site);
+     bool web=!explicitOnly&&NeedsWoggAddress(site)&&key=="玩偶"&&ConfigName(address)=="饭太硬"&&AllowsSearch(site);
      plan.WoggWeb|=web;
      plan.Unsupported++;
-     plan.Details.Add(name+"    /    "+(web?"可手动搜索玩偶公开站点，原插件未适配":NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
+     plan.Details.Add(name+"    /    "+(explicitOnly?"Wobg 缺少可用的公开 HTTPS 站点":web?"可手动搜索玩偶公开站点，原插件未适配":NeedsWoggAddress(site)?"可填写玩偶 HTTPS 站点以启用资源搜索":"玩偶站点无效或需要登录、自定义搜索"));
      continue;
     }
     if(label!=""&&urls.Add(endpoint)&&used.Add(label)){
      var pan=new Catalog{Key=MacShareKey+FileKey(endpoint),Name=label,PanRoot=endpoint,Cloud=true,Wogg=true,Searchable=AllowsSearch(site),Changeable=false};
      if(endpoints.Length>1)pan.WoggMirrors=endpoints.Select(root=>new Catalog{Key=MacShareKey+FileKey(root),Name=label,PanRoot=root,Cloud=true,Wogg=true,Searchable=pan.Searchable,Changeable=false}).ToArray();
      plan.Resources.Add(pan);
-     reason="玩偶 · "+String.Join(" → ",endpoints.Select(x=>new Uri(x).Host))+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
+     reason=(explicitOnly?"Wobg":"玩偶")+" · "+String.Join(" → ",endpoints.Select(x=>new Uri(x).Host))+(pan.Searchable?" · 仅搜索分享链接":" · 已关闭搜索");
     }else reason="重复盘搜或名称无效";
    }
    else if(type=="3"&&ShareMirror(address,api,site)!=null){

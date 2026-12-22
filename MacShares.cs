@@ -27,6 +27,7 @@ partial class TV {
    var route=Regex.Match(path,@"\A(?<prefix>index\.php/)?vod(?:(?:/type/id/|type/|/show/id/)(?<type>[1-9]\d{0,5})|(?<detail>/detail/id/|detail/|play/)(?<id>[1-9]\d{0,11})(?:-1-1)?)\.html\z");
    if(!route.Success)continue;
    string title=RoomText(Regex.Match(attrs,@"(?:^|\s)title\s*=\s*[""']([^""']{1,140})[""']",RegexOptions.IgnoreCase).Groups[1].Value);
+   if(title=="")title=RoomText(Regex.Match(anchor.Groups["body"].Value,@"<img\b[^>]{0,900}?\salt\s*=\s*[""']([^""']{1,140})[""']",RegexOptions.IgnoreCase).Groups[1].Value);
    if(title=="")title=SixText(anchor.Groups["body"].Value);
    if(title==""||title.Length>140||title.Any(Char.IsControl))continue;
    string prefix=route.Groups["prefix"].Value,type=route.Groups["type"].Value;
@@ -88,6 +89,9 @@ partial class TV {
  static bool WoggApi(string api){
   return api.Equals("csp_WoGGGuard",StringComparison.OrdinalIgnoreCase)||api.Equals("csp_WoGG",StringComparison.OrdinalIgnoreCase);
  }
+ static bool WobgApi(string api){
+  return api.Equals("csp_Wobg",StringComparison.OrdinalIgnoreCase)||api.Equals("csp_WobgGuard",StringComparison.OrdinalIgnoreCase);
+ }
  static string WoggSetting(string address){return "wogg-"+FileKey(address)+".txt";}
  static string WoggAddress(string value){
   return PanEndpoint(new D{{"ext",new D{{"siteUrl",value}}}});
@@ -134,6 +138,11 @@ partial class TV {
   return ConfigName(address)=="饭太硬"?(kk?KkMirror:UcOrigin):null;
  }
  static List<Entry> ShareTitles(Catalog site,string html){
+  if(site.Wogg){
+   var cards=MacShelfRows(site,html,null,site.Name);
+   if(cards.Count==0&&!html.Contains("mac_total")&&!html.Contains("没有找到"))throw new IOException("未收到网盘搜索页");
+   return cards;
+  }
   var rows=new List<Entry>();
   var seen=new HashSet<string>();
   foreach(Match m in Regex.Matches(html,@"<h3>\s*<a\s+href=""/index\.php/vod/detail/id/([0-9]{1,12})\.html""[^>]*>([^<]{1,220})</a>\s*</h3>",RegexOptions.IgnoreCase)){
@@ -142,20 +151,7 @@ partial class TV {
    rows.Add(new Entry{Site=site,FilmId=id,Title=title,Label=site.Name,Detail="网盘分享   ·   查看资源"});
    if(rows.Count>=100)break;
   }
-  if(site.Wogg&&rows.Count==0){
-   foreach(Match m in Regex.Matches(html,@"<a\b[^>]{0,700}?\bhref\s*=\s*[""'](?<path>/(?:index\.php/)?vod(?:detail|play)/(?<id>[0-9]{1,12})(?:-1-1)?\.html)[""'](?<attrs>[^>]{0,700})>(?<body>[\s\S]{0,900}?)</a>",RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1))){
-    string id=m.Groups["id"].Value,path=m.Groups["path"].Value;
-    if(seen.Contains(id))continue;
-    string title=RoomText(Regex.Match(m.Value,@"\btitle=[""']([^""']{1,220})[""']",RegexOptions.IgnoreCase).Groups[1].Value);
-    if(title=="")title=SixText(m.Groups["body"].Value);
-    if(title==""||title.Length>220)continue;
-    seen.Add(id);
-    string detail=(path.StartsWith("/index.php/")?"index.php/":"")+"voddetail/"+id+".html";
-    rows.Add(new Entry{Site=site,FilmId=id,SharePath=detail,Title=title,Label=site.Name,Detail="网盘分享   ·   查看资源"});
-    if(rows.Count>=100)break;
-   }
-  }
-  if(rows.Count==0&&!html.Contains("mac_total")&&!(site.Wogg&&html.Contains("没有找到")))throw new IOException("未收到网盘搜索页");
+  if(rows.Count==0&&!html.Contains("mac_total"))throw new IOException("未收到网盘搜索页");
   return rows;
  }
  static async Task<byte[]> WoggFetch(Catalog site,string path,CancellationToken stop,bool tryClassic=false){
@@ -415,6 +411,18 @@ partial class TV {
   string html="<a href='/index.php/vodplay/17-1-1.html' title='甲&amp;乙'><img></a><a href='/voddetail/17.html'>重复</a><a href='https://example.org/voddetail/1.html'>异站</a>";
   var card=ShareTitles(site,html).Single();
   if(card.SharePath!="index.php/voddetail/17.html"||card.Title!="甲&乙")throw new IOException("玩偶详情解析错误");
+  var mixed=ShareTitles(site,html+@"<h3><a href=""/index.php/vod/detail/id/18.html"">丙</a></h3>"+
+   "<a class='poster' href='/vod/detail/id/19.html'><img alt='丁'></a><a data-href='/voddetail/20.html'>无效</a>");
+  if(String.Join(",",mixed.Select(x=>x.Title))!="甲&乙,丙,丁"||mixed[2].SharePath!="vod/detail/id/19.html")
+   throw new IOException("混合网盘片目识别错误");
+  row["api"]="csp_WobgGuard";row["ext"]=new D{{"Cloud-drive","ignored"}};
+  var missing=Scan(DefaultAddress,sites,KkMirror);
+  if(missing.Resources.Any()||missing.WoggWeb)throw new IOException("Wobg 误用了玩偶站点");
+  row["api"]="csp_Wobg";row["key"]="yydsys";
+  row["ext"]="./lib/token.json$$$"+KkMirror+"$$$proxy$$$1$$$./json/wogg.json$$$WNLG";
+  site=Scan("https://example.org/tv",sites,"").Resources.Single();
+  if(site.PanRoot!=KkMirror||!site.Wogg||site.Changeable||!site.Cloud)throw new IOException("Wobg 公开站点解析错误");
+  Log("PASS Wobg 公开地址识别、混合片目、站点隔离");
   if(ShareLinks(site,"<a href='https://pan.quark.cn/s/test'></a><div data-url='https://pan.quark.cn/s/test'></div><a href='https://pan.quark.cn.example.org/s/test'>").Count!=1)
    throw new IOException("玩偶链接过滤错误");
   Log("PASS 玩偶配置缺省、站点优先级、旧版声明、详情路径和分享链接过滤");
