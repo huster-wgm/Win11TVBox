@@ -5,7 +5,7 @@
   <Style TargetType="Slider">
    <Setter Property="Focusable" Value="False"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
-    <Grid Height="20" Background="Transparent">
+    <Grid MinHeight="20" Background="Transparent">
      <Border Height="4" CornerRadius="2" Background="#454D59"/>
      <Track Name="PART_Track">
       <Track.DecreaseRepeatButton><RepeatButton Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#7BC6FF" Height="4" CornerRadius="2"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>

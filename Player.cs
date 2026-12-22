@@ -15,17 +15,34 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
  static void BindTimeline(Slider slider,Action<bool> dragging,Action<double> commit){
-  slider.PreviewMouseLeftButtonDown+=(s,e)=>{
+  slider.PreviewMouseDown+=(s,e)=>{
+   if(e.ChangedButton!=MouseButton.Left)return;
    var track=slider.Template.FindName("PART_Track",slider) as Track;
-   if(track==null||track.Thumb.IsMouseOver)return;
+   var hit=e.OriginalSource as DependencyObject;
+   if(track==null||track.Thumb==null||hit==track.Thumb||hit!=null&&track.Thumb.IsAncestorOf(hit))return;
    e.Handled=true;
-   SetTimelinePoint(slider,track,e.GetPosition(track),commit);
+   var test=e as TimelineClick;
+   SetTimelinePoint(slider,track,test==null?e.GetPosition(track):test.Position,commit);
   };
   slider.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((s,e)=>dragging(true)),true);
   slider.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((s,e)=>{
    dragging(false);
    if(!e.Canceled&&slider.IsVisible)commit(slider.Value);
   }),true);
+ }
+ // Exercise the routed preview event without moving the desktop pointer.
+ sealed class TimelineClick:MouseButtonEventArgs {
+  public readonly Point Position;
+  public TimelineClick(Point position):base(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+   Position=position;RoutedEvent=Mouse.PreviewMouseDownEvent;
+  }
+ }
+ static void TestTimelineClick(Slider slider,Track track,Point point){
+  var hit=slider.InputHitTest(track.TranslatePoint(point,slider)) as UIElement;
+  if(hit==null)throw new Exception("进度条未命中");
+  var click=new TimelineClick(point);
+  hit.RaiseEvent(click);
+  if(!click.Handled)throw new Exception("进度条未处理左键单击");
  }
  static void SetTimelinePoint(Slider slider,Track track,Point point,Action<double> commit){
   if(track.ActualWidth<=track.Thumb.ActualWidth)return;

@@ -170,12 +170,23 @@ partial class TV {
    var track=(System.Windows.Controls.Primitives.Track)seek.Template.FindName("PART_Track",seek);
    double thumb=track.Thumb.ActualWidth;
    var point=new System.Windows.Point(thumb/2+(track.ActualWidth-thumb)*.25,track.ActualHeight/2);
-   if(seek.InputHitTest(track.TranslatePoint(point,seek))==null)throw new IOException("进度条未命中");
    double target=length*.25;
    int frames=native.Frames;
-   SetTimelinePoint(seek,track,point,SeekTo);
+   TestTimelineClick(seek,track,point);
    await WaitFor(()=>!paused&&pos>target+.5&&pos<target+10&&native.Frames>frames+2,22000,"playing click seek");
    Log("PASS 播放中单击进度条 25% 后继续出画 "+pos+" 秒");
+   Send("set","pause",true);
+   await WaitFor(()=>paused,4000,"pause for edge clicks");
+   foreach(var fraction in new[]{.65,.15}){
+    seek.UpdateLayout();
+    double x=thumb/2+(track.ActualWidth-thumb)*fraction;
+    double y=fraction>.5?1:seek.ActualHeight-1;
+    var edge=seek.TranslatePoint(new System.Windows.Point(seek.ActualWidth/2,y),track);
+    frames=native.Frames;
+    TestTimelineClick(seek,track,new System.Windows.Point(x,edge.Y));
+    await WaitFor(()=>paused&&!drag&&Math.Abs(pos-length*fraction)<3&&native.Frames>frames,22000,"paused edge click");
+    Log("PASS 暂停时单击进度条边缘 "+fraction*100+"% 后保持暂停 "+pos+" 秒");
+   }
   }
   public async Task VerifyResumeGuard(){
    var native=engine as FramePlayer;
