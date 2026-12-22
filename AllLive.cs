@@ -61,13 +61,20 @@ partial class TV {
   if(!RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",dyMobile,DyOrigin+"/10")||
      RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",desktop,DyOrigin+"/10")||
      RoomHls(sample,"https://edge.douyucdn2.cn/v.flv",dyMobile,DyOrigin+"/10"))throw new Exception("斗鱼线路类型或请求参数错误");
+  sample.Room=Huya;
+  const string hu="https://hs.flv.huya.com/a.flv?x=a%2Bb&y=7";
+  if(HuyaFlv(hu.Replace("https:","http:"))!=hu||!RoomFlv(sample,hu,desktop,HuyaOrigin+"/10")||
+     RoomFlv(sample,hu,desktop,HuyaOrigin+"/11")||RoomFlv(sample,hu,dyMobile,HuyaOrigin+"/10")||
+     HuyaFlv(hu.Replace(".com/",".com.invalid/"))!=null||HuyaFlv(hu.Replace(".com/",".com:8000/"))!=null||
+     HuyaFlv(hu.Replace(".flv?",".m3u8?"))!=null||FrameRetryKey(hu)==FrameRetryKey(hu.Replace("/a.","/b.")))
+   throw new Exception("虎牙直播地址、房间或冷却范围错误");
   const string first="https://a.bilivideo.com/live.m3u8",other="https://b.bilivideo.com/live.m3u8";
   var links=new List<string>{first+"?t=2",other};
   if(RoomOrder(links,first+"?t=1").First()!=other)throw new Exception("直播间未优先切换站点");
   var saved=list;var prior=liveQueue;
   try{
    ChangeTab(false);
-   var rooms=platform==BallLabel?await BallPage(0):platform==Douyu?await RoomPage(new Source{Room=Douyu},1):await BiliRooms(new Source(),1);
+   var rooms=platform==BallLabel?await BallPage(0):platform==Douyu||platform==Huya?await RoomPage(new Source{Room=platform},1):await BiliRooms(new Source(),1);
    list=rooms;liveQueue=rooms;
    Log("原生直播间候选 "+rooms.Count);
    foreach(var ep in rooms.Take(3)){

@@ -158,8 +158,15 @@ partial class TV {
   if(version==request)src.MoreRooms=more;
   return result;
  }
- static async Task<List<string>> HuyaStreams(Entry room){
-  var data=Field(Json(Encoding.UTF8.GetString(await Get("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+room.Id,desktop))),"data");
+ static string HuyaFlv(string url){
+  if(!Media(url)||!new Uri(url).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase))return null;
+  var uri=new Uri(url);
+  if(!uri.IsDefaultPort||uri.Fragment!=""||!uri.IdnHost.EndsWith(".flv.huya.com",StringComparison.OrdinalIgnoreCase))return null;
+  return uri.Scheme=="http"?"https"+url.Substring(4):url;
+ }
+ static async Task<List<string>> HuyaStreams(Entry room,System.Threading.CancellationToken stop=default(System.Threading.CancellationToken)){
+  if(!Regex.IsMatch(room.Id??"",@"\A[1-9][0-9]{0,14}\z"))throw new Exception("虎牙房间编号无效");
+  var data=Field(Json(Encoding.UTF8.GetString(await Get("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+room.Id,desktop,stop))),"data");
   if(Read(data,"liveStatus")!="ON"||!new[]{"False","0"}.Contains(Read(data,"isRoomPay","0")))
    throw new Exception("该房间已下播或需要付费");
   var stream=Field(data,"stream");

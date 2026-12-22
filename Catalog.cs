@@ -159,6 +159,7 @@ partial class TV {
     if(name=="热门短视频"){await CheckClips();continue;}
     if(name=="短视频跨页"){await CheckClipPage();continue;}
     if(name=="哔哩直播换线"){await CheckNativeRoom(BiliLive,true);continue;}
+    if(name=="虎牙原生"){await CheckNativeRoom(Huya);continue;}
     if(name=="哔哩直播原生"||name=="赛事原生"||name=="斗鱼原生"){await CheckNativeRoom(name=="赛事原生"?BallLabel:name=="斗鱼原生"?Douyu:BiliLive);continue;}
     if(name=="赛事开播"){await CheckBall(false,true);continue;}
     if(name=="组件异常"){await CheckRejectedPackage();continue;}

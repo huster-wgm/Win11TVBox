@@ -341,6 +341,10 @@ partial class TV {
   var origin=new Uri(referer);
   return origin.Scheme=="https"&&origin.IsDefaultPort&&origin.PathAndQuery=="/";
  }
+ static bool RoomFlv(Entry ep,string url,string agent,string referer){
+  return ep.Room==Huya&&ep.Label=="LIVE"&&System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[1-9][0-9]{0,14}\z")&&
+   agent==desktop&&referer==HuyaOrigin+"/"+ep.Id&&url!=null&&HuyaFlv(url)==url&&FramesReady(url);
+  }
  static bool RoomHls(Entry ep,string url,string agent,string referer){
   if(ep.Room==LiveGzLabel)return url==ep.Url&&referer==null&&ep.Id!=null&&LiveGzId(url)==ep.Id&&FramesReady(url);
   if((ep.Room!=BiliLive&&ep.Room!=BallLabel&&ep.Room!=Douyu)||agent!=(ep.Room==Douyu?dyMobile:desktop)||ep.Label!="LIVE"||
@@ -354,7 +358,7 @@ partial class TV {
  static string FrameRetryKey(string url){
   var uri=new Uri(url);
   // Match and commentary are encoded in the path. A renewed token is still the same feed.
-  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top")return uri.IdnHost+uri.AbsolutePath;
+  if(LiveGzId(url)!=null||uri.IdnHost=="hello.ooo0ooo.top"||HuyaFlv(url)!=null)return uri.IdnHost+uri.AbsolutePath;
   if(!Hls(url)&&(uri.AbsolutePath.EndsWith(".php",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(uri.AbsolutePath)==""))
    return FileKey(url);
   return uri.IdnHost;
@@ -374,6 +378,8 @@ partial class TV {
   readonly Grid host;
   readonly Image image=new Image{Stretch=Stretch.Uniform,IsHitTestVisible=false};
   readonly NativePlayer player=new NativePlayer();
+  LiveFlv flv;
+  public Task PrepareFlv(string url,string referer,bool test){flv=new LiveFlv(url,referer,test);return flv.Open();}
   MediaSource source;
   AdaptiveMediaSource adaptive;
   Windows.Web.Http.HttpClient hlsClient;
@@ -547,7 +553,7 @@ partial class TV {
    var action=(string)cmd[0];
    var session=player.PlaybackSession;
    if(action=="loadfile"){
-    source=adaptive!=null?MediaSource.CreateFromAdaptiveMediaSource(adaptive):input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,mediaBytes.ContentType);
+    source=flv!=null?MediaSource.CreateFromMediaStreamSource(flv.Source):adaptive!=null?MediaSource.CreateFromAdaptiveMediaSource(adaptive):input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,mediaBytes.ContentType);
     player.Source=source;player.Play();started=true;return;
    }
    if(action=="seek"){
@@ -636,6 +642,7 @@ partial class TV {
    player.MediaFailed-=OnFailure;
    player.MediaEnded-=OnEnd;
    if(opening!=null){opening.Cancel();opening=null;}
+   if(flv!=null)flv.Dispose();
    if(mediaBytes!=null)mediaBytes.Dispose();
    player.Dispose();
    if(source!=null)source.Dispose();
