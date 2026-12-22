@@ -313,6 +313,7 @@ partial class TV {
     var data=await load(request,p,batch.Token);
     batch.Token.ThrowIfCancellationRequested();
     if(version!=id||sub!=src||src.Section!=WoggSection)return;
+    PrepareShareTitles(data,src.Url);
     list=data;
     Find<Button>("next").IsEnabled=request.MoreShares;
     status.Text=list.Count==0?"玩偶未找到结果，可点「玩偶网页」查看原站":"玩偶 · 选择片名查看公开分享";

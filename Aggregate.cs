@@ -189,6 +189,7 @@ partial class TV {
    if(films==null)return;
    var seen=new HashSet<string>();
    var rows=films.Where(f=>seen.Add(f.RabbitVideo?f.Id:f.FilmId??f.LibPath??f.BV??f.Title)).ToList();
+   if(cloud)PrepareShareTitles(rows,src.Url);
    if(cached==null||!cached.Partial.ContainsKey(provider.Name)){
     List<Entry> prior;
     results.TryGetValue(provider.Name,out prior);

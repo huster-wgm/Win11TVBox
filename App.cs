@@ -70,6 +70,7 @@ public class Entry {
  internal bool WoggWeb;
  public Visibility PreviewVisibility{get{return TV.CanPreviewShare(ShareLink)?Visibility.Visible:Visibility.Collapsed;}}
  internal string SeedTitle;
+ internal string ShareTitle;
  public Visibility SeedFindVisibility{get{return SeedTitle==null?Visibility.Collapsed:Visibility.Visible;}}
  public string SeedFindTip{get{return "使用「"+SeedTitle+"」检索点播源，不打开网盘";}}
  internal string LocalFile,FolderPath;

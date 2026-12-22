@@ -34,6 +34,7 @@ partial class TV {
    var links=await ShareRows(entry);
    if(id!=playing||v!=version||!CloudResults)return;
    if(links.Count==0){status.Text="没有可识别的分享链接。";return;}
+   foreach(var link in links)link.ShareTitle=entry.SeedTitle;
    loading=false;versions=null;PickSearchResult(entry);parent=list;oldFilter=query.Text;list=links;query.Clear();Filter();Adjust();
    Find<TextBlock>("heading").Text=entry.Title;
    status.Text=links.Any(x=>CanPreviewShare(x.ShareLink))?"点击行复制链接，选择「官网预览」在主窗口查看分享页。":"点击复制资源链接。链接有效期和访问权限由资源提供方决定。";

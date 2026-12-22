@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -67,6 +68,21 @@ partial class TV {
   if(keyword!=null&&!Canon(term).Contains(Canon(keyword)))return keyword;
   return SafeShareTitle(term)?term:null;
  }
+ static string ResourceTitle(string title,string keyword){
+  if(!SafeShareTitle(keyword)||!SafeShareTitle(title)||Canon(keyword)=="")return null;
+  string name=Regex.Replace(title.Trim(),@"^(?:🗄\uFE0F?\s*)?(?:(?:动漫|国漫|电影|电视剧|剧集|综艺|纪录片)\s*[:：]\s*)?","");
+  // Cut only at recognizable release metadata. Keep sequels and numbered seasons.
+  name=Regex.Split(name,@"(?i)\s*(?:[（(](?:19|20)\d{2}[）)]|(?:\s+|【|\[)(?:[48]K|1080[pi]|2160p|720p|蓝光|更新(?:至)?\s*(?:EP)?\d+|更至?\d+集|全\d+集))")[0].Trim();
+  if(name.StartsWith("《")&&name.EndsWith("》"))name=name.Substring(1,name.Length-2).Trim();
+  if(!Regex.IsMatch(name,@"\A[\p{L}\p{N} ·:：!！?？'’\-，,（）()、]{1,60}\z")||
+     !Canon(name).Contains(Canon(keyword)))return null;
+  return SeedVodTitle(name,keyword);
+ }
+ static void PrepareShareTitles(IEnumerable<Entry> cards,string keyword){
+  foreach(var card in cards)
+   if(card.Site!=null&&card.Site.Cloud&&card.Site!=seedCatalog&&card.FilmId!=null&&card.ShareLink==null)
+    card.SeedTitle=ResourceTitle(card.Title,keyword);
+ }
  string ShareSearchTerm(Entry entry){
   if(entry==null||entry.ShareLink==null||sub==null&&!InSeedShelf&&!InMacShelf)return null;
   if(entry==previewEntry&&shareOrigin!=null)entry=originEntry;
@@ -84,7 +100,9 @@ partial class TV {
    return SeedVodTitle(card.Title,InSeedShelf?null:sub.Url);
   }
   var term=sub==null?null:(sub.Url??"").Trim();
-  return SafeShareTitle(term)?term:null;
+  if(!SafeShareTitle(term))return null;
+  if(entry.ShareTitle!=null&&Canon(entry.ShareTitle).Contains(Canon(term)))return entry.ShareTitle;
+  return term;
  }
  void ShareVodButton(StackPanel strip){
   var term=ShareSearchTerm(list.FirstOrDefault());
@@ -115,6 +133,55 @@ partial class TV {
    Prior=shelf!=null&&shelf.ShareStatus!=null?shelf.Prior:shelf};
   parent=null;versions=null;sub=new Source{Category="all",Name=term,Url=term};
   ShowList(1);
+ }
+ async Task CheckResourceTitle(){
+  if(ResourceTitle("🗄 仙逆 年番3（2026） 4K 更新至171集","仙")!="仙逆"||
+     ResourceTitle("电视剧：唐砖 (2018)【4K】","唐")!="唐砖"||
+     ResourceTitle("《庆余年 第二季》 1080P","庆")!="庆余年 第二季"||
+     ResourceTitle("唐人街探案2【4K】","唐")!="唐人街探案2"||
+     ResourceTitle("动漫：仙逆（2025）4K","动漫")!=null||
+     ResourceTitle("唐砖（2018）提取码 abcd","唐")!=null||
+     ResourceTitle("仙逆 https://pan.example.org/a","仙")!=null||
+     ResourceTitle("仙逆 pwd=1234","仙")!=null||ResourceTitle("仙逆","提取码1234")!=null)
+   throw new IOException("网盘片名清理或分享参数过滤错误");
+  Log("PASS 资源片名保留季号及续集编号，去除发行备注并隔离分享参数");
+  ChangeTab(true);await WaitShelf();
+  var shortQuery=sub=new Source{Category="all",Name="唐",Url="唐",Section=ZPanSection};
+  parent=null;page=1;
+  var site=ManualSite(ZPanSection);
+  await SearchManual(shortQuery,1,++version,(q,p,t)=>Task.FromResult(PanResults(site,"唐",
+   Json(@"{""results"":[{""title"":""唐砖（2018）【4K】"",""links"":[{""url"":""https://pan.baidu.com/s/demo?pwd=1234""}]}]}"))));
+  var selectedCard=list.Single();
+  await OpenShare(selectedCard,++playing,version);
+  var share=list.Single();
+  if(ShareSearchTerm(share)!="唐砖"||selectedCard.SeedTitle!="唐砖")throw new IOException("未使用分享对应的完整片名");
+  Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Content,"搜索同名影视"))
+   .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sub==shortQuery||sub.Url!="唐砖"||sharePage!=null)throw new IOException("分享参数混入影视检索");
+  Back();
+  if(sub!=shortQuery||rows.SelectedItem!=share||parent==null)throw new IOException("未返回短词搜索的分享行");
+  Back();
+  Log("PASS ZPan 本地样例从「唐」选中《唐砖》，只用完整片名检索，返回原分享行");
+  var original=sub=new Source{Category="all",Name="仙逆",Url="仙逆",Section="cloud"};
+  parent=null;ShowList(1);await WaitShelf();
+  for(int i=0;i<160&&original.Searching;i++)await Task.Delay(100);
+  var results=list;
+  var film=results.First(x=>x.Site.PanRoot==JPanRoot&&x.SeedTitle=="仙逆"&&x.Title!="仙逆");
+  rows.ScrollIntoView(film);rows.UpdateLayout();
+  var button=ShareButton(rows.ItemContainerGenerator.ContainerFromItem(film));
+  if(button==null||!Equals(button.Tag,"seedFind"))throw new IOException("缺少盘搜直达入口");
+  bool more=Find<Button>("next").IsEnabled;
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(sub==original||sub.Url!="仙逆"||sub.Section!=null||parent!=null||sharePage!=null||film.ShareRequest!=null)
+   throw new IOException("盘搜直达参数错误或预先访问分享");
+  await CheckSeedEpisode();
+  Back();
+  if(list!=results||sub!=original||rows.SelectedItem!=film||Find<Button>("next").IsEnabled!=more)
+   throw new IOException("未返回原盘搜行");
+  await OpenShare(film,++playing,version);
+  if(parent!=results||ShareSearchTerm(list.First())!="仙逆")throw new IOException("分享列表未沿用片名");
+  Back();
+  Log("PASS JPan 结果行直接检索点播，光影第 2 集主窗口实播，返回原行与分享列表");
  }
  async Task CheckShareVod(Entry entry,bool direct=false){
   var links=list;var results=parent;var original=sub;
@@ -219,7 +286,7 @@ partial class TV {
    if(button!=null&&Equals(button.Tag,"seedFind")){
     e.Handled=true;
     var card=button.DataContext as Entry;
-    if(card!=null&&(card.Site==seedCatalog||InMacShelf&&MacShare(card.Site))&&card.SeedTitle!=null&&CloudResults&&parent==null&&list.Contains(card)&&sharePage==null)
+    if(card!=null&&card.Site!=null&&card.Site.Cloud&&card.ShareLink==null&&SafeShareTitle(card.SeedTitle)&&CloudResults&&parent==null&&list.Contains(card)&&sharePage==null)
      SearchFromShare(card,card.SeedTitle);
     return;
    }

@@ -88,6 +88,7 @@ partial class TV {
      Find<TextBlock>("heading").Text=src.Caption+"   ·   JPan";
     }
     if(manualShare.PanRoot==ZPanRoot)request.MoreShares=HasNextPage(data,p);
+    PrepareShareTitles(data,src.Url);
     list=data;
     Find<Button>("next").IsEnabled=request.MoreShares;
     status.Text=switched?"ZPan 暂不可用，已切到 JPan（HTTPS）"+(list.Count==0?"，未找到更多结果":""):
