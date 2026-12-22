@@ -707,6 +707,7 @@ partial class TV {
    return false;
   }
   async Task PlayPlatform(Entry room,bool recovering,List<string> verified=null){
+#if SYSTEM_MEDIA
    if(!HasMpv&&room.Room==BiliLive){
     if(recovering&&PlatformFlv(BiliLive,lastRoomStream)!=null)DelayFrames(lastRoomStream);
     if(await NativeRoomFlv(room,recovering))return;
@@ -724,9 +725,12 @@ partial class TV {
      if(testingDeck)Log(room.Room+" 官网直播失败 "+ex.Message);
     }
    }
+#endif
    var links=verified??(room.Room==BallLabel?await BallStreams(room):room.Room==BiliLive?await BiliLiveStreams(room):room.Room==Huya?await HuyaStreams(room):await tv.WebRoomStreams(room,()=>closed,testingDeck));
    if(closed)throw new OperationCanceledException();
+#if SYSTEM_MEDIA
    if(embedded)links.RemoveAll(u=>new Uri(u).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase));
+#endif
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
    var ordered=room.Room==BallLabel||room.Room==BiliLive?RoomOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
@@ -789,6 +793,14 @@ partial class TV {
     throw;
    }
   }
+#if WITH_MPV
+  MediaEngine CreateEmbeddedPlayer(string agent,string referer,bool silent,bool audio){
+   var host=Get<WindowsFormsHost>("surface");
+   if(closed||panel.IsDisposed||host.Child!=panel||Window.GetWindow(host)!=tv.w||tv.activeDeck!=this)
+    throw new InvalidOperationException("主窗口播放区域未就绪");
+   return new MediaEngine(panel.Handle,agent,referer,(int)volume.Value,silent,audio);
+  }
+#endif
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] vodPlaylist=null,WarmRoute batch=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;
    var album=Listening(ep.Site)&&playingAlbum!=null&&playingAlbum==ep.PlayId&&playingChapter!=ep.ListenNumber?bookPlayer:null;
@@ -817,7 +829,9 @@ partial class TV {
    episodes.SelectedIndex=current;episodes.ScrollIntoView(ep);
    skip.IsEnabled=previous.IsEnabled=false;
    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+#if SYSTEM_MEDIA
    if(officialRoom){await StartRoomVideo(ep,run);return;}
+#endif
    if(Pd(ep.Site)||Wencai(ep.Site)||Gz(ep.Site)||IsMdd(ep.Site)||Wasu(ep.Site)){await StartPreview(ep,run);return;}
    if(Listening(ep.Site)||Music(ep.Site)){
     string name=Music(ep.Site)?"一听音乐网":"听友 FM";
@@ -861,18 +875,25 @@ partial class TV {
      agent=ep.Room==Douyu?dyMobile:desktop;
     }
    }
+#if SYSTEM_MEDIA
    bool verifiedGateway=false;
+#endif
    bool standardGateway=FeedGateway(ep);
    if(standardGateway||option!=null&&(option.HlsHint||HlsHint(ep.Label))&&HlsGatewayPath(url)){
     var gateway=await VodGateway(testingDeck&&gatewayFixture!=null?gatewayFixture:feedProbe,url,agent,referer);
     if(closed||generation!=run)return;
     if(url!=gateway.Item1){url=gateway.Item1;agent=referer=null;}
     vodPlaylist=gateway.Item2;
+#if SYSTEM_MEDIA
     verifiedGateway=true;
+#endif
     if(test)Log("点播入口定位 HLS "+new Uri(url).IdnHost);
    }
+   var playbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
+#if WITH_MPV
+   engine=CreateEmbeddedPlayer(playbackAgent,referer,test||muted,audioOnly);
+#else
    var target=url;
-   var fallbackAgent=agent??(ep.PlaylistSource==null?null:"Mozilla/5.0");
    var checkedTrack=batch!=null&&!HasMpv&&ProbeHls(ep)&&Hls(url)?batch.Take(url,agent,referer):null;
    if(checkedTrack!=null){
     target=checkedTrack.Url;vodPlaylist=checkedTrack.Playlist;
@@ -884,10 +905,6 @@ partial class TV {
     if(closed||generation!=run)return;
     if(test&&target!=null&&target!=url)Log("已定位 HLS 播放清单 "+new Uri(target).IdnHost);
    }
-#if WITH_MPV
-   if(HasMpv)engine=new MediaEngine(panel.Handle,fallbackAgent,referer,(int)volume.Value,test||muted,audioOnly);
-   else
-#endif
    if(ep.LocalFile==null||Webm(ep)){
     int remaining=15000;
     if(live&&stations!=null){
@@ -1037,7 +1054,7 @@ partial class TV {
        throw new System.IO.IOException(ep.Room+"线路未能原生出画");
       systemVideo=true;
       if(ep.LocalFile!=null)url="https://media.invalid/"+Guid.NewGuid().ToString("N")+".webm";
-      await StartSystemVideo(ep,url,run,fallbackAgent,referer,stations,remaining,warm);
+      await StartSystemVideo(ep,url,run,playbackAgent,referer,stations,remaining,warm);
       if(closed||generation!=run)return;
       if(!live&&!audioOnly)EnableComments(ep);
       if(test)Log("WebView2 系统视频就绪 "+elapsed.ElapsedMilliseconds+"ms");
@@ -1050,6 +1067,7 @@ partial class TV {
     streamError="Windows 未能播放此格式或地址，可尝试完整版";
     Get<TextBlock>("sourceName").Text+=" · Windows";
    }
+#endif
    var reading=ReadEvents(engine,run);
    if(rate!=0)Send("set","speed",rates[rate]);
    Send("loadfile",url,"replace");
@@ -1273,6 +1291,11 @@ partial class TV {
   }
   public void TestReturn(){Get<Button>("returnToLibrary").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
   void AssertEmbedded(){
+#if WITH_MPV
+   if(engine!=null&&(!(engine is MediaEngine)||systemVideo||!panel.IsHandleCreated||
+      Get<WindowsFormsHost>("surface").Child!=panel||Window.GetWindow(Get<WindowsFormsHost>("surface"))!=tv.w))
+    throw new Exception("libmpv 未绑定主窗口");
+#endif
    if(Window.GetWindow(view)!=tv.w||!view.IsVisible||library.IsVisible||tv.activeDeck!=this||
       Application.Current.Windows.Cast<Window>().Any(x=>x!=win&&x.IsVisible))
     throw new Exception("播放未嵌入主界面");

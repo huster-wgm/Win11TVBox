@@ -308,9 +308,8 @@ partial class TV {
    FramePlayer frames=null;
    try{
 #if WITH_MPV
-    if(HasMpv)trial=previewTrial=new MediaEngine(panel.Handle,desktop,PdRoot+"/",(int)volume.Value,true,false);
-    else
-#endif
+    trial=previewTrial=CreateEmbeddedPlayer(desktop,PdRoot+"/",true,false);
+#else
     {
      frames=new FramePlayer(Get<System.Windows.Controls.Grid>("mediaHost"),volume.Value,true,false);
      trial=previewTrial=frames;
@@ -318,6 +317,7 @@ partial class TV {
      else await frames.PrepareStream(new MediaRangeStream(url,true));
      if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
     }
+#endif
     if(rate!=0)trial.Send("set","speed",rates[rate]);
     trial.Send("loadfile",url,"replace");
     while(timer.ElapsedMilliseconds<(playlist==null?8500:14000)){

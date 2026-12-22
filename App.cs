@@ -782,6 +782,15 @@ partial class TV {
  }
  static void Log(string s){File.AppendAllText(Path.Combine(root,"check.log"),s+Environment.NewLine);}
  [STAThread]static void Main(string[] args){
+#if WITH_MPV
+  if(!HasMpv){
+   const string error="缺少 libmpv-2.dll，请将 WinTVBox.zip 完整解压到同一目录后再启动。";
+   Environment.ExitCode=2;
+   if(args.Contains("--test"))Log(error);
+   else if(!args.Any(x=>x.StartsWith("--probe-")))MessageBox.Show(error,"WinTVBox");
+   return;
+  }
+#endif
   if(args.Contains("--test"))Environment.ExitCode=1;
   if(args.Length==2&&args[0]=="--probe-media"){Environment.ExitCode=ProbeMedia(args[1]=="audio");return;}
   bool probeRoom=args.Length==2&&args[0]=="--probe-room";
