@@ -50,5 +50,20 @@ if ($Portable) {
     $archive = if ($SystemMedia) {"out/WinTVBox-SystemMedia.zip"} else {"out/WinTVBox-WithMpv.zip"}
     Compress-Archive -LiteralPath $paths -DestinationPath $archive -Force
     Write-Host "Archive: $archive"
+    if ($LiveGz) {
+        # Only package the pinned files, even when building into a used desktop directory.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $bundle = Join-Path $PSScriptRoot 'out/WinTVBox-SystemMedia-LiveGz.zip'
+        Copy-Item -LiteralPath $archive -Destination $bundle -Force
+        $zip = [System.IO.Compression.ZipFile]::Open($bundle, 'Update')
+        try {
+            foreach ($row in $manifest) {
+                $file = $row.Substring(65)
+                $source = Join-Path $PSScriptRoot "$dest/plugins/$file"
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $source, "plugins/$file") | Out-Null
+            }
+        } finally { $zip.Dispose() }
+        Write-Host "Archive: $bundle"
+    }
 }
 Write-Host "Built: $dest/WinTVBox.exe"

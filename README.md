@@ -2,9 +2,14 @@
 
 ### 吃瓜赛程（可选组件）
 
-桌面客户端和便携包使用同一份 WinTVBox.exe。打开饭太硬订阅后，如果程序旁有配套的 plugins 目录，可进入「直播 → 吃瓜」。不带组件时保留 88 看球和直播直链入口。便携包只含主程序和 WebView2 接口文件，不会自动下载插件。
+桌面客户端和两种系统播放便携包使用同一份 WinTVBox.exe。将所选压缩包完整解压至空目录，运行 WinTVBox.exe。两种版本都在主窗口播放，不会自动下载插件。
 
-本机开发时，运行 `.\dependencies.ps1 -Diagnostics` 准备固定版本的依赖，然后运行 `.\build.ps1 -LiveGz -Portable`，在 `out/system-media` 中部署可选组件并生成精简便携包。升级组件前请退出程序。使用 `-NoPlugins` 构建时，即使放入组件也不会加载。
+| 便携包 | 直播功能 |
+| --- | --- |
+| `out/WinTVBox-SystemMedia.zip` | 轻量版，含主程序和 WebView2 接口文件，保留 88 看球和直播直链入口 |
+| `out/WinTVBox-SystemMedia-LiveGz.zip` | 另含固定版本的 plugins 目录，打开饭太硬订阅后可进入「直播 → 吃瓜」 |
+
+本机开发时，运行 `.\dependencies.ps1 -Diagnostics` 准备固定版本的依赖，然后运行 `.\build.ps1 -LiveGz -Portable`，在 `out/system-media` 中部署可选组件并生成上述两种便携包。单用 `-Portable` 只更新轻量包。升级组件前请退出程序。使用 `-NoPlugins` 构建时，即使放入组件也不会加载。
 
 首次请求赛程或信号时，客户端在后台核对组件目录和程序内置的 SHA-256 清单。核对成功后文件保持只读打开，退出客户端时释放。仅在请求过程中使用组件内的 Node.js、MarcoMovie 适配器和固定的饭太硬插件数据，无需系统安装 Node.js、Android、WSL 或 mpv。订阅不能指定可执行文件或脚本。运行 `--test 兼容组件` 检查安装和重复使用，解压便携包至空文件夹后使用 `--test 精简组件` 验证无插件启动。
 
