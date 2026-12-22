@@ -389,16 +389,17 @@ partial class TV {
    }
    await PlayPlatform(room,recovering);
   }
-  public async Task CheckMatchSwitch(Entry match){
-   if(!testingDeck||!live||match.Room!=BallLabel||lastRoomStream==null)throw new Exception("未播放赛事");
+  public async Task CheckRoomSwitch(Entry match){
+   if(!testingDeck||!live||(match.Room!=BallLabel&&match.Room!=BiliLive)||lastRoomStream==null)throw new Exception("未播放直播间");
    var host=new Uri(lastRoomStream).Host;
    await Recover(true);
    if(current<0||queue[current]!=match||!DecoderActive||width<=0||new Uri(lastRoomStream).Host==host)
-    throw new Exception("未切换到同场的不同信号站点");
+    throw new Exception("未切换到同一直播间的不同信号站点");
    double start=pos;
    await WaitFor(()=>pos>start+4,13000,"换线后继续播放");
    AssertEmbedded();
-   Log("PASS 同场赛事模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
+   if(match.Room==BiliLive)AssertFrames();
+   Log("PASS "+match.Room+" 同一直播间模拟中断 "+match.Title+" "+host+" -> "+new Uri(lastRoomStream).Host+" "+width+"x"+height);
   }
   async Task PlayPlatform(Entry room,bool recovering){
    bool embedded=!HasMpv&&(room.Room==Huya||room.Room==YY);
@@ -419,7 +420,7 @@ partial class TV {
    if(embedded)links.RemoveAll(u=>new Uri(u).AbsolutePath.EndsWith(".flv",StringComparison.OrdinalIgnoreCase));
    if(links.Count==0)throw new Exception("该房间暂未返回可播放的直播流");
    Exception failure=null;
-   var ordered=room.Room==BallLabel?BallOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
+   var ordered=room.Room==BallLabel||room.Room==BiliLive?RoomOrder(links,recovering?lastRoomStream:null):links.OrderBy(url=>recovering&&url==lastRoomStream).ToList();
    int limit=tv.autoSwitch?4:1;
    var tried=new System.Collections.Generic.HashSet<string>();
    Func<string,Task<bool>> play=async link=>{
@@ -583,29 +584,36 @@ partial class TV {
      var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
       bool mp4=BiliMp4(ep,target,agent,referer);
-      if(!audioOnly&&stations==null&&target!=null&&(mp4||TryFrames(ep,target,agent,referer))){
+      bool roomHls=RoomHls(ep,target,agent,referer);
+      if(!audioOnly&&stations==null&&target!=null&&(mp4||roomHls||TryFrames(ep,target,agent,referer))){
+       int nativeLimit=roomHls?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
         var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
         engine=frames;
-        if(mp4){
-         await frames.PrepareMp4(target);
+        if(mp4||roomHls){
+         if(roomHls){
+          await frames.PrepareRoom(target,agent,referer,test);
+          if(test)Log("Windows 直播清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
+         }
+         else await frames.PrepareMp4(target);
          if(closed||generation!=run)return;
         }
         if(rate!=0)Send("set","speed",rates[rate]);
         Send("loadfile",target,"replace");
         var events=ReadEvents(engine,run);
         var start=opened.Task;
-        await WaitForDecoder(start,events,Math.Max(100,5500-(int)nativeTime.ElapsedMilliseconds),warm);
+        await WaitForDecoder(start,events,Math.Max(100,nativeLimit-(int)nativeTime.ElapsedMilliseconds),warm);
         if(closed||generation!=run)return;
         if(!start.IsCompleted)throw new TimeoutException();
         await start;
        }catch(Exception ex){
         if(closed||generation!=run)return;
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
+        if(test&&roomHls)Log("Windows 直播尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
         DelayFrames(target);
-        remaining-=Math.Min(5500,(int)nativeTime.ElapsedMilliseconds);
+        remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         streamError=null;pos=length=width=height=0;seek.Value=0;seek.Maximum=1;

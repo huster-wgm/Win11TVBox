@@ -83,7 +83,7 @@ partial class TV {
   }
   return links.Distinct().OrderBy(x=>Array.IndexOf(ballHosts,new Uri(x).Host)).ToList();
  }
- static List<string> BallOrder(List<string> links,string previous){
+ static List<string> RoomOrder(List<string> links,string previous){
   // A refreshed query can still point to the same failing feed. Prefer another host and path.
   var last=previous==null?null:new Uri(previous);
   var seen=new HashSet<string>();
@@ -188,8 +188,8 @@ partial class TV {
   var backup="https://pullal-ibo.njyg56.com/b.m3u8";
   var other="https://rrty-sound.hunbiad.cn/second.m3u8";
   var sampleLinks=new List<string>{first+"?refresh=1",other,backup};
-  if(!BallOrder(sampleLinks,first).SequenceEqual(new[]{backup,other,sampleLinks[0]})||
-     !BallOrder(sampleLinks,null).SequenceEqual(new[]{sampleLinks[0],backup,other}))
+  if(!RoomOrder(sampleLinks,first).SequenceEqual(new[]{backup,other,sampleLinks[0]})||
+     !RoomOrder(sampleLinks,null).SequenceEqual(new[]{sampleLinks[0],backup,other}))
    throw new Exception("相同路径刷新参数或同站备线排序异常");
   Log("PASS 赛事公开线路、域名限制与跨站优先顺序");
   ChangeTab(false);
@@ -205,7 +205,7 @@ partial class TV {
   if(testSwitch){
    var selected=list.FirstOrDefault(x=>x.ChannelGroup=="英超")??list.First();
    var deck=new Deck(this,selected,true);
-   try{await deck.Start(true);await deck.CheckMatchSwitch(selected);}
+   try{await deck.Start(true);await deck.CheckRoomSwitch(selected);}
    finally{deck.Close();}
    return;
   }

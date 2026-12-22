@@ -48,6 +48,42 @@ partial class TV {
   if(request==version)src.MoreRooms=child.MoreRooms;
   return result;
  }
+ async Task CheckNativeRoom(string platform,bool switchLine=false){
+  var sample=new Entry{Id="10",Room=BiliLive,Label="LIVE"};
+  const string page="https://live.bilibili.com/10";
+  if(!RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8",desktop,page)||
+     RoomHls(sample,"https://cdn.bilivideo.com.example.org/v.m3u8",desktop,page)||
+     RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8",desktop,page+"1")||
+     RoomHls(sample,"https://cdn.bilivideo.com/v.m3u8","other",page)||
+     RoomHls(sample,"https://"+ballHosts[0]+"/v.m3u8",desktop,page))
+   throw new Exception("直播间媒体域名或来源页校验错误");
+  sample.Room=Douyu;
+  if(!RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",dyMobile,DyOrigin+"/10")||
+     RoomHls(sample,"https://edge.douyucdn2.cn/v.m3u8",desktop,DyOrigin+"/10")||
+     RoomHls(sample,"https://edge.douyucdn2.cn/v.flv",dyMobile,DyOrigin+"/10"))throw new Exception("斗鱼线路类型或请求参数错误");
+  const string first="https://a.bilivideo.com/live.m3u8",other="https://b.bilivideo.com/live.m3u8";
+  var links=new List<string>{first+"?t=2",other};
+  if(RoomOrder(links,first+"?t=1").First()!=other)throw new Exception("直播间未优先切换站点");
+  var saved=list;var prior=liveQueue;
+  try{
+   ChangeTab(false);
+   var rooms=platform==BallLabel?await BallPage(0):platform==Douyu?await RoomPage(new Source{Room=Douyu},1):await BiliRooms(new Source(),1);
+   list=rooms;liveQueue=rooms;
+   Log("原生直播间候选 "+rooms.Count);
+   foreach(var ep in rooms.Take(3)){
+    var deck=new Deck(this,ep,true);
+    try{
+     await deck.Start(true);
+     deck.AssertFrames();
+     if(switchLine)await deck.CheckRoomSwitch(ep);
+     Log("PASS "+ep.Room+" Windows 直播间出画");
+     return;
+    }catch(Exception ex){Log("直播间检查失败 "+ex.Message);}
+    finally{deck.Close();}
+   }
+   throw new Exception("没有通过原生出画验证的直播间");
+  }finally{list=saved;liveQueue=prior;}
+ }
  async Task CheckAllLive(){
   ChangeTab(false);
   nav.SelectedItem=sources.Single(x=>x.Room==AllLive);

@@ -169,6 +169,9 @@ partial class TV {
   }
   return urls.Distinct().ToList();
  }
+ static bool DyMediaHost(string host){
+  return Regex.IsMatch(host,@"\.(douyucdn2?\.cn|douyu\.com|livehwc4\.com)$",RegexOptions.IgnoreCase);
+ }
  async Task<List<string>> WebRoomStreams(Entry room,Func<bool> cancelled,bool test){
   bool yy=room.Room==YY;
   string origin=yy?YyOrigin:DyOrigin;
@@ -187,7 +190,7 @@ partial class TV {
     if(yy){
      if(!u.Host.EndsWith(".yy.com",StringComparison.OrdinalIgnoreCase)||!u.Host.Contains("flv")||
         !String.Equals(new Uri(core.Source).AbsolutePath.Trim('/'),room.Id,StringComparison.Ordinal))return;
-    }else if(!Regex.IsMatch(u.Host,@"\.(douyucdn2?\.cn|douyu\.com|livehwc4\.com)$",RegexOptions.IgnoreCase))return;
+    }else if(!DyMediaHost(u.IdnHost))return;
     if(!(yy&&mime=="video/x-flv")&&!Regex.IsMatch(mime,@"^application/(vnd\.apple\.mpegurl|x-mpegurl)$",RegexOptions.IgnoreCase)&&
        !Regex.IsMatch(u.AbsolutePath,@"\.(m3u8|flv)$",RegexOptions.IgnoreCase))return;
     if(!urls.Contains(url))urls.Add(url);

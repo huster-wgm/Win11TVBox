@@ -11,6 +11,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.Media;
 using Windows.Media.Core;
+using Windows.Media.Streaming.Adaptive;
+using Windows.Web.Http.Filters;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.Imaging;
 using Windows.Foundation;
@@ -98,6 +100,15 @@ partial class TV {
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
   return FramesReady(url);
  }
+ static bool RoomHls(Entry ep,string url,string agent,string referer){
+  if((ep.Room!=BiliLive&&ep.Room!=BallLabel&&ep.Room!=Douyu)||agent!=(ep.Room==Douyu?dyMobile:desktop)||ep.Label!="LIVE"||
+     !System.Text.RegularExpressions.Regex.IsMatch(ep.Id??"",@"\A[0-9]{1,15}\z")||!Hls(url))return false;
+  var uri=new Uri(url);
+  if(uri.Scheme!="https"||!uri.IsDefaultPort||uri.Fragment!=""||!FramesReady(url))return false;
+  if(ep.Room==Douyu)return referer==DyOrigin+"/"+ep.Id&&DyMediaHost(uri.IdnHost);
+  return ep.Room==BiliLive?referer=="https://live.bilibili.com/"+ep.Id&&uri.IdnHost.EndsWith(".bilivideo.com",StringComparison.OrdinalIgnoreCase):
+   referer==BallRoot+"/live/"+ep.Id+"/play"&&ballHosts.Contains(uri.IdnHost);
+ }
  static bool FramesReady(string url){
   DateTime retry;
   return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;
@@ -114,6 +125,34 @@ partial class TV {
   readonly Image image=new Image{Stretch=Stretch.Uniform,IsHitTestVisible=false};
   readonly NativePlayer player=new NativePlayer();
   MediaSource source;
+  AdaptiveMediaSource adaptive;
+  Windows.Web.Http.HttpClient liveClient;
+  IAsyncOperation<AdaptiveMediaSourceCreationResult> opening;
+  public async Task PrepareRoom(string url,string agent,string referer,bool test){
+   player.RealTimePlayback=true;
+   var filter=new HttpBaseProtocolFilter{AllowAutoRedirect=false,UseProxy=false,CookieUsageBehavior=HttpCookieUsageBehavior.NoCookies};
+   liveClient=new Windows.Web.Http.HttpClient(filter);
+   liveClient.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
+   liveClient.DefaultRequestHeaders.Referer=new Uri(referer);
+   var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+   var op=opening=AdaptiveMediaSource.CreateFromUriAsync(new Uri(url),liveClient);
+   op.Completed=(operation,status)=>host.Dispatcher.BeginInvoke(new Action(()=>{
+    opening=null;
+    try{
+     if(disposed||status==AsyncStatus.Canceled){done.TrySetCanceled();return;}
+     var result=operation.GetResults();
+     if(result.Status!=AdaptiveMediaSourceCreationStatus.Success){
+      if(test)Log("Windows 直播清单 "+result.Status+" HTTP "+(result.HttpResponseMessage==null?0:(int)result.HttpResponseMessage.StatusCode));
+      throw new IOException("直播清单 "+result.Status);
+     }
+     adaptive=result.MediaSource;
+     done.TrySetResult(true);
+    }catch(Exception ex){done.TrySetException(ex);}
+    finally{operation.Close();}
+   }));
+   if(await Task.WhenAny(done.Task,Task.Delay(5000))!=done.Task)throw new TimeoutException();
+   await done.Task;
+  }
   Mp4Stream mp4;
   Windows.Storage.Streams.IRandomAccessStream input;
   public int HttpError{get{return mp4==null?0:mp4.HttpError;}}
@@ -213,7 +252,7 @@ partial class TV {
    var action=(string)cmd[0];
    var session=player.PlaybackSession;
    if(action=="loadfile"){
-    source=input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,"video/mp4");
+    source=adaptive!=null?MediaSource.CreateFromAdaptiveMediaSource(adaptive):input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,"video/mp4");
     player.Source=source;player.Play();started=true;return;
    }
    if(action=="seek"){
@@ -261,10 +300,13 @@ partial class TV {
    player.VideoFrameAvailable-=OnFrame;
    player.MediaFailed-=OnFailure;
    player.MediaEnded-=OnEnd;
+   if(opening!=null){opening.Cancel();opening=null;}
    if(mp4!=null)mp4.Dispose();
    player.Dispose();
    if(source!=null)source.Dispose();
    if(input!=null)input.Dispose();
+   if(adaptive!=null)adaptive.Dispose();
+   if(liveClient!=null)liveClient.Dispose();
    if(!copying)ReleaseFrames();
   }
  }
