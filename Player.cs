@@ -954,6 +954,12 @@ partial class TV {
    if(!drawer.IsVisible)ShowQueue();
    return true;
   }
+  public void VerifyRefreshedStation(Entry old){
+   if(current!=1||queue.Length!=3||!SameStation(old,queue[current])||old.Url==queue[current].Url||
+     episodes.SelectedItem!=queue[current]||!old.PlaylistSource.Channels.Contains(queue[current]))
+    throw new Exception("更新直播地址后丢失选中频道或队列位置");
+   AssertEmbedded();
+  }
   public void VerifyGroupedStation(Entry backup){
    if(queue.Length!=3||current!=1||queue[current]!=backup||episodes.SelectedItem!=backup||
       StationRoutes(backup).Length<2)throw new Exception("合并频道换源丢失线路或位置");

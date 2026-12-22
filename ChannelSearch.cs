@@ -132,9 +132,9 @@ partial class TV {
   stop.ThrowIfCancellationRequested();
   return await fetch(stop);
  }
- static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop){
+ static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop,bool refresh=false){
   stop.ThrowIfCancellationRequested();
-  if(src.InlineChannels||src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil)return src.Channels;
+  if(src.InlineChannels||!refresh&&src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil)return src.Channels;
   if(gate!=null)await gate.WaitAsync(stop);
   try{
    var data=await ChannelBytes(token=>Get(src.Url,src.UA??"Mozilla/5.0",token,src.Referer),stop);

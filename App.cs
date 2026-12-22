@@ -107,7 +107,7 @@ class Source {
  internal D[] FeedFilters;
  internal readonly Dictionary<string,string> FilterChoice=new Dictionary<string,string>();
  internal bool InlineChannels;
- internal DateTime ChannelsUntil;
+ internal DateTime ChannelsUntil,NextStationRefresh;
  internal List<Entry> Channels;
  internal D TopicData;
  internal bool RefreshTopic;

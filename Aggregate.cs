@@ -367,14 +367,54 @@ partial class TV {
   return first.PlaylistSource==candidate.PlaylistSource&&first.ChannelGroup==candidate.ChannelGroup&&
    Canon(first.Title)!=""&&Canon(first.Title)==Canon(candidate.Title);
  }
+ static Entry CachedStation(Entry first){
+  var src=first.PlaylistSource;
+  if(src==null||src.InlineChannels||src.Channels==null||src.ChannelsUntil<=DateTime.UtcNow||
+   first.Room!=null||!Media(first.Url)||String.IsNullOrEmpty(new Uri(first.Url).Query))return null;
+  string path=new Uri(first.Url).GetLeftPart(UriPartial.Path);
+  var matches=src.Channels.Where(e=>e.PlaylistSource==src&&first.ChannelGroup==e.ChannelGroup&&
+   first.UA==e.UA&&first.Referer==e.Referer&&SameStation(first,e)&&new Uri(e.Url).GetLeftPart(UriPartial.Path)==path)
+   .Take(2).ToArray();
+  return matches.Length==1&&matches[0].Url!=first.Url?matches[0]:null;
+ }
+ static List<Entry> UpdatedStation(Entry first,List<Entry> entries){
+  var path=new Uri(first.Url).GetLeftPart(UriPartial.Path);
+  return entries.Where(e=>e.PlaylistSource==first.PlaylistSource&&e.ChannelGroup==first.ChannelGroup&&
+   SameStation(first,e)&&PlaybackKey(e)!=PlaybackKey(first))
+   .OrderByDescending(e=>new Uri(e.Url).GetLeftPart(UriPartial.Path)==path).ToList();
+ }
+ static async Task<List<Entry>> RefreshStation(Entry first,CancellationToken stop){
+  var source=first.PlaylistSource;
+  var now=DateTime.UtcNow;
+  if(source.Channels!=null&&source.ChannelsUntil>now){
+   var cached=UpdatedStation(first,source.Channels);
+   if(source.NextStationRefresh>now||cached.Count>0&&!source.Channels.Any(e=>e.Url==first.Url&&e.UA==first.UA&&e.Referer==first.Referer))return cached;
+  }
+  if(source.NextStationRefresh>now)return new List<Entry>();
+  source.NextStationRefresh=now.AddSeconds(30);
+  using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   deadline.CancelAfter(6500);
+   try{
+    var fresh=await ReadChannels(source,null,deadline.Token,true);
+    return UpdatedStation(first,fresh);
+   }catch(OperationCanceledException){
+    if(stop.IsCancellationRequested)source.NextStationRefresh=DateTime.MinValue;
+    throw;
+   }
+  }
+ }
  async Task<Entry> AlternateStation(Entry first,Func<Entry[],Task<Entry>> choose,Func<bool> cancel){
-  if(first.PlaylistSource==null||StationId(first.Title)=="")return null;
-  var alternatives=ChannelFeeds(first.PlaylistSource).Where(s=>s!=first.PlaylistSource).ToArray();
-  if(alternatives.Length==0)return null;
-  status.Text="正在其他直播列表查找 "+first.Title;
-  var jobs=alternatives.Select(s=>new Func<CancellationToken,Task<List<Entry>>>(async stop=>{
-   return (await ReadChannels(s,null,stop)).Where(e=>SameStation(first,e)).ToList();
-  }));
+  var source=first.PlaylistSource;
+  if(source==null||first.Room!=null||String.IsNullOrWhiteSpace(first.Title))return null;
+  var jobs=new List<Func<CancellationToken,Task<List<Entry>>>>();
+  if(!source.InlineChannels&&Media(source.Url)&&Media(first.Url))
+   jobs.Add(stop=>RefreshStation(first,stop));
+  if(StationId(first.Title)!=""){
+   foreach(var other in ChannelFeeds(source).Where(s=>s!=source))
+    jobs.Add(async stop=>(await ReadChannels(other,null,stop)).Where(e=>SameStation(first,e)).ToList());
+  }
+  if(jobs.Count==0)return null;
+  status.Text="正在刷新直播列表，查找 "+first.Title;
   Entry selected=null;
   await ProbeRoutes(jobs,async channels=>{
    selected=await choose(channels.ToArray());
@@ -581,6 +621,8 @@ partial class TV {
    catch(Exception ex){last=ex;}
    return false;
   };
+  var preferred=allow&&first.Label=="LIVE"&&!first.DirectInput?CachedStation(first):null;
+  if(preferred!=null&&await attempt(preferred))return preferred;
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
   if(!allow||first.Room!=null)throw last;
@@ -661,6 +703,50 @@ partial class TV {
    if(winner!=null){changeQueue(winner.Pool);return winner.Selected;}
   }
   throw new Exception("已尝试 "+count+" 条匹配线路。"+last.Message);
+ }
+ async Task CheckStationRefresh(){
+  var src=sources.Single(s=>s.Name=="直播   Supprise");
+  var saved=list;var prior=liveQueue;bool enabled=autoSwitch;
+  try{
+   var actual=await Load(src,1);
+   var original=actual.First(x=>x.Title=="新闻频道"&&x.ChannelGroup.Contains("河南"));
+   var stale=original.CopyWebRow();stale.Url="https://example.invalid/expired.m3u8";
+   var other=original.CopyWebRow();other.ChannelGroup="其他地区";
+   var room=original.CopyWebRow();room.Room=Huya;
+   if(UpdatedStation(stale,new List<Entry>{stale,room,other,original}).Single()!=original)
+    throw new Exception("刷新混入同名其他分组或直播间");
+   src.Channels=new List<Entry>{stale};src.ChannelsUntil=DateTime.UtcNow.AddMinutes(2);
+   src.NextStationRefresh=DateTime.MinValue;
+   list=liveQueue=new List<Entry>{actual.First(x=>x.Title=="河南卫视"),stale,other};
+   autoSwitch=false;
+   var off=new Deck(this,stale,true);
+   try{
+    bool failed=false;
+    try{await off.Start(true,true,true);}catch(Exception){failed=true;}
+    if(!failed||src.NextStationRefresh!=DateTime.MinValue)throw new Exception("关闭换源时仍刷新");
+   }finally{off.Close();}
+   autoSwitch=true;
+   var deck=new Deck(this,stale,true);
+   try{
+    await deck.Start(true,true,true);
+    var fresh=src.Channels.First(x=>SameStation(stale,x));
+    if(fresh.Url==stale.Url||deck.Actual!=Origin(fresh))throw new Exception("未从原列表取回新地址");
+    deck.VerifyRefreshedStation(stale);
+    var updated=src.Channels;
+    var next=await RefreshStation(stale,CancellationToken.None);
+    if(updated!=src.Channels||!next.Contains(fresh))throw new Exception("没有复用最新列表");
+    var reopened=fresh.CopyWebRow();
+    reopened.Url=new Uri(fresh.Url).GetLeftPart(UriPartial.Path)+"?expired=1";
+    foreach(bool allow in new[]{true,false}){
+     var pick=await TryRoutes(reopened,list.ToArray(),e=>Task.FromResult(true),()=>false,allow,_=>{});
+     if(pick!=(allow?fresh:reopened))throw new Exception("重开频道时未遵循地址缓存或换源开关");
+    }
+    reopened.ChannelGroup="其他地区";
+    if(CachedStation(reopened)!=null)throw new Exception("缓存跨区域匹配");
+    Log("PASS 重开同频道优先使用唯一同路径新地址，关闭换源时保留原选择");
+    Log("PASS 河南新闻频道模拟地址失效，重读原列表、复用缓存、隔离同名地方台及关闭换源保护");
+   }finally{deck.Close();}
+  }finally{list=saved;liveQueue=prior;autoSwitch=enabled;}
  }
  async Task CheckStations(bool native=false){
   var from=sources.Single(s=>s.Name=="直播   Kimentanm");
