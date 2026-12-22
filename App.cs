@@ -326,7 +326,7 @@ partial class TV {
  bool bypassHome;
 
  async Task Refresh(bool force=false){
-  ClearGzSearch();
+  ClearGzSearch();ClearGzDetail();
   w.Title=ConfigName(configUrl)+"  ·  WinTVBox";Find<Button>("settings").IsEnabled=false;Find<Button>("scope").IsEnabled=false;
   ClearChannelSearch();ResetIndex();recent.Clear();bypassHome=force;
   ++version;if(subscriptionSearch!=null)subscriptionSearch.Cancel();
@@ -719,7 +719,7 @@ partial class TV {
   nav=Find<ListBox>("nav");rows=Find<ListBox>("rows");query=Find<TextBox>("query");status=Find<TextBlock>("status");
   rows.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>QueueIndexImages()));
   SetupLibrary();SetupSharePreview();SetupTopicPanel();
-  w.Closed+=(s,e)=>{ClearGzSearch();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
+  w.Closed+=(s,e)=>{ClearGzSearch();ClearGzDetail();if(subscriptionSearch!=null)subscriptionSearch.Cancel();if(activeDeck!=null)activeDeck.Close(true);};
   Find<Button>("openUrl").Click+=(s,e)=>OpenAddress("");
   w.PreviewKeyDown+=(s,e)=>{if(sharePage==null&&activeDeck==null&&e.Key==Key.O&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenAddress("");}};
   Find<Button>("settings").Click+=(s,e)=>Settings();

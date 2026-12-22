@@ -179,7 +179,7 @@ partial class TV {
     if(name=="片帝换源"){await CheckPdRoute();continue;}
     if(name=="片帝日历"||name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}
     if(name=="文采换源"){await CheckWcRoute();continue;}
-    if(name=="文采网页"){await CheckWencai();continue;}
+    if(name=="文采网页"||name=="文采原生"){await CheckWencai(name=="文采原生");continue;}
     if(name=="剧迷首季"){await CheckGimySeason();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
     if(name=="瓜子换源"){await CheckGzRoute();continue;}
@@ -196,7 +196,7 @@ partial class TV {
      if(list.Count==0)throw new System.IO.IOException("未返回搜索结果");
      continue;
     }
-    if(name=="瓜子网页"){await CheckGz();continue;}
+    if(name=="瓜子网页"||name=="瓜子详情复用"){await CheckGz(name=="瓜子详情复用");continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}

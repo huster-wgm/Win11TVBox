@@ -252,10 +252,10 @@ partial class TV {
   return u.Scheme=="https"&&u.IsDefaultPort&&u.Fragment==""&&Regex.IsMatch(u.IdnHost,@"\A(?:lf[0-9]{1,3}-csp-sign\.bytetos\.com|v6-hs\.ixigua\.com|p[0-9]{1,3}-heycan-sign\.byteimg\.com)\z");
  }
  partial class Deck {
-  IPlayerEngine pdTrial;
+  IPlayerEngine previewTrial;
   bool testPdFailure;
-  void CancelPdTrial(){
-   var prior=pdTrial;pdTrial=null;
+  void CancelPreviewTrial(){
+   var prior=previewTrial;previewTrial=null;
    if(prior!=null)prior.Dispose();
   }
   static async Task<string> PdCurrent(SiteParser page,Entry ep){
@@ -289,34 +289,41 @@ partial class TV {
     return;
    }
    if(testingDeck)Log("片帝尝试 "+new Uri(url).IdnHost);
-   var result=await TryPdNative(page,ep,url);
+   var result=await TryNativePreview(page,ep,url);
    if(testingDeck)Log("片帝原生 "+result);
   }
-  async Task<string> TryPdNative(SiteParser page,Entry ep,string url){
+  async Task<string> TryNativePreview(SiteParser page,Entry ep,string url,byte[] playlist=null){
    // Keep the browser playing until the muted decoder has a moving picture at the same position.
    var timer=Stopwatch.StartNew();
    int http=0,w=0,h=0;
    double duration=0,position=-1,first=-1;
    bool sought=false;
+   int cueFrames=0;
+   double syncRate=0;
    string failure=null;long failedAt=0;
    IPlayerEngine trial=null;
    FramePlayer frames=null;
    try{
 #if WITH_MPV
-    if(HasMpv)trial=pdTrial=new MediaEngine(panel.Handle,desktop,PdRoot+"/",(int)volume.Value,true,false);
+    if(HasMpv)trial=previewTrial=new MediaEngine(panel.Handle,desktop,PdRoot+"/",(int)volume.Value,true,false);
     else
 #endif
     {
      frames=new FramePlayer(Get<System.Windows.Controls.Grid>("mediaHost"),volume.Value,true,false);
-     trial=pdTrial=frames;
-     await frames.PrepareStream(new MediaRangeStream(url,true));
-     if(closed||preview!=page||page.closed||trial!=pdTrial||drag||paused)return "取消";
+     trial=previewTrial=frames;
+     if(playlist!=null)await frames.PrepareHls(url,desktop,WcRoot+"/",testingDeck,false,playlist,true);
+     else await frames.PrepareStream(new MediaRangeStream(url,true));
+     if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
     }
     if(rate!=0)trial.Send("set","speed",rates[rate]);
     trial.Send("loadfile",url,"replace");
-    while(timer.ElapsedMilliseconds<8500){
+    while(timer.ElapsedMilliseconds<(playlist==null?8500:14000)){
      await Task.Delay(40);
-     if(closed||preview!=page||page.closed||trial!=pdTrial||drag||paused)return "取消";
+     if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
+     if(playlist!=null&&!sought&&pos>2&&frames.CuePreview(pos+2.5,length)){
+      sought=true;first=-1;cueFrames=frames.Frames;
+      if(testingDeck)Log("文采定位 "+pos.ToString("0.00")+"s "+timer.ElapsedMilliseconds+"ms");
+     }
      for(int i=0;i<64;i++){
       object value;
       var name=trial.Poll(out value);
@@ -337,38 +344,45 @@ partial class TV {
       continue;
      }
      if(w<1||h<1||duration<=0||first<0||position-first<.25)continue;
+     if(playlist!=null&&frames.Frames<=cueFrames+2)continue;
      if(Math.Abs(duration-length)>2)return "时长不匹配";
      if(Math.Abs(position-pos)>.65){
+      if(playlist!=null&&sought&&Math.Abs(pos-position)<7){
+       double next=position<pos?2.0:.5;
+       if(syncRate!=next){trial.Send("set","speed",next);syncRate=next;}
+      }
       if(!sought&&pos+2<duration){
        trial.Send("seek",pos+.35,"absolute+exact");
        first=-1;sought=true;
       }
       continue;
      }
-     if(await PdCurrent(page,ep)!=url)return "官网已切换视频";
-     if(closed||preview!=page||page.closed||trial!=pdTrial||drag||paused)return "取消";
+     if(syncRate!=0){trial.Send("set","speed",rates[rate]);syncRate=0;}
+     if(playlist!=null?!await WcCurrent(page,ep):await PdCurrent(page,ep)!=url)return "官网已切换视频";
+     if(closed||preview!=page||page.closed||trial!=previewTrial||drag||paused)return "取消";
      if(Math.Abs(position-pos)>.9)continue;
      double offset=Math.Abs(position-pos);
      trial.Send("set","volume",volume.Value);
      page.web.CoreWebView2.IsMuted=true;
-     engine=trial;pdTrial=null;
+     engine=trial;previewTrial=null;
      int run=++generation;
      preview=null;previewCommands.Clear();page.Close();
      if(frames!=null)frames.Attach();
      Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=frames==null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
-     Get<System.Windows.Controls.TextBlock>("sourceName").Text=frames!=null?"片帝  ·  Windows":"片帝  ·  原生播放";
+     Get<System.Windows.Controls.TextBlock>("sourceName").Text=playlist!=null?"文采  ·  Windows":frames!=null?"片帝  ·  Windows":"片帝  ·  原生播放";
      width=w;height=h;length=duration;pos=position;
      Send("set","mute",testingDeck||muted);
      var monitor=ReadEvents(engine,run);
      EnableComments(ep);
      return "已出画 "+w+"x"+h+" 进度差 "+offset.ToString("0.00")+" 秒";
     }
+    if(testingDeck&&frames!=null)Log("原生试播 "+frames.PlaybackDiagnostic+" "+position+" / "+duration+" 官网 "+pos+" / "+length);
     return http==0?"未在时限内同步":"HTTP "+http;
    }catch(Exception ex){
     if(engine!=null&&engine==trial)throw;
     if(frames!=null&&frames.HttpError!=0)return "HTTP "+frames.HttpError;
     return ex.GetType().Name;
-   }finally{if(pdTrial==trial)CancelPdTrial();}
+   }finally{if(previewTrial==trial)CancelPreviewTrial();}
   }
   async Task VerifyPdFailure(SiteParser page,Entry ep){
    var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
@@ -377,7 +391,7 @@ partial class TV {
    int run=generation;
    try{
     var url="http://127.0.0.1:"+((System.Net.IPEndPoint)listener.LocalEndpoint).Port+"/test.mp4";
-    var probe=TryPdNative(page,ep,url);
+    var probe=TryNativePreview(page,ep,url);
     while(!probe.IsCompleted){
      if(!listener.Pending()){await Task.WhenAny(probe,Task.Delay(20));continue;}
      using(var client=await listener.AcceptTcpClientAsync())
@@ -389,7 +403,7 @@ partial class TV {
      }
     }
     string result=await probe;
-    if(result!="HTTP 403"||pdTrial!=null||engine!=null||page!=preview||page.closed||generation!=run)throw new IOException("官网保留失败 "+result);
+    if(result!="HTTP 403"||previewTrial!=null||engine!=null||page!=preview||page.closed||generation!=run)throw new IOException("官网保留失败 "+result);
     await WaitFor(()=>pos>before+.6,6000,"原网页继续播放");
     AssertEmbedded();Log("PASS 片帝原生模拟 403，同一网页继续播放且未重载");
    }finally{listener.Stop();}

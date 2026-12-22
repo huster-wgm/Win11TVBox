@@ -381,6 +381,12 @@ partial class TV {
   readonly NativePlayer player=new NativePlayer();
   LiveFlv flv;
   public bool UsingFlv{get{return flv!=null;}}
+  public bool CuePreview(double target,double length){
+   var session=player.PlaybackSession;
+   if(!session.CanSeek||Math.Abs(session.NaturalDuration.TotalSeconds-length)>2||target>=length-1)return false;
+   session.Position=TimeSpan.FromSeconds(target);
+   return true;
+  }
   public Task PrepareFlv(string url,string referer,bool test){flv=new LiveFlv(url,referer,test);return flv.Open();}
   MediaSource source;
   AdaptiveMediaSource adaptive;

@@ -275,7 +275,7 @@ partial class TV {
    await ready;
   }
   readonly List<object[]> previewCommands=new List<object[]>();
-  async Task StartPreview(Entry ep,int run){
+  async Task StartPreview(Entry ep,int run,bool allowReuse=true){
    bool wasu=Wasu(ep.Site),gz=Gz(ep.Site),wc=Wencai(ep.Site),pd=Pd(ep.Site);
    if(pd){
     if(ep.PlayId==null||ep.PlayId.Split('#').Length!=2||!PdPath(ep.PlayId.Split('#')[0])||!Regex.IsMatch(ep.PlayId,@"#[0-9]{1,4}\z"))throw new IOException("无效片帝分集");
@@ -288,23 +288,40 @@ partial class TV {
    }else if(!Regex.IsMatch(ep.PlayId,@"\A/video/[a-f0-9]{32}\.html\?num=[0-9]{1,5}\z"))throw new IOException("无效试看地址");
    var host=Get<Grid>("mediaHost");
    Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
-   var player=preview=new SiteParser(tv,host);
+   var reused=gz&&allowReuse?await tv.TakeGzDetail(ep,host,()=>closed||generation!=run):null;
+   if(closed||generation!=run){if(reused!=null)reused.Close();return;}
+   var player=preview=reused??new SiteParser(tv,host);
    var origin=pd?PdRoot:wc?WcRoot:gz?GzRoot:wasu?WasuRoot:MddRoot;
-   await player.Start(origin);
+   if(reused==null)await player.Start(origin);
+   else if(testingDeck)Log("瓜子复用详情页 "+ep.Title);
    if(closed||generation!=run)return;
+   string manifest=null;
+   Task<byte[]> playlist=null;
+   if(wc&&!HasMpv)player.web.CoreWebView2.WebResourceResponseReceived+=(s,e)=>{
+    if(closed||generation!=run||player.closed||e.Response.StatusCode!=200||!WcManifest(e.Request.Uri))return;
+    if(player.web.CoreWebView2.Source!=WcRoot+ep.PlayId)return;
+    if(manifest!=null&&manifest!=e.Request.Uri)CancelPreviewTrial();
+    manifest=e.Request.Uri;
+    playlist=WebPlaylist(e.Response);
+    if(testingDeck)Log("文采官网清单 "+new Uri(manifest).IdnHost);
+   };
    Get<TextBlock>("sourceName").Text=pd?"片帝  ·  官网播放":wc?"文采  ·  官网播放":gz?"瓜子  ·  官网播放":wasu?"花生  ·  华数 TV 官网":"粤迷  ·  官网试看";
    opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-   player.web.CoreWebView2.Navigate(origin+(pd?"/":ep.PlayId));
+   if(reused==null)player.web.CoreWebView2.Navigate(origin+(pd?"/":ep.PlayId));
    var ready=opened.Task;
    var monitor=ReadPreview(player,run,ep);
-   await Task.WhenAny(ready,monitor,Task.Delay(18000));
+   await Task.WhenAny(ready,monitor,Task.Delay(reused==null?18000:8000));
    if(closed||generation!=run)return;
+   if(reused!=null&&ready.Status!=TaskStatus.RanToCompletion){
+    Stop();await StartPreview(ep,++generation,false);return;
+   }
    if(!ready.IsCompleted&&pd&&testingDeck){
     var diag=player.web.ExecuteScriptAsync(@"(()=>{const v=document.querySelector('.art-video-player video');return [location.pathname.startsWith('/player/'),document.querySelector('[data-directory-episode].movie-button-primary')?.title,document.querySelector('[data-directory-episode]')?.title,v?.readyState,v?.currentTime,v?.paused,v?.error?.code]})()");
     if(await Task.WhenAny(diag,Task.Delay(1000))==diag)Log("片帝加载状态 "+await diag);
    }
    if(!ready.IsCompleted)throw new IOException(pd?"片帝官网未能播放所选分集":wc?"文采官网未能播放所选分集":gz?"瓜子官网未能播放所选分集":wasu?"华数官网未能播放所选分集":"埋堆堆未开放此集试看或加载超时");
    await ready;
+   if(reused!=null)tv.gzDetailPlays++;
    if(testingDeck){
     if(!player.web.IsVisible||Window.GetWindow(player.web)!=win||player.web.ActualWidth<240)throw new Exception("官网播放器未嵌入");
     if(pd&&ep.Title!="正片"){
@@ -317,6 +334,23 @@ partial class TV {
     if((wc||pd)&&await player.web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('.art-video-player video,.xgplayer video').getBoundingClientRect();return Math.abs(r.x)<2&&Math.abs(r.y)<2&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2})()")!="true")throw new IOException("官网画面未铺满 "+bounds);
     Log((pd?"片帝":wc?"文采":gz?"瓜子":wasu?"华数":"粤迷")+"可视区域 "+bounds);
    }
+   if(playlist!=null){
+    var task=playlist;
+    var url=manifest;
+    var bytes=await Task.WhenAny(task,Task.Delay(500))==task?await task:null;
+    if(closed||generation!=run||player.closed||manifest!=url||paused||drag)return;
+    if(testingDeck)Log("文采完整清单 "+(bytes==null?0:bytes.Length));
+    if(bytes!=null&&await WcCurrent(player,ep)){
+     if(closed||generation!=run||player.closed||manifest!=url)return;
+     var trial=TryNativePreview(player,ep,url,bytes);
+     if(testingDeck)Log("文采原生 "+await trial);
+     else ObservePreviewTrial(trial);
+    }
+   }
+  }
+  async void ObservePreviewTrial(Task<string> trial){
+   try{await trial;}
+   catch(Exception){if(!closed&&engine!=null&&preview==null)clock.Text="原生播放初始化失败";}
   }
   bool simulatePreviewStall;
   TaskCompletionSource<string> blockedPreview;
@@ -351,6 +385,7 @@ partial class TV {
       if(room&&location.pathname.replace(/\/$/,'')!==room)return location.href==='about:blank'?null:{moved:true};
       const v=room?[...document.querySelectorAll('video')].sort((a,b)=>b.videoWidth-a.videoWidth)[0]:document.querySelector(direct?'#direct video':pd?'.art-video-player video':gz||wc?'.xgplayer video':path?'#videoPlay video':'#mddMainVideo video');
       if(!v)return;
+      if(gz&&window.tvPrior&&v.currentSrc===window.tvPrior)return null;
       if(room&&v.paused&&v.currentSrc&&!v.dataset.requested){
        v.dataset.requested='1';v.muted=true;v.play().catch(()=>{});
       }

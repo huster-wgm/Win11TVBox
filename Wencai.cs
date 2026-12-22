@@ -11,10 +11,25 @@ using System.Threading.Tasks;
 partial class TV {
  const string WcRoot="https://www.hellorlgzf7sn.com";
  static bool Wencai(Catalog site){return site!=null&&site.Key=="jpys-web";}
+ static bool WcManifest(string url){
+  if(!Hls(url))return false;
+  var uri=new Uri(url);
+  return uri.Scheme=="https"&&uri.IsDefaultPort&&uri.Fragment==""&&Regex.IsMatch(uri.IdnHost,@"\Appvod[0-9]{1,4}\.zyxsuntech\.com\z");
+ }
+ static async Task<bool> WcCurrent(SiteParser page,Entry ep){
+  if(page.closed||page.web.CoreWebView2.Source!=WcRoot+ep.PlayId)return false;
+  try{
+   var check=page.web.ExecuteScriptAsync(@"(()=>{
+    const v=document.querySelector('.xgplayer video');
+    return !!v&&v.readyState>=1&&v.videoWidth>0&&v.duration>0&&!v.paused&&!v.mediaKeys&&!v.srcObject&&v.currentSrc.startsWith('blob:')&&!document.body.innerText.includes('试看');
+   })()");
+   return await Task.WhenAny(check,Task.Delay(900))==check&&await check=="true"&&!page.closed&&page.web.CoreWebView2.Source==WcRoot+ep.PlayId;
+  }catch(Exception){return false;}
+ }
  static readonly string[] wcTypes={"1","2","3","4","88"};
  static readonly string[] wcNames={"电影","电视剧","综艺","动漫","短剧"};
- static async Task<string> WcText(string path,CancellationToken stop){
-  return Encoding.UTF8.GetString(await Get(WcRoot+path,desktop,stop).ConfigureAwait(false));
+ static Task<string> WcText(string path,CancellationToken stop){
+  return FetchWebText(WcRoot+path,"文采",stop);
  }
  static string WcImage(string url){
   return Regex.IsMatch(url??"",@"\Ahttps://obs\.3688baihuo\.com/upload/(?:movie|vod)/[a-zA-Z0-9_./-]+\.(?:webp|jpg|jpeg|png)\z")?url:null;
@@ -143,7 +158,7 @@ partial class TV {
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
  }
- async Task CheckWencai(){
+ async Task CheckWencai(bool native=false){
   var source=sources.Single(x=>Wencai(x.Site));
   var timer=Stopwatch.StartNew();
   var src=new Source{Category="catalogSearch",Url="仙逆",Site=source.Site};
@@ -153,7 +168,11 @@ partial class TV {
   timer.Restart();list=await ReadFilm(film);
   Log("文采分集 "+timer.ElapsedMilliseconds+"ms "+list.Count+" 集");
   if(list.Count<100||EpisodeKey(list[1].Title)!=EpisodeKey("2"))throw new IOException("文采分集异常");
-  await Watch(list[1],true);
+  if(native){
+   var deck=new Deck(this,list[1],true);
+   try{await deck.Start(true);deck.AssertFrames();}
+   finally{deck.Close();}
+  }else await Watch(list[1],true);
   Log("PASS 文采官网检索、选集和主窗口第 2 集实播");
  }
 }

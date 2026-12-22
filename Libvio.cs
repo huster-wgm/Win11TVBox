@@ -24,7 +24,7 @@ partial class TV {
  bool OnLib{get{return nav.SelectedItem is Source&&((Source)nav.SelectedItem).Category=="lib";}}
  // Keep the parser in the main visual tree without a second top-level HWND.
  sealed class SiteParser {
-  readonly Panel host;
+  Panel host;
   readonly Window main;
   public readonly WebView2 web=new WebView2{Width=1120,Height=760,Focusable=false,IsHitTestVisible=false};
   public bool closed;
@@ -36,6 +36,13 @@ partial class TV {
    main.Closed+=OnClosed;
   }
   void OnClosed(object sender,EventArgs e){Close();}
+  public void ShowIn(Grid target){
+   if(closed||!(host is Canvas))throw new InvalidOperationException();
+   host.Children.Remove(web);
+   host=target;
+   web.Width=web.Height=Double.NaN;
+   host.Children.Add(web);
+  }
   public void Close(){
    if(closed)return;
    closed=true;main.Closed-=OnClosed;

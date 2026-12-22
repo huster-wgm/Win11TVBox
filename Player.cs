@@ -249,7 +249,7 @@ partial class TV {
      localLayer.Visibility=(bool)cmd[2]?Visibility.Visible:Visibility.Collapsed;DrawLocalComments();return;
     }
    }
-   if(preview!=null){CancelPdTrial();if(!preview.closed)previewCommands.Add(cmd);return;}
+   if(preview!=null){CancelPreviewTrial();if(!preview.closed)previewCommands.Add(cmd);return;}
    if(bookPlayer!=null){if(!bookPlayer.closed)audioCommands.Add(cmd);return;}
    if(engine==null)return;
    try{engine.Send(cmd);}
@@ -260,7 +260,7 @@ partial class TV {
   }
   void Stop(bool keepAlbum=false){
    watch.Reset();
-   CancelPdTrial();systemVideo=false;stationWinner=null;
+   CancelPreviewTrial();systemVideo=false;stationWinner=null;
    ClearComments();
    if(opened!=null)opened.TrySetCanceled();
    if(preview!=null){preview.Close();preview=null;previewCommands.Clear();Get<WindowsFormsHost>("surface").Visibility=Visibility.Visible;}
