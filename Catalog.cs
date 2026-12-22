@@ -172,6 +172,7 @@ partial class TV {
     if(name=="网页换源"||name=="插件换源"){await CheckPair(true);continue;}
     if(name=="双向换源"){await CheckPair();continue;}
     if(name=="弹幕导入"){await CheckImportedComments();continue;}
+    if(name=="哔哩原生"){await CheckComments(true);continue;}
     if(name=="弹幕"){await CheckComments();continue;}
     if(name=="专题筛选"){await CheckBiliOptions();continue;}
     if(name=="兔小贝"){await CheckRabbit();continue;}

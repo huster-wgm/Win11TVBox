@@ -23,7 +23,7 @@ partial class TV {
   bool testingDeck;
   Entry[] pool;public string Actual{get;private set;}
   Window win; TV tv; Entry[] queue; int current; bool closed,paused,drag,fullscreen,muted; int rate;
-  double pos,length; int width,height; int generation;
+  double pos,length; int width,height; int generation,trackGeneration;
   static readonly double[] rates={1,1.25,1.5,2,.75};
   Button play,skip,previous,mute,speed,full;
   ListBox episodes; Border drawer;
@@ -480,7 +480,7 @@ partial class TV {
    }
   }
   async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null){
-   bool test=testingDeck;int run=++generation;Stop();
+   bool test=testingDeck;int run=++generation;trackGeneration=run;Stop();
    audioOnly=Music(ep.Site)||Listening(ep.Site)||ep.DirectInput&&System.Text.RegularExpressions.Regex.IsMatch(new Uri(ep.Url).AbsolutePath,@"(?i)\.(mp3|m4a|flac|wav|aac|ogg|opus)$");
    var music=Get<Grid>("musicPanel");
    music.Visibility=Music(ep.Site)?Visibility.Visible:Visibility.Collapsed;
@@ -582,16 +582,22 @@ partial class TV {
     using(var stop=new System.Threading.CancellationTokenSource()){
      var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
-      if(!audioOnly&&stations==null&&target!=null&&TryFrames(ep,target,agent,referer)){
+      bool mp4=BiliMp4(ep,target,agent,referer);
+      if(!audioOnly&&stations==null&&target!=null&&(mp4||TryFrames(ep,target,agent,referer))){
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
-        engine=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+        var frames=new FramePlayer(Get<Grid>("mediaHost"),volume.Value,test||muted);
+        engine=frames;
+        if(mp4){
+         await frames.PrepareMp4(target);
+         if(closed||generation!=run)return;
+        }
         if(rate!=0)Send("set","speed",rates[rate]);
         Send("loadfile",target,"replace");
         var events=ReadEvents(engine,run);
         var start=opened.Task;
-        await WaitForDecoder(start,events,5500,warm);
+        await WaitForDecoder(start,events,Math.Max(100,5500-(int)nativeTime.ElapsedMilliseconds),warm);
         if(closed||generation!=run)return;
         if(!start.IsCompleted)throw new TimeoutException();
         await start;
@@ -778,7 +784,8 @@ partial class TV {
    await VerifySecondEpisode(before,"B 站");
   }
   async Task VerifySecondEpisode(int before,string kind){
-   if(current!=1||generation!=before+1||!DecoderActive||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
+   // A native-to-WebView fallback starts another decoder for the same track.
+   if(current!=1||trackGeneration!=before+1||!DecoderActive||episodes.SelectedItem!=queue[1]||width<=0)throw new Exception("第二集切换失败 "+clock.Text);
    double start=pos;
    await WaitFor(()=>pos>start+.8,8000,"第二集播放");
    AssertEmbedded();

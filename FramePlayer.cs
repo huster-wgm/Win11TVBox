@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Collections.Generic;
@@ -18,6 +19,9 @@ using NativePlayer=Windows.Media.Playback.MediaPlayer;
 partial class TV {
  async Task CheckNativeFrames(){
   var original=list;
+  if(BiliCdn("https://a.bilivideo.com.example.org/v.mp4")||BiliCdn("http://a.bilivideo.com/v.mp4")||
+     BiliCdn("https://a.bilivideo.com:4483/v.mp4")||!BiliCdn("https://a.edge.mountaintoys.cn:4483/v.mp4")||
+     BiliCdn("https://127.0.0.1/v.mp4")||!BiliCdn("https://zz12.yirujs.com/v.mp4"))throw new Exception("媒体地址范围错误");
   try{
    var site=sources.First(s=>s.Site!=null&&s.Site.Key=="光影").Site;
    var films=await NativePage(new Source{Site=site,Category="catalogSearch",Url="心诉"},1);
@@ -80,12 +84,21 @@ partial class TV {
    if(!(engine is FramePlayer)||preview!=null||!testingDeck)throw new Exception("未通过 Windows 原生接口出画");
    AssertEmbedded();
   }
+  public void AssertMp4(){
+   AssertFrames();
+   var player=(FramePlayer)engine;
+   if(player.Received<=512*1024||player.Received>=player.FileSize)throw new Exception("未验证按需读取");
+   Log("PASS Windows 原生 MP4 已读取 "+player.Received+" / "+player.FileSize+" 字节");
+  }
  }
  static readonly Dictionary<string,DateTime> frameRetry=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase);
  static bool TryFrames(Entry ep,string url,string agent,string referer){
   if(!String.IsNullOrEmpty(agent)||!String.IsNullOrEmpty(referer)||!Hls(url)||ep.Room!=null)return false;
   bool direct=(ep.PlaylistSource!=null||ep.DirectInput)&&ep.Url==url;
   if(!direct&&!(NativeHls(ep)||Replay(ep.Site)||ep.Site!=null&&ep.Site.Api!=null))return false;
+  return FramesReady(url);
+ }
+ static bool FramesReady(string url){
   DateTime retry;
   return !frameRetry.TryGetValue(new Uri(url).IdnHost,out retry)||retry<=DateTime.UtcNow;
  }
@@ -101,6 +114,17 @@ partial class TV {
   readonly Image image=new Image{Stretch=Stretch.Uniform,IsHitTestVisible=false};
   readonly NativePlayer player=new NativePlayer();
   MediaSource source;
+  Mp4Stream mp4;
+  Windows.Storage.Streams.IRandomAccessStream input;
+  public async Task PrepareMp4(string url){
+   mp4=new Mp4Stream(url);
+   await mp4.Prime();
+   // Framework references the SDK's combined Windows.winmd, while we build against the OS metadata.
+   if(!disposed)input=(Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
+    .GetMethod("AsRandomAccessStream",new[]{typeof(Stream)}).Invoke(null,new object[]{mp4});
+  }
+  public long FileSize{get{return mp4==null?0:mp4.Length;}}
+  public long Received{get{return mp4==null?0:mp4.Received;}}
   VideoFrame gpu,cpu;
   WriteableBitmap bitmap;
   volatile bool disposed,ended;
@@ -184,7 +208,7 @@ partial class TV {
    var action=(string)cmd[0];
    var session=player.PlaybackSession;
    if(action=="loadfile"){
-    source=MediaSource.CreateFromUri(new Uri((string)cmd[1]));
+    source=input==null?MediaSource.CreateFromUri(new Uri((string)cmd[1])):MediaSource.CreateFromStream(input,"video/mp4");
     player.Source=source;player.Play();started=true;return;
    }
    if(action=="seek"){
@@ -232,8 +256,10 @@ partial class TV {
    player.VideoFrameAvailable-=OnFrame;
    player.MediaFailed-=OnFailure;
    player.MediaEnded-=OnEnd;
+   if(mp4!=null)mp4.Dispose();
    player.Dispose();
    if(source!=null)source.Dispose();
+   if(input!=null)input.Dispose();
    if(!copying)ReleaseFrames();
   }
  }

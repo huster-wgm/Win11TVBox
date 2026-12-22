@@ -1,0 +1,106 @@
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+
+partial class TV {
+ static bool BiliMp4(Entry ep,string url,string agent,string referer){
+  return (ep.Cid!=null||ep.EP!=null)&&referer=="https://www.bilibili.com/"&&
+   (String.IsNullOrEmpty(agent)||agent==desktop)&&BiliCdn(url)&&FramesReady(url);
+ }
+ static bool BiliCdn(string url){
+  if(url==null||url.Length>2048||!Media(url))return false;
+  var uri=new Uri(url);
+  var host=uri.IdnHost;
+  if(uri.Scheme!="https"||uri.Fragment!="")return false;
+  if(host.EndsWith(".edge.mountaintoys.cn",StringComparison.OrdinalIgnoreCase))
+   return uri.IsDefaultPort||uri.Port==4483;
+  if(!uri.IsDefaultPort)return false;
+  return host.EndsWith(".bilivideo.com",StringComparison.OrdinalIgnoreCase)||
+   host.EndsWith(".bilivideo.cn",StringComparison.OrdinalIgnoreCase)||
+   host.EndsWith(".yirujs.com",StringComparison.OrdinalIgnoreCase);
+ }
+ // Give Media Foundation seekable MP4 bytes without a loopback server or disk file.
+ sealed class Mp4Stream:Stream {
+  const int Block=512*1024;
+  static readonly HttpClient client=new HttpClient(new HttpClientHandler{
+   AllowAutoRedirect=false,UseCookies=false,UseProxy=false
+  }){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=Block};
+  readonly CancellationTokenSource stop=new CancellationTokenSource();
+  readonly Dictionary<long,byte[]> cache=new Dictionary<long,byte[]>();
+  readonly Queue<long> order=new Queue<long>();
+  string url;
+  long size,position;
+  public long Received;
+  public Mp4Stream(string address){url=address;}
+  public async Task Prime(){
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,CancellationToken.None)){
+    limit.CancelAfter(5000);
+    await Fetch(0,limit.Token).ConfigureAwait(false);
+   }
+  }
+  async Task<byte[]> Fetch(long start,CancellationToken cancel){
+   byte[] bytes;
+   if(cache.TryGetValue(start,out bytes))return bytes;
+   for(int redirects=0;;redirects++)
+   using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
+    req.Headers.Referrer=new Uri("https://www.bilibili.com/");
+    req.Headers.UserAgent.ParseAdd(desktop);
+    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,start+Block-1);
+    using(var response=await client.SendAsync(req,cancel).ConfigureAwait(false)){
+     int status=(int)response.StatusCode;
+     if(start==0&&redirects<2&&(status==301||status==302||status==307||status==308)){
+      Uri next;
+      if(response.Headers.Location==null||!Uri.TryCreate(req.RequestUri,response.Headers.Location,out next)||
+         !BiliCdn(next.AbsoluteUri))throw new InvalidDataException();
+      url=next.AbsoluteUri;
+      continue;
+     }
+     var r=response.Content.Headers.ContentRange;
+     if(status!=206||r==null||r.Unit!="bytes"||r.From!=start||
+        !r.Length.HasValue||r.Length.Value<=start||(size!=0&&r.Length!=size))throw new InvalidDataException();
+     size=r.Length.Value;
+     bytes=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+     if(bytes.Length!=Math.Min(Block,size-start)||r.To!=start+bytes.Length-1||
+        start==0&&(bytes.Length<8||System.Text.Encoding.ASCII.GetString(bytes,4,4)!="ftyp"))throw new InvalidDataException();
+     Received+=bytes.Length;
+     if(order.Count>=4)cache.Remove(order.Dequeue());
+     order.Enqueue(start);cache.Add(start,bytes);
+     return bytes;
+    }
+   }
+  }
+  public override async Task<int> ReadAsync(byte[] buffer,int offset,int count,CancellationToken token){
+   if(buffer==null||offset<0||count<0||offset>buffer.Length-count)throw new ArgumentException();
+   using(var linked=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token)){
+    int done=0;
+    while(position<size&&done<count){
+     linked.Token.ThrowIfCancellationRequested();
+     int index=(int)(position%Block);
+     var bytes=await Fetch(position-index,linked.Token).ConfigureAwait(false);
+     int n=Math.Min(count-done,bytes.Length-index);
+     Buffer.BlockCopy(bytes,index,buffer,offset+done,n);
+     done+=n;position+=n;
+    }
+    return done;
+   }
+  }
+  public override int Read(byte[] b,int off,int n){return ReadAsync(b,off,n,CancellationToken.None).GetAwaiter().GetResult();}
+  public override long Seek(long offset,SeekOrigin origin){
+   if(origin!=SeekOrigin.Begin&&origin!=SeekOrigin.Current&&origin!=SeekOrigin.End)throw new ArgumentException();
+   Position=checked(offset+(origin==SeekOrigin.Begin?0:origin==SeekOrigin.Current?position:size));
+   return position;
+  }
+  public override long Position{get{return position;}set{if(value<0)throw new IOException();position=value;}}
+  public override long Length{get{return size;}}
+  public override bool CanRead{get{return true;}}
+  public override bool CanSeek{get{return true;}}
+  public override bool CanWrite{get{return false;}}
+  public override void SetLength(long v){throw new NotSupportedException();}
+  public override void Write(byte[] b,int o,int n){throw new NotSupportedException();}
+  public override void Flush(){}
+  protected override void Dispose(bool disposing){if(disposing)stop.Cancel();base.Dispose(disposing);}
+ }
+}

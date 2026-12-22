@@ -228,7 +228,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
    Log("PASS 主窗弹幕加载、取消、隐藏、重开、暂停、定位后有弹幕且正片继续");
   }
  }
- async Task CheckComments(){
+ async Task CheckComments(bool native=false){
   var raw=Encoding.UTF8.GetBytes(@"<i><d p=""0,1,25,16711680"">{\an5}测试</d><d p=""1,8,25,0"">ignored</d><d p=""1,5,25,0"">上方</d></i>");
   var sample=BiliComments(raw,CancellationToken.None);
   if(sample.Contains("ignored")||sample.Contains(@"\an5")||!sample.Contains("上方")||!sample.Contains("0000FF"))throw new IOException("弹幕过滤失败");
@@ -237,7 +237,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   try{
    list=await Episodes(new Entry{BV="BV1GJ411x7h7",Title="B 站弹幕测试"});
    var deck=new Deck(this,list.First(),true);
-   try{await deck.Start(true);await deck.VerifyComments();}finally{deck.Close();}
+   try{await deck.Start(true);if(native)deck.AssertMp4();await deck.VerifyComments();}finally{deck.Close();}
   }finally{list=saved;}
  }
 }
