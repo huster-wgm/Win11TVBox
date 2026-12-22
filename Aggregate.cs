@@ -255,6 +255,8 @@ partial class TV {
       var posts=await SeedPage(src,p,batch.Token);
       publish(provider,posts.Select(x=>x.CopyWebRow()).ToList());
      }
+     else if(incremental&&IsWebVod(provider.Site)&&provider.Site.Key=="dm84")
+      publish(provider,await DmSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else if(incremental&&Pd(provider.Site))
       publish(provider,await PdPage(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else if(incremental&&provider.Site!=null&&provider.Site.Key=="糯米"&&provider.Site.Api==null)

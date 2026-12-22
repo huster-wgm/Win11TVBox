@@ -50,6 +50,21 @@ partial class TV {
   }
   return entries;
  }
+ static string BtCardYear(string card,bool search){
+  // Poster URLs contain upload dates, and synopses often mention unrelated years.
+  string pattern=search?@"<div class=""absolute top-2 left-2 [^""]{1,240}"">\s*((?:19|20)\d{2})\s*</div>":
+   @"<span class=""text-gray-400"">\s*((?:19|20)\d{2})\s*</span>";
+  return Regex.Match(card,pattern).Groups[1].Value;
+ }
+ static string WebFilmYear(bool bt,string html,string title){
+  if(bt){
+   string keywords=WebAttr(Regex.Match(html,@"<meta name=""keywords""[^>]{1,2048}>").Value,"content");
+   string prefix=","+title+",";
+   return keywords.StartsWith(prefix,StringComparison.Ordinal)?
+    Regex.Match(keywords.Substring(prefix.Length),@"^((?:19|20)\d{2}),").Groups[1].Value:"";
+  }
+  return Regex.Match(html,@"<p class=""v_desc"">\s*<span class=""desc"">[^<]{0,128}</span>\s*<em class=""hr"">\|</em>\s*((?:19|20)\d{2})\s*<em").Groups[1].Value;
+ }
  static async Task<List<Entry>> WebPage(Source src,int page,CancellationToken stop=default(CancellationToken)){
   var site=src.Site;
   bool bt=site.Key=="bttwoo",home=src.Category=="catalog",search=src.Category=="catalogSearch";
@@ -71,6 +86,7 @@ partial class TV {
   if(cached!=null)return cached;
   var html=await WebText(bt,path,stop).ConfigureAwait(false);
   int lastPage=home||bt&&search?1:0;
+  if(bt&&!home&&!search)Int32.TryParse(Regex.Match(html,@"第\s*"+page+@"\s*页\s*/\s*共\s*(\d{1,6})\s*页").Groups[1].Value,out lastPage);
   if(!bt&&!home)Int32.TryParse(Regex.Match(html,@"href=""/(?:s-|show-)[^""]{1,1200}?-(\d{1,6})\.html"">\s*尾页").Groups[1].Value,out lastPage);
   var starts=Regex.Matches(html,bt?(search?"<div class=\"group relative\"":"data-vod-id=\"[a-zA-Z0-9_-]+\""):"<div class=\"item\"");
   var ids=new HashSet<string>();
@@ -85,7 +101,10 @@ partial class TV {
    string image=WebAttr(card,bt?"data-src":"data-bg");
    if(image.StartsWith("http://p.qpic.cn/"))image="https"+image.Substring(4);
    string detail=RoomText(Regex.Match(card,bt?"<span class=\"text-(?:right|text-muted)[^\"]*\">([^<]+)":"<span class=\"desc\">([^<]+)").Groups[1].Value);
-   rows.Add(new Entry{LastPage=lastPage,Site=site,Title=title.Trim(),FilmId=id,Label=site.Name,Detail=detail,Image=image.StartsWith("https://")&&Media(image)?image:null});
+   string year=bt?BtCardYear(card,search):"";
+   string kind=bt&&!home&&!search?(src.Url=="1"?"电影":src.Url=="2"?"剧集":null):null;
+   rows.Add(new Entry{LastPage=lastPage,Site=site,Title=title.Trim(),FilmId=id,Label=site.Name,WorkType=kind,Year=year,
+    Detail=(detail+"   "+year).Trim(),Image=image.StartsWith("https://")&&Media(image)?image:null});
   }
   if(!search&&page==1&&!rows.Any(x=>x.FilmId!=null))throw new IOException(site.Name+" 未返回片单");
   return SaveWeb(site,path,rows);
@@ -97,8 +116,14 @@ partial class TV {
   bool bt=film.Site.Key=="bttwoo";
   if(!WebPath(bt,film.FilmId,false))throw new IOException("无效节目地址");
   var cached=RecallWeb(film.Site,film.FilmId);
-  if(cached!=null)return cached;
+  if(cached!=null){
+   if(cached.Any(x=>!SameYear(film.Year,x.Year)))throw new IOException("分集年份与所选影片不一致");
+   return cached;
+  }
   string html=await WebText(bt,film.FilmId,stop).ConfigureAwait(false);
+  string year=WebFilmYear(bt,html,film.Title);
+  if(!SameYear(film.Year,year))throw new IOException("详情年份与所选影片不一致");
+  if(year=="")year=film.Year;
   var episodes=new List<Entry>();
   var seen=new HashSet<string>();
   string pattern=bt?"<a href=\"(/play/[a-zA-Z0-9_-]+)\"[^<]{1,650}?data-line=\"([0-9]+)\"[^<]{0,1500}>(?:(?!</a>)[\\s\\S]){0,1300}?<span x-show=\"!isEpisodeActive[^\"]*\">([^<]{1,140})</span>":
@@ -106,7 +131,7 @@ partial class TV {
   foreach(Match m in Regex.Matches(html,pattern)){
    string id=m.Groups[1].Value,line="线路"+m.Groups[2].Value,title=RoomText(m.Groups[3].Value);
    if(title==""||!seen.Add(id))continue;
-   episodes.Add(new Entry{Site=film.Site,Series=film.Title,Year=film.Year,Label=line,Title=title,
+   episodes.Add(new Entry{Site=film.Site,Series=film.Title,Year=year,Label=line,Title=title,
     Detail=film.Title+"   ·   "+line,PlayId=id});
   }
   if(episodes.Count==0)throw new IOException(film.Site.Name+" 未返回可播放的分集");
@@ -114,6 +139,30 @@ partial class TV {
   return SaveWeb(film.Site,film.FilmId,episodes.GroupBy(e=>e.Label).SelectMany(g=>g.OrderBy(e=>{
    int n;return Int32.TryParse(e.Title,out n)?n:Int32.MaxValue;
   })).ToList());
+ }
+ static async Task<List<Entry>> DmSearch(Source src,int page,CancellationToken stop,Action<List<Entry>> preview){
+  var rows=await WebPage(src,page,stop);
+  var hits=rows.Where(f=>Canon(f.Title)==Canon(src.Url)).Take(2).ToArray();
+  if(hits.Length!=1)return rows;
+  var film=hits[0];
+  // The search page has no year. Fetch only the unique exact title and
+  // reuse its episode list when the user opens the grouped card.
+  using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   limit.CancelAfter(3000);
+   try{
+    var loading=WebEpisodes(film,limit.Token);
+    if(!loading.IsCompleted)preview(rows);
+    var entries=await loading;
+    limit.Token.ThrowIfCancellationRequested();
+    string year=entries[0].Year;
+    if(!String.IsNullOrEmpty(year)){
+     film.Year=year;
+     film.Detail+="   "+year;
+    }
+   }catch(IOException){}catch(System.Net.Http.HttpRequestException){}catch(OperationCanceledException){}
+  }
+  stop.ThrowIfCancellationRequested();
+  return rows;
  }
  static async Task StartWebMedia(SiteParser parser){
   try{
@@ -251,17 +300,34 @@ partial class TV {
   Log("PASS 网页完整点播清单读取，排除滚动清单、网页、超限及带密钥标签的响应");
   var webSites=sources.Where(x=>IsWebVod(x.Site)).ToArray();
   if(webSites.Length!=2)throw new Exception("缺少网页片库");
+  if(BtCardYear("<img data-src=\"/uploads/2026/12/a.jpg\"><p>故事发生于1998年</p>",true)!=""||
+     WebFilmYear(true,"<meta name=\"keywords\" content=\",另一部,2023,,中国\">","仙逆")!="")
+   throw new IOException("误用上传日期或其他片名年份");
+  var editions=new List<Entry>();
   foreach(var src in webSites){
    var site=src.Site;
    Log("检查 "+site.Name+" 片单和分类");
    var home=await WebPage(src,1);
    var cat=await WebPage(new Source{Site=site,Category="catalogCategory",Url=site.Key=="bttwoo"?"3":"1"},2);
-   var data=await WebPage(new Source{Site=site,Category="catalogSearch",Url="仙逆"},1);
-   var episodes=await WebEpisodes(data.First(x=>x.Title=="仙逆"));
+   var search=new Source{Site=site,Category="catalogSearch",Url="仙逆"};
+   var data=site.Key=="dm84"?await DmSearch(search,1,CancellationToken.None,rows=>Log("巴士先显示 "+rows.Count+" 条")):await WebPage(search,1);
+   var hit=data.First(x=>x.Title=="仙逆");
+   var episodes=await WebEpisodes(hit);
+   if(hit.Year!="2023"||episodes.Any(x=>x.Year!=hit.Year))throw new IOException(site.Name+" 未匹配 2023 年版");
+   if(site.Key=="bttwoo"&&(!cat.Any(x=>!String.IsNullOrEmpty(x.Year))||cat[0].LastPage<2))throw new IOException("比特分类年份或页数缺失");
+   var wrong=hit.CopyWebRow();wrong.Year="2025";
+   bool rejected=false;
+   try{await WebEpisodes(wrong);}catch(IOException){rejected=true;}
+   if(!rejected)throw new IOException("错年复用了分集");
+   editions.Add(hit);
    if(!home.Any(x=>x.TypeId!=null)||cat.Count==0||episodes.Count<2||episodes.First().Title!="1")throw new Exception("片单检查失败");
    var mismatch=episodes.FirstOrDefault(x=>x.PlayId.EndsWith("-2-1.html")&&x.Title!="1");
    if(mismatch!=null&&MatchEpisode(episodes.First(),mismatch))throw new Exception("错误匹配集号");
    Log("PASS "+site.Name+" 推荐 "+home.Count(x=>x.FilmId!=null)+" 分类第二页 "+cat.Count+" 搜索 "+data.Count+" 分集 "+episodes.Count);
   }
+  editions.Add(new Entry{Title="仙逆",Year="2025",FilmId="other",Site=new Catalog{Name="同名"}});
+  var cards=GroupFilms(editions,"仙逆");
+  if(cards.Count!=2||cards.Single(x=>x.Year=="2023").Versions.Length!=2)throw new IOException("网页片库错年合并");
+  Log("PASS 比特和巴士动漫合并 2023 年版，隔离同名 2025 年版与错年分集缓存");
  }
 }
