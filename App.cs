@@ -21,6 +21,7 @@ public class Entry {
  public string Title{get;set;} public string Detail{get;set;} public string Label{get;set;} public string Image{get;set;}
  internal Source PlaylistSource;
  internal string ChannelSource,ChannelInfo,CategoryParent;
+ public string LineDetail{get{return ChannelInfo??Detail;}}
  internal D[] FeedFilters;
  internal Entry IndexMatch;
  internal Entry[] IndexOptions;
@@ -281,7 +282,14 @@ partial class TV {
   if(src.Category=="lib"&&src.Url=="0"&&p>1)return new List<Entry>();
   if(src.Category=="lib"||src.Category=="libquery")return await LibPage(LibAddress(src,p));
   if(src.Category=="pg"||src.Category=="bv"||src.Category=="search")return await Catalog(src,p);
-  if(src.Category==null)return await ReadChannels(src,null,System.Threading.CancellationToken.None,true);
+  if(src.Category==null){
+   using(var batch=new System.Threading.CancellationTokenSource(12000)){
+    subscriptionSearch=batch;
+    try{return await ReadChannels(src,null,batch.Token);}
+    catch(OperationCanceledException){throw new System.IO.IOException("直播列表读取超时，请重新加载。");}
+    finally{if(subscriptionSearch==batch)subscriptionSearch=null;}
+   }
+  }
   return await RabbitPage(src,p);
  }
  static async Task<string> Resolve(Entry e){

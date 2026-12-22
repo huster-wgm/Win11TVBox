@@ -133,6 +133,11 @@ partial class TV {
    };
    strip.Children.Add(select);
    double free=rows.ActualWidth-380-(AddRoomSearchButton(strip)?120:0);
+   if(MultipleStations(list)){
+    var toggle=new Button{Content=expandStations?"合并频道":"展开线路",ToolTip="同编号央视和同名卫视合并显示。播放时按 L 可切换同台线路。"};
+    toggle.Click+=(s,e)=>{expandStations=!expandStations;livePage=0;Filter();};
+    strip.Children.Add(toggle);free-=100;
+   }
    foreach(var group in groups.Where(g=>g!=channelGroup)){
     var b=new Button{Content=group,FontSize=13};
     b.Measure(new Size(double.PositiveInfinity,36));free-=b.DesiredSize.Width;
@@ -230,6 +235,9 @@ partial class TV {
   RefreshLineButton();
   Shortcuts();
   var filtered=channelSearch!=null?channelSearch.Visible():candidates.Where(x=>(x.Title+" "+x.Detail).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToList();
+  bool stationList=IsLive&&!InRooms&&channelSearch==null;
+  int routeCount=filtered.Count;
+  if(stationList)filtered=StationRows(filtered,expandStations,false);
   bool replay=(sub??section)!=null&&Replay((sub??section).Site);
   Find<Button>("auto").Visibility=CloudResults||InDrive||InDriveSearch||InClips||replay||section!=null&&sub==null&&ShortDrama(section.Site)?Visibility.Collapsed:Visibility.Visible;
   bool canSearch=InDrive||InDriveSearch?CanSearchDrive:replay?CanSearchReplay:InLessons||InMusic||InClips?false:InRooms?section.RoomSearch:IsLive?!loading:(src!=null&&src.Category!=null||sub!=null&&sub.Category=="all")&&parent==null;
@@ -268,6 +276,8 @@ partial class TV {
   if(selectedRow!=null&&rows.Items.Contains(selectedRow))rows.SelectedItem=selectedRow;
   else rows.SelectedIndex=-1;
   Find<TextBlock>("count").Text=channelSearch!=null?filtered.Count+(RoomResults?" 个直播间":channelSearch.Expanded?" 条线路":" 个频道"):loading?"":(term==""?"":filtered.Count+" / ")+candidates.Count+" 项";
+  if(stationList&&!loading)Find<TextBlock>("count").Text=expandStations?routeCount+" 条线路":
+   filtered.Count+" 个频道"+(filtered.Count<routeCount?" · "+routeCount+" 条线路":"");
   Find<StackPanel>("empty").Visibility=filtered.Count==0?Visibility.Visible:Visibility.Collapsed;
   Find<TextBlock>("emptyIcon").Text=InDrive?"\uE8B7":"\uE8B2";
   Find<Button>("retry").Content=InDrive&&driveRoot==""?"选择视频目录":"重新加载";
@@ -338,7 +348,7 @@ partial class TV {
   await Task.Delay(2500);Capture(w,"channels.png");
   if(!IsLive||list.Count<=batch)throw new Exception("频道数量不足");
   TurnPage(1);
-  if(rows.Items[0]!=list[batch])throw new Exception("直播翻页失败");
+  if(rows.Items[0]!=liveQueue[batch])throw new Exception("直播翻页失败");
   channelGroup=list[0].ChannelGroup;livePage=0;Filter();
   if(liveQueue.Count==0||liveQueue.Any(x=>x.ChannelGroup!=channelGroup))throw new Exception("频道分组错误");
   query.Text=list[0].Title;

@@ -136,7 +136,8 @@ partial class TV {
    foreach(var group in routes.GroupBy(e=>e.PlaylistSource)){
     int n=0;
     foreach(var route in group){
-     var choice=new MenuItem{Header=group.Key.Caption+"  ·  "+(++n),Tag=route,IsChecked=route==item,IsEnabled=route!=item};
+     var choice=new MenuItem{Header=group.Key.Caption+"  ·  "+(++n)+"  ·  "+route.ChannelGroup,
+      ToolTip=Origin(route),MaxWidth=450,Tag=route,IsChecked=route==item,IsEnabled=route!=item};
      choice.Click+=async(s,e)=>{
       if(closed||changing||queue[current]!=item)return;
       int index=Array.IndexOf(queue,route);
@@ -899,6 +900,11 @@ partial class TV {
    Get<TextBlock>("nowPlaying").Text="播放失败，请选择其他节目、线路或分集";
    if(!drawer.IsVisible)ShowQueue();
    return true;
+  }
+  public void VerifyGroupedStation(Entry backup){
+   if(queue.Length!=3||current!=1||queue[current]!=backup||episodes.SelectedItem!=backup||
+      StationRoutes(backup).Length<2)throw new Exception("合并频道换源丢失线路或位置");
+   AssertEmbedded();Log("PASS 模拟首线中断，河南卫视隐藏线路主窗口实播，保留换台位置和手动选线");
   }
   public async Task VerifyManualStation(){
    var target=queue[current];

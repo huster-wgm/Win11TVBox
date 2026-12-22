@@ -190,6 +190,7 @@ partial class TV {
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}
+    if(name=="频道合并"){await CheckStationShelf();continue;}
     if(name=="主播搜索"){await CheckRoomSearch();continue;}
     if(name=="直播列表"||name=="YY轮播"){await CheckPlaylists(name=="YY轮播");continue;}
     if(name=="直播换源"&&fields.Length==1){await CheckStations();continue;}

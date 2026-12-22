@@ -8,6 +8,36 @@ using System.Windows;
 using System.Windows.Controls;
 
 partial class TV {
+ bool expandStations;
+ static bool MultipleStations(IEnumerable<Entry> entries){
+  var seen=new HashSet<string>();
+  foreach(var item in entries){
+   string id=item.Room==null?StationId(item.Title):"";
+   if(id!=""&&!seen.Add(id))return true;
+  }
+  return false;
+ }
+ static List<Entry> StationRows(List<Entry> matches,bool expanded,bool search){
+  var stations=new Dictionary<string,List<Entry>>();
+  var visible=new List<Entry>();
+  foreach(var item in matches){
+   item.ChannelInfo=null;
+   string id=expanded||item.Room!=null?"":StationId(item.Title);
+   if(id==""){visible.Add(item);continue;}
+   List<Entry> group;
+   if(!stations.TryGetValue(id,out group)){
+    stations[id]=group=new List<Entry>();visible.Add(item);
+   }
+   group.Add(item);
+  }
+  foreach(var group in stations.Values.Where(g=>g.Count>1)){
+   int groups=group.Select(x=>x.ChannelGroup).Distinct().Count();
+   string label=search?group.Select(x=>x.PlaylistSource).Distinct().Count()+" 份列表":groups>1?groups+" 个分组":group[0].ChannelGroup;
+   group[0].ChannelInfo=group.Count+" 条线路 · "+label;
+  }
+  for(int i=0;i<visible.Count;i++)visible[i].Number=(i+1).ToString(search?"D2":"D3");
+  return visible;
+ }
  sealed class ChannelSearch {
   internal CancellationTokenSource Stop;
   internal List<Entry> Hits=new List<Entry>();
@@ -22,23 +52,7 @@ partial class TV {
   internal bool Pending,Expanded,Online;
   internal List<Entry> Visible(){
    var matches=Hits.Where(x=>Scope==null||x.PlaylistSource==Scope).ToList();
-   if(Online)return matches;
-   var stations=new Dictionary<string,List<Entry>>();
-   var visible=new List<Entry>();
-   foreach(var item in matches){
-    item.ChannelInfo=null;
-    string id=Expanded||item.Room!=null?"":StationId(item.Title);
-    if(id==""){visible.Add(item);continue;}
-    List<Entry> group;
-    if(!stations.TryGetValue(id,out group)){
-     stations[id]=group=new List<Entry>();visible.Add(item);
-    }
-    group.Add(item);
-   }
-   foreach(var group in stations.Values.Where(g=>g.Count>1))
-    group[0].ChannelInfo=group.Select(x=>x.PlaylistSource).Distinct().Count()+" 份列表 · "+group.Count+" 条线路";
-   for(int i=0;i<visible.Count;i++)visible[i].Number=(i+1).ToString("D2");
-   return visible;
+   return Online?matches:StationRows(matches,Expanded,true);
   }
   internal void Add(IEnumerable<Entry> items){
    var station=StationId(Term);
@@ -108,12 +122,22 @@ partial class TV {
   return sources.Where(x=>x.Category==null&&x.Room==null&&(x.InlineChannels||Media(x.Url)))
    .OrderByDescending(x=>x==current).GroupBy(x=>new{x.Url,x.UA,x.Referer,Inline=x.InlineChannels?x:null}).Select(g=>g.First());
  }
- static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop,bool refresh=false){
+ static async Task<byte[]> ChannelBytes(Func<CancellationToken,Task<byte[]>> fetch,CancellationToken stop){
+  using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+   attempt.CancelAfter(4500);
+   try{return await fetch(attempt.Token);}
+   catch(OperationCanceledException){if(!attempt.IsCancellationRequested)throw;}
+   catch(System.Net.Http.HttpRequestException ex){if(ex.InnerException==null)throw;}
+  }
   stop.ThrowIfCancellationRequested();
-  if(src.InlineChannels||(!refresh&&src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil))return src.Channels;
+  return await fetch(stop);
+ }
+ static async Task<List<Entry>> ReadChannels(Source src,SemaphoreSlim gate,CancellationToken stop){
+  stop.ThrowIfCancellationRequested();
+  if(src.InlineChannels||src.Channels!=null&&DateTime.UtcNow<src.ChannelsUntil)return src.Channels;
   if(gate!=null)await gate.WaitAsync(stop);
   try{
-   var data=await Get(src.Url,src.UA??"Mozilla/5.0",stop,src.Referer);
+   var data=await ChannelBytes(token=>Get(src.Url,src.UA??"Mozilla/5.0",token,src.Referer),stop);
    var entries=await Task.Run(()=>Playlist(Encoding.UTF8.GetString(data),src),stop);
    stop.ThrowIfCancellationRequested();
    if(entries.Count>0&&entries.Count<=10000){
@@ -215,6 +239,55 @@ partial class TV {
   query.Clear();
   if(channelSearch!=null||list!=before||group!=channelGroup)throw new Exception("未恢复原频道");
   Log("PASS 虎牙和斗鱼并行搜索、旧查询取消、平台队列隔离、主窗口实播及返回");
+ }
+ async Task CheckStationShelf(){
+  int calls=0;
+  var bytes=await ChannelBytes(token=>{
+   if(++calls==1)throw new System.Net.Http.HttpRequestException("模拟连接中断",new System.IO.IOException());
+   return Task.FromResult(new byte[]{1});
+  },CancellationToken.None);
+  if(calls!=2||bytes.Length!=1)throw new Exception("列表重试异常");
+  using(var cancel=new CancellationTokenSource()){
+   calls=0;
+   try{await ChannelBytes(token=>{calls++;cancel.Cancel();throw new OperationCanceledException();},cancel.Token);}
+   catch(OperationCanceledException){}
+   if(calls!=1)throw new Exception("已取消的列表又重试");
+  }
+  expandStations=false;ChangeTab(false);
+  var source=sources.Single(x=>x.Name=="直播   Supprise");
+  nav.SelectedItem=source;await WaitShelf();
+  var original=list;bool enabled=autoSwitch;
+  try{
+   var grouped=liveQueue;
+   if(await Load(source,1)!=original)throw new Exception("直播列表未复用缓存");
+   Log("PASS 直播列表重试、取消和缓存复用");
+   if(grouped.Count>=list.Count||grouped.Count(x=>StationId(x.Title)=="CCTV12")!=1||
+      !grouped.Any(x=>StationId(x.Title)=="CCTV5+")||!grouped.Any(x=>StationId(x.Title)=="CCTV5"))
+    throw new Exception("直播频道合并异常");
+   var station=grouped.Single(x=>StationId(x.Title)=="CCTV12");
+   int count=list.Count(x=>SameStation(station,x));
+   if(!station.LineDetail.StartsWith(count+" 条线路"))throw new Exception("同台线路数错误");
+   Log("PASS Supprise "+original.Count+" 条线路合并为 "+grouped.Count+" 个频道，CCTV12 保留 "+count+" 条线路");
+   Action<string> toggle=name=>Find<StackPanel>("shortcuts").Children.OfType<Button>().Single(x=>Equals(x.Content,name))
+    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   toggle("展开线路");
+   if(!liveQueue.SequenceEqual(original)||liveQueue.Any(x=>x.ChannelInfo!=null))throw new Exception("展开线路丢失频道");
+   toggle("合并频道");
+   if(!liveQueue.SequenceEqual(grouped))throw new Exception("合并后顺序异常");
+   if(liveQueue.Count>batch){
+    TurnPage(1);
+    if(rows.Items[0]!=liveQueue[batch])throw new Exception("频道分页异常");
+    TurnPage(-1);
+   }
+   var backup=list.First(x=>x.Title=="河南卫视");
+   var failed=backup.CopyWebRow();failed.Url="https://example.invalid/interrupted.m3u8";
+   list=new List<Entry>{station,failed,backup,grouped.Single(x=>StationId(x.Title)=="CCTV5+")};
+   Filter();autoSwitch=true;
+   if(liveQueue.Count!=3||liveQueue[1]!=failed)throw new Exception("隐藏备用线路失败");
+   var deck=new Deck(this,failed,true);
+   try{await deck.Start(true,true,true);deck.VerifyGroupedStation(backup);}
+   finally{deck.Close();}
+  }finally{list=original;expandStations=false;autoSwitch=enabled;livePage=0;Filter();}
  }
  async Task CheckChannelSearch(){
   var fixture=new ChannelSearch{Term="CCTV-5"};
