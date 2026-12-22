@@ -246,14 +246,13 @@ partial class TV {
    }
   }";
  }
-#if WITH_MPV
  static bool PdMedia(string url){
   if(String.IsNullOrEmpty(url)||url.Length>4096||!Media(url))return false;
   var u=new Uri(url);
-  return u.Scheme=="https"&&u.IsDefaultPort&&u.Fragment==""&&Regex.IsMatch(u.IdnHost,@"\A(?:lf26-csp-sign\.bytetos\.com|v6-hs\.ixigua\.com)\z");
+  return u.Scheme=="https"&&u.IsDefaultPort&&u.Fragment==""&&Regex.IsMatch(u.IdnHost,@"\A(?:lf[0-9]{1,3}-csp-sign\.bytetos\.com|v6-hs\.ixigua\.com|p[0-9]{1,3}-heycan-sign\.byteimg\.com)\z");
  }
  partial class Deck {
-  MediaEngine pdTrial;
+  IPlayerEngine pdTrial;
   bool testPdFailure;
   void CancelPdTrial(){
    var prior=pdTrial;pdTrial=null;
@@ -281,12 +280,12 @@ partial class TV {
   async Task PlayPd(Entry ep){
    await LoadTrack(ep);
    var page=preview;
-   if(closed||page==null||page.closed||!HasMpv)return;
+   if(closed||page==null||page.closed)return;
    if(testingDeck&&testPdFailure){await VerifyPdFailure(page,ep);return;}
    var url=await PdCurrent(page,ep);
    if(closed||preview!=page||page.closed)return;
    if(!PdMedia(url)){
-    if(testingDeck)Log("片帝沿用官网播放，未匹配直链");
+    if(testingDeck)Log("片帝沿用官网播放，未匹配直链 "+(url!=null&&Media(url)?new Uri(url).IdnHost:"未确认媒体"));
     return;
    }
    if(testingDeck)Log("片帝尝试 "+new Uri(url).IdnHost);
@@ -300,9 +299,19 @@ partial class TV {
    double duration=0,position=-1,first=-1;
    bool sought=false;
    string failure=null;long failedAt=0;
-   MediaEngine trial=null;
+   IPlayerEngine trial=null;
+   FramePlayer frames=null;
    try{
-    trial=pdTrial=new MediaEngine(panel.Handle,desktop,PdRoot+"/",(int)volume.Value,true,false);
+#if WITH_MPV
+    if(HasMpv)trial=pdTrial=new MediaEngine(panel.Handle,desktop,PdRoot+"/",(int)volume.Value,true,false);
+    else
+#endif
+    {
+     frames=new FramePlayer(Get<System.Windows.Controls.Grid>("mediaHost"),volume.Value,true,false);
+     trial=pdTrial=frames;
+     await frames.PrepareMp4(url,true);
+     if(closed||preview!=page||page.closed||trial!=pdTrial||drag||paused)return "取消";
+    }
     if(rate!=0)trial.Send("set","speed",rates[rate]);
     trial.Send("loadfile",url,"replace");
     while(timer.ElapsedMilliseconds<8500){
@@ -345,8 +354,9 @@ partial class TV {
      engine=trial;pdTrial=null;
      int run=++generation;
      preview=null;previewCommands.Clear();page.Close();
-     Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=System.Windows.Visibility.Visible;
-     Get<System.Windows.Controls.TextBlock>("sourceName").Text="片帝  ·  原生播放";
+     if(frames!=null)frames.Attach();
+     Get<System.Windows.Forms.Integration.WindowsFormsHost>("surface").Visibility=frames==null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
+     Get<System.Windows.Controls.TextBlock>("sourceName").Text=frames!=null?"片帝  ·  Windows":"片帝  ·  原生播放";
      width=w;height=h;length=duration;pos=position;
      Send("set","mute",testingDeck||muted);
      var monitor=ReadEvents(engine,run);
@@ -356,6 +366,7 @@ partial class TV {
     return http==0?"未在时限内同步":"HTTP "+http;
    }catch(Exception ex){
     if(engine!=null&&engine==trial)throw;
+    if(frames!=null&&frames.HttpError!=0)return "HTTP "+frames.HttpError;
     return ex.GetType().Name;
    }finally{if(pdTrial==trial)CancelPdTrial();}
   }
@@ -385,7 +396,9 @@ partial class TV {
   }
  }
  async Task CheckPdNative(bool failure=false){
-  if(!PdMedia("https://lf26-csp-sign.bytetos.com/media")||PdMedia("http://lf26-csp-sign.bytetos.com/")||PdMedia("https://lf26-csp-sign.bytetos.com.example.org/v")||PdMedia("https://localhost/hls")||PdMedia("https://x@lf26-csp-sign.bytetos.com/a"))
+  if(!PdMedia("https://lf9-csp-sign.bytetos.com/media")||PdMedia("https://lf9999-csp-sign.bytetos.com/media")||
+     !PdMedia("https://p9-heycan-sign.byteimg.com/media")||PdMedia("https://p9-heycan-sign.byteimg.com.example.org/media")||
+     !PdMedia("https://lf26-csp-sign.bytetos.com/media")||PdMedia("http://lf26-csp-sign.bytetos.com/")||PdMedia("https://lf26-csp-sign.bytetos.com.example.org/v")||PdMedia("https://localhost/hls")||PdMedia("https://x@lf26-csp-sign.bytetos.com/a"))
    throw new IOException("片帝媒体域名检查失败");
   var saved=list;
   try{
@@ -401,16 +414,10 @@ partial class TV {
   public void TestPd(bool failure){if(testingDeck)testPdFailure=failure;}
   public void AssertPdNative(){
    if(engine==null||preview!=null||width<=0||!Pd(queue[current].Site))throw new IOException("片帝未使用原生解码");
+   if(!HasMpv){AssertFrames();return;}
    AssertEmbedded();
   }
  }
-#else
- partial class Deck {
-  void CancelPdTrial(){}
-  Task PlayPd(Entry ep){return LoadTrack(ep);}
- }
- Task CheckPdNative(bool failure=false){throw new IOException("片帝直链试播检查需要 -WithMpv 构建");}
-#endif
  async Task CheckPdRoute(){
   var original=sources;var saved=list;var prior=sub;
   var oldParent=parent;var oldVersions=versions;

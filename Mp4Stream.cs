@@ -31,10 +31,12 @@ partial class TV {
   readonly CancellationTokenSource stop=new CancellationTokenSource();
   readonly Dictionary<long,byte[]> cache=new Dictionary<long,byte[]>();
   readonly Queue<long> order=new Queue<long>();
+  readonly bool piandi;
   string url;
+  public int HttpError{get;private set;}
   long size,position;
   public long Received;
-  public Mp4Stream(string address){url=address;}
+  public Mp4Stream(string address,bool pd){url=address;piandi=pd;}
   public async Task Prime(){
    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,CancellationToken.None)){
     limit.CancelAfter(5000);
@@ -46,15 +48,16 @@ partial class TV {
    if(cache.TryGetValue(start,out bytes))return bytes;
    for(int redirects=0;;redirects++)
    using(var req=new HttpRequestMessage(HttpMethod.Get,url)){
-    req.Headers.Referrer=new Uri("https://www.bilibili.com/");
+    req.Headers.Referrer=new Uri(piandi?PdRoot+"/":"https://www.bilibili.com/");
     req.Headers.UserAgent.ParseAdd(desktop);
     req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(start,start+Block-1);
     using(var response=await client.SendAsync(req,cancel).ConfigureAwait(false)){
      int status=(int)response.StatusCode;
+     if(status>=400)HttpError=status;
      if(start==0&&redirects<2&&(status==301||status==302||status==307||status==308)){
       Uri next;
       if(response.Headers.Location==null||!Uri.TryCreate(req.RequestUri,response.Headers.Location,out next)||
-         !BiliCdn(next.AbsoluteUri))throw new InvalidDataException();
+         !(piandi?PdMedia(next.AbsoluteUri):BiliCdn(next.AbsoluteUri)))throw new InvalidDataException();
       url=next.AbsoluteUri;
       continue;
      }

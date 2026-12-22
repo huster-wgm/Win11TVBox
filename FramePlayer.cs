@@ -116,8 +116,9 @@ partial class TV {
   MediaSource source;
   Mp4Stream mp4;
   Windows.Storage.Streams.IRandomAccessStream input;
-  public async Task PrepareMp4(string url){
-   mp4=new Mp4Stream(url);
+  public int HttpError{get{return mp4==null?0:mp4.HttpError;}}
+  public async Task PrepareMp4(string url,bool piandi=false){
+   mp4=new Mp4Stream(url,piandi);
    await mp4.Prime();
    // Framework references the SDK's combined Windows.winmd, while we build against the OS metadata.
    if(!disposed)input=(Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
@@ -136,7 +137,11 @@ partial class TV {
   public int Frames{get;private set;}
   public bool Finished{get{return disposed||failure!=null||ended||!started;}}
   public bool Rendering{get{return !Finished&&Frames>=3&&player.PlaybackSession.Position.TotalSeconds>.7;}}
-  public void Attach(){host.Children.Add(image);}
+  public void Attach(){
+   // A muted trial may have consumed the initial state before the UI starts polling.
+   lastMute=lastPause=null;
+   host.Children.Add(image);
+  }
   public FramePlayer(Grid host,double volume,bool mute,bool attach=true){
    this.host=host;
    try{
