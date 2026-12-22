@@ -131,6 +131,7 @@ public class Catalog {
  public bool Searchable=true, Changeable=true, Cloud;
  public string PanRoot,PanTerm,DiskType;
  internal bool Wogg,ClassicSearch;
+ internal TV.MacPaging SharePaging;
  internal Catalog[] WoggMirrors;
  internal Catalog WoggActive;
  internal DateTime NuomiRetry,NuomiMapUntil;

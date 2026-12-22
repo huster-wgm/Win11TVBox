@@ -193,11 +193,70 @@ partial class TV {
   }
   throw new IOException("玩偶站点均未返回有效搜索页");
  }
+ internal sealed class MacPaging {
+  internal string Term,Route;
+  internal int Size,Last;
+ }
+ static readonly string[] shareRoutes={
+  "vod/search/page/{1}/wd/{0}.html","vod/search/wd/{0}/page/{1}.html",
+  "vodsearch/---------{1}----.html?wd={0}","vodsearch/{0}----------{1}---.html",
+  "vodsearch/{0}---------{1}----.html","vodsearch/page/{1}/wd/{0}.html",
+  "vod/search.html?wd={0}&page={1}","vodsearch/-------------.html?wd={0}&page={1}"
+ };
+ static string ShareRoute(string pattern,string term,int page){
+  return String.Format(System.Globalization.CultureInfo.InvariantCulture,pattern,Uri.EscapeDataString(term),page);
+ }
+ // Compare against locally generated URLs. Never send a page-provided href to the client.
+ static string NextShareRoute(Catalog site,string term,int page,string html){
+  var known=new Dictionary<string,string>(StringComparer.Ordinal);
+  foreach(string prefix in new[]{"index.php/",""})foreach(string route in shareRoutes){
+   var pattern=prefix+route;
+   known[new Uri(site.PanRoot+ShareRoute(pattern,term,page+1)).AbsoluteUri]=pattern;
+  }
+  var root=new Uri(site.PanRoot);
+  foreach(Match m in Regex.Matches(html,@"<a\b[^>]{0,800}?\shref\s*=\s*[""']([^""']{1,1200})[""']",RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1))){
+   var raw=WebUtility.HtmlDecode(m.Groups[1].Value);
+   if(raw.Contains("\\")||raw.Contains("..")||raw.StartsWith("//")||raw.Any(Char.IsControl))continue;
+   Uri url;string pattern;
+   if(Uri.TryCreate(root,raw,out url)&&known.TryGetValue(url.AbsoluteUri,out pattern))return pattern;
+  }
+  return null;
+ }
+ static void ReadSharePaging(Source src,int page,string html,List<Entry> rows){
+  var prior=src.Site.SharePaging;
+  if(page==1||prior==null||prior.Term!=src.Url)prior=new MacPaging();
+  int size=page==1?rows.Count:prior.Size;
+  int last=prior.Last,count;
+  var total=Regex.Match(html,@"mac_total[""']\s*\)\s*\.text\(\s*['""]?(\d{1,8})\b");
+  if(size>0&&Int32.TryParse(total.Groups[1].Value,out count)&&count>0)last=(count+size-1)/size;
+  var next=rows.Count==0?null:NextShareRoute(src.Site,src.Url,page,html);
+  if(next!=null&&last<=page)last=0;
+  if(next==null&&size>0&&rows.Count<size&&last==0)last=page;
+  if(rows.Count>0){
+   src.Site.SharePaging=new MacPaging{Term=src.Url,Route=next??prior.Route,Size=size,Last=last};
+   foreach(var row in rows)row.LastPage=last;
+  }
+  src.MoreShares=HasNextPage(rows,page);
+ }
  static async Task<List<Entry>> MacShareSingle(Source src,int page,CancellationToken stop){
   string term=Uri.EscapeDataString(src.Url);
   string path=page==1?"search.html?wd="+term:"search/page/"+page+"/wd/"+term+".html";
   byte[] data;
-  if(src.Site.Wogg){
+  var prior=src.Site.SharePaging;
+  if(page>1&&src.Site.Wogg&&(prior==null||prior.Term!=src.Url)){
+   // A mirror first reached mid-search may use a different route and page size.
+   var first=await MacShareSingle(src,1,stop);
+   stop.ThrowIfCancellationRequested();
+   if(first.Count==0||first[0].LastPage>0&&page>first[0].LastPage){
+    src.MoreShares=false;
+    return new List<Entry>();
+   }
+   prior=src.Site.SharePaging;
+  }
+  if(page>1&&prior!=null&&prior.Term==src.Url&&prior.Route!=null){
+   var next=ShareRoute(prior.Route,src.Url,page);
+   data=src.Site.Wogg?await WoggFetch(src.Site,next,stop):await SharePageBytes(src.Site,next,stop);
+  }else if(src.Site.Wogg){
    string compact="index.php/vodsearch/---------"+(page==1?"":page.ToString())+"----.html?wd="+term;
    data=src.Site.ClassicSearch?null:await WoggFetch(src.Site,compact,stop,page==1);
    if(data==null){
@@ -208,11 +267,7 @@ partial class TV {
   stop.ThrowIfCancellationRequested();
   var html=Encoding.UTF8.GetString(data);
   var rows=ShareTitles(src.Site,html);
-  int count;
-  var total=Regex.Match(html,@"mac_total[""']\)\.text\(['""](\d{1,8})['""]\)");
-  if(Int32.TryParse(total.Groups[1].Value,out count)&&count>0)
-   foreach(var row in rows)row.LastPage=(count+9)/10;
-  src.MoreShares=HasNextPage(rows,page);
+  ReadSharePaging(src,page,html,rows);
   return rows;
  }
  static List<Entry> ShareLinks(Catalog site,string html){
@@ -434,6 +489,26 @@ partial class TV {
   Log("PASS 玩偶适配器在抠搜兼容站点检索 "+hits.Count+" 条，首个匹配项含 "+links.Count+" 条分享，未验证玩偶原站");
  }
  static async Task CheckMacShares(){
+  var sample=new Source{Site=new Catalog{PanRoot="https://example.org/tv/",Wogg=true},Url="唐"};
+  var cards=Enumerable.Range(1,6).Select(i=>new Entry()).ToList();
+  string total="<script>$('.mac_total').text('13')</script>";
+  string link="<a href='/tv/vodsearch/唐----------2---.html'>下一页</a>";
+  ReadSharePaging(sample,1,total+link,cards);
+  if(!sample.MoreShares||cards[0].LastPage!=3||sample.Site.SharePaging.Route==null||
+     ShareRoute(sample.Site.SharePaging.Route,"唐",3)!="vodsearch/%E5%94%90----------3---.html")
+   throw new IOException("短页或路径分页识别失败");
+  ReadSharePaging(sample,2,total,cards);
+  if(!sample.MoreShares||cards[0].LastPage!=3)throw new IOException("第二页提前结束");
+  ReadSharePaging(sample,3,total,cards.Take(1).ToList());
+  if(sample.MoreShares||cards[0].LastPage!=3)throw new IOException("末页条数改变总页数");
+  foreach(var bad in new[]{link.Replace("/tv/","https://other.example.org/tv/"),link.Replace("/tv/","/"),
+    link.Replace("唐","其他"),link.Replace("2---","3---"),link.Replace(".html",".html?token=x")})
+   if(NextShareRoute(sample.Site,"唐",1,bad)!=null)throw new IOException("意外接受不匹配的翻页链接");
+  sample.Url="甲 乙";
+  ReadSharePaging(sample,1,"<a href='/tv/index.php/vod/search.html?wd=甲%20乙&amp;page=2'>下一页</a>",cards);
+  if(cards[0].LastPage!=0||sample.Site.SharePaging.Route!="index.php/vod/search.html?wd={0}&page={1}")
+   throw new IOException("切换关键词后未识别查询参数分页");
+  Log("PASS 网盘 6+6+1 条分页、关键词切换、站点路径与翻页地址校验");
   var fixture=new D{{"type",3},{"key","样例"},{"api","csp_UuSsGuard"},{"searchable",0},{"changeable",1},{"ext",new D{{"siteUrl","https://resource.example.org/"}}}};
   var plan=Scan("https://example.org/tv",new List<D>{fixture});
   var item=plan.Resources.Single();
@@ -449,8 +524,19 @@ partial class TV {
   if(ShareLinks(site,html).Count!=2)throw new Exception("分享链接过滤错误");
   var src=new Source{Site=site,Url="唐"};
   var p1=await MacSharePage(src,1,CancellationToken.None);
+  if(!src.MoreShares||site.SharePaging==null||site.SharePaging.Route==null)throw new IOException("抠搜未识别下一页");
   var p2=await MacSharePage(src,2,CancellationToken.None);
   if(p1.Count==0||p2.Count==0||p1.Select(x=>x.FilmId).Intersect(p2.Select(x=>x.FilmId)).Any())throw new Exception("网盘分页错误");
   Log("PASS 抠搜链接过滤、编号去重和两页检索 "+p1.Count+" / "+p2.Count);
+  var backup=new Catalog{PanRoot=KkMirror,Wogg=true};
+  var query=new Source{Site=new Catalog{WoggMirrors=new[]{sample.Site,backup}},Url=src.Url};
+  var second=await WoggPage(query,2,CancellationToken.None,(candidate,p,token)=>{
+   if(candidate.Site!=backup)throw new IOException("模拟翻页时首站失败");
+   return MacShareSingle(candidate,p,token);
+  });
+  if(backup.SharePaging==null||backup.SharePaging.Size!=p1.Count||
+     !second.Select(x=>x.FilmId).SequenceEqual(p2.Select(x=>x.FilmId))||second.Any(x=>x.Site!=backup))
+   throw new IOException("中途切换镜像未正确读取第二页");
+  Log("PASS 模拟第二页切换镜像，抠搜兼容站重新识别分页后匹配 "+second.Count+" 个编号");
  }
 }
