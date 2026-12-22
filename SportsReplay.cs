@@ -30,7 +30,18 @@ partial class TV {
   if(league!=other&&!(first.Label=="篮球回放"&&league=="NBA常规赛"&&other=="NBA"))return false;
   return String.Equals(Regex.Replace(a.Groups["teams"].Value,@"\s",""),Regex.Replace(b.Groups["teams"].Value,@"\s",""),StringComparison.OrdinalIgnoreCase);
  }
+ static bool CanRetryReplay(Entry first){
+  return first.ReplayProvider==null&&(first.Site.PlaybackUrl==null?first.ReplayDate!=null:
+   first.Site.Changeable&&first.ReplayAlternate!=null);
+ }
  async Task<Entry> ReplayBackup(Entry first,Func<bool> cancel){
+  if(first.Site.PlaybackUrl!=null){
+   if(!CanRetryReplay(first)||cancel())return null;
+   var alternate=first.CopyWebRow();
+   alternate.PlayId=first.ReplayAlternate;alternate.ReplayAlternate=null;
+   alternate.ReplayProvider=first.Site.Name+" · 备用";
+   return alternate;
+  }
   if(first.ReplayDate==null||first.ReplayProvider!=null||!Providers(first.Title,false).Any(x=>x.Site!=null&&x.Site.Key=="热播"))return null;
   var sport=ReplaySports.SingleOrDefault(x=>x.Name+"回放"==first.Label);
   if(sport==null||sport.Backup==0)return null;
@@ -86,6 +97,18 @@ partial class TV {
   if(page<1||(src.Url!="football"&&src.Url!="basketball"))throw new IOException("赛事分类错误");
   return src.Site.PlaybackUrl+"?page="+page+"&pageSize=20&dataType="+src.Url;
  }
+ static string ReplayMedia(string root,string path){
+  path=path.Trim();
+  if(path.Contains("\\")||path.StartsWith("//")||path.Contains("|"))return null;
+  if(path.StartsWith("/"))path=AbsoluteUrl(root,path);
+  if(String.IsNullOrEmpty(path)||!path.StartsWith("https://",StringComparison.OrdinalIgnoreCase)||!FeedMedia(path))return null;
+  return new Uri(path).AbsoluteUri;
+ }
+ static bool ReplayHls(Entry ep,string url,string agent,string referer){
+  return Replay(ep.Site)&&ep.Site.PlaybackUrl!=null&&url==ep.PlayId&&agent==desktop&&
+   referer==new Uri(ep.Site.PlaybackUrl).GetLeftPart(UriPartial.Authority)+"/"&&
+   ExtraEndpoint(url)&&AdaptiveHeaders(url,agent,referer);
+ }
  static List<Entry> ReplayItems(Source src,D doc,int page){
   object value;
   if(!doc.TryGetValue("data",out value))value=doc;
@@ -103,13 +126,13 @@ partial class TV {
    if(String.IsNullOrWhiteSpace(title))continue;
    string league=Read(match,"leagueName",Read(match,"competitionName"));
    foreach(var line in Items(pb,"lines").Take(30)){
-    string path=Read(line,"proxyUrl").Trim();
-    if(path=="")path=Read(line,"url").Trim();
-    if(path.Contains("\\")||path.StartsWith("//"))continue;
-    if(path.StartsWith("/")&&!path.StartsWith("//"))path=AbsoluteUrl(root,path);
-    if(!path.StartsWith("https://",StringComparison.OrdinalIgnoreCase)||!Media(path)||path.Contains("|")||!FeedMedia(path)||!seen.Add(path))continue;
+    var direct=ReplayMedia(root,Read(line,"url"));
+    var path=ReplayMedia(root,Read(line,"proxyUrl"))??direct;
+    if(path==null||!seen.Add(path))continue;
+    // Only the two URLs in this exact line are interchangeable. Other lines may be separate halves.
+    var alternate=direct!=null&&direct!=path&&ExtraEndpoint(direct)?direct:null;
     result.Add(new Entry{Site=src.Site,Label=src.Section,Title=title,Detail=league+"   ·   "+Read(line,"title","全场回放"),
-     PlayId=path,UA=desktop,Referer=root,LastPage=items.Count>=20?page+1:page});
+     PlayId=path,ReplayAlternate=alternate,UA=desktop,Referer=root,LastPage=items.Count>=20?page+1:page});
    }
   }
   if(items.Count>0&&result.Count==0)throw new IOException("当前页没有兼容的 HTTPS 回放直链");
@@ -226,6 +249,49 @@ partial class TV {
    Back();await WaitShelf();
    if(sub!=null||page!=1||section!=sport)throw new IOException("未恢复原回放分类");
   }
+ }
+ async Task CheckReplayLines(){
+  var site=new Catalog{Key=ReplayKey,Name="多多协议样例",PlaybackUrl="https://bfzyapi.com/api.php/provide/vod/",Searchable=false};
+  var src=new Source{Site=site,Url="football",Section="足球回放"};
+  var doc=Json(@"{""items"":[{""title"":""样例赛事"",""lines"":[
+   {""title"":""上半场"",""proxyUrl"":""/one.m3u8"",""url"":""/backup.m3u8""},
+   {""title"":""下半场"",""proxyUrl"":""//wrong/test.m3u8"",""url"":""/two.m3u8""},
+   {""proxyUrl"":""/three.m3u8"",""url"":""/three.m3u8""},
+   {""proxyUrl"":""/four.m3u8"",""url"":""https://127.0.0.1/test.m3u8""}]}]}");
+  var parsed=ReplayItems(src,doc,1);
+  if(parsed.Count!=4||parsed.Skip(1).Any(CanRetryReplay)||!parsed[1].PlayId.EndsWith("/two.m3u8")||
+   !ReplayHls(parsed[0],parsed[0].PlayId,desktop,"https://bfzyapi.com/")||
+   ReplayHls(parsed[0],parsed[0].PlayId,desktop,"https://example.org/"))throw new IOException("多多回放地址选择错误");
+  var first=parsed[0];
+  site.Changeable=false;
+  if(CanRetryReplay(first)||await ReplayBackup(first,()=>false)!=null)throw new IOException("未遵守禁止换源");
+  site.Changeable=true;
+  int calls=0;
+  Func<Entry,Task> fail=e=>{calls++;throw new IOException("模拟回放失败");};
+  try{await TryRoutes(first,parsed.ToArray(),fail,()=>false,false,_=>{});}catch(IOException){}
+  if(calls!=1)throw new IOException("关闭换源后仍重试");
+  var alternate=await TryRoutes(first,parsed.ToArray(),e=>e==first?fail(e):Task.FromResult(true),()=>false,true,_=>{});
+  if(alternate.PlayId!="https://bfzyapi.com/backup.m3u8"||alternate.Detail!=first.Detail||CanRetryReplay(alternate))
+   throw new IOException("换到不同回放分段或发生重试循环");
+  Log("PASS 多多协议样例 · 同段备线、无效首选、重复地址、不同半场隔离和换源开关");
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>Replay(x.Site)&&x.Site.PlaybackUrl==null);
+  await WaitShelf();
+  var original=list;var enabled=autoSwitch;
+  try{
+   var real=original.First(x=>Hls(x.PlayId)&&ExtraEndpoint(x.PlayId));
+   Items(Items(doc,"items").First(),"lines").First()["url"]=real.PlayId;
+   list=ReplayItems(src,doc,1);first=list.First();first.Title=real.Title;
+   Filter();rows.SelectedItem=first;autoSwitch=true;
+   var deck=new Deck(this,first,true);
+   try{
+    await deck.Start(true,true,true);
+    if(deck.Actual!=site.Name+" · 备用")throw new IOException("未选择同段备用地址");
+    deck.AssertFrames();
+   }finally{deck.Close();}
+   if(rows.SelectedItem!=first||list.Count!=4)throw new IOException("回放列表或选择改变");
+   Log("PASS 多多协议样例模拟首选中断，暴风真实回放 Windows 原生解码、主窗口和队列返回，未验证多多原站");
+  }finally{list=original;autoSwitch=enabled;Filter();}
  }
  async Task CheckReplays(){
   var declared=new D{{"type",3},{"key","回放测试"},{"api","csp_Doubao"},{"ext",new D{{"playbackUrl","https://sports.example.org/api/replay"}}}};

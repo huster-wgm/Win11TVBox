@@ -62,7 +62,7 @@ public class Entry {
  public string Room;
  public bool DirectInput,LiveInput;
  internal Entry[] DirectParts,DirectRoutes,DirectTitles;
- internal string ReplayDate,ReplayProvider;
+ internal string ReplayDate,ReplayProvider,ReplayAlternate;
  internal int DirectTitleIndex;
  public string ShareLink,IndexId;
  internal string LibDiskPage;

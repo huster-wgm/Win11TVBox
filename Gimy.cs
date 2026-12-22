@@ -83,17 +83,17 @@ partial class TV {
   return child.AbsoluteUri;
  }
  sealed class GimyTrack {public string Url;public byte[] Playlist;}
- static async Task<byte[]> GimyPlaylist(string url,CancellationToken stop){
+ static async Task<byte[]> ReadVodPlaylist(string url,string referer,CancellationToken stop){
   using(var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
    req.Headers.UserAgent.ParseAdd(desktop);
-   req.Headers.Referrer=new Uri(GimyRoot+"/");
+   req.Headers.Referrer=new Uri(referer);
    using(var response=await feedProbe.SendAsync(req,stop)){
     response.EnsureSuccessStatusCode();
     return await response.Content.ReadAsByteArrayAsync();
    }
   }
  }
- static bool GimyVod(byte[] bytes){
+ static bool CompleteVodPlaylist(byte[] bytes){
   if(!HlsManifest(bytes))return false;
   string text=Encoding.UTF8.GetString(bytes);
   return Regex.IsMatch(text,@"(?m)^#EXT-X-ENDLIST[ \t]*\r?$")&&text.Contains("#EXTINF:")&&
@@ -111,16 +111,16 @@ partial class TV {
      if(!Hls(url))return null;
      host=new Uri(url).Host;
      if(!Regex.IsMatch(host,@"\.(?:qqqrst|suonizy-youku|gsuus|bfvvs|jisuzyv|rstu\d+|feifei-play|cdnlz\d+|lzcdn\d+)\.com$"))return null;
-     var bytes=await GimyPlaylist(url,timer.Token);
+     var bytes=await ReadVodPlaylist(url,GimyRoot+"/",timer.Token);
      var resolved=GimyManifest(url,bytes);
      if(resolved==null)return null;
      if(url!=resolved){
       if(test)Log("橘猫已定位同站单画质播放清单 "+host);
-      try{bytes=await GimyPlaylist(resolved,timer.Token);}
+      try{bytes=await ReadVodPlaylist(resolved,GimyRoot+"/",timer.Token);}
       catch(System.Net.Http.HttpRequestException){bytes=null;}
       catch(OperationCanceledException){if(stop.IsCancellationRequested)return null;bytes=null;}
      }
-     return new GimyTrack{Url=resolved,Playlist=bytes!=null&&GimyVod(bytes)?bytes:null};
+     return new GimyTrack{Url=resolved,Playlist=bytes!=null&&CompleteVodPlaylist(bytes)?bytes:null};
     }catch(IOException){return null;}
     catch(System.Net.Http.HttpRequestException ex){
      var status=Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;
@@ -231,8 +231,8 @@ partial class TV {
   string simple="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nvideo/main.m3u8\n";
   const string media="#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n";
   const string vod=media+"#EXT-X-ENDLIST\n";
-  if(!GimyVod(Encoding.UTF8.GetBytes(vod))||GimyVod(Encoding.UTF8.GetBytes(media))||
-     GimyVod(Encoding.UTF8.GetBytes(simple))||GimyVod(Encoding.UTF8.GetBytes(vod.Replace("#EXTINF:","#EXT-X-KEY:METHOD=NONE\n#EXTINF:"))))
+  if(!CompleteVodPlaylist(Encoding.UTF8.GetBytes(vod))||CompleteVodPlaylist(Encoding.UTF8.GetBytes(media))||
+     CompleteVodPlaylist(Encoding.UTF8.GetBytes(simple))||CompleteVodPlaylist(Encoding.UTF8.GetBytes(vod.Replace("#EXTINF:","#EXT-X-KEY:METHOD=NONE\n#EXTINF:"))))
    throw new IOException("点播清单复用范围异常");
   Log("PASS 剧迷仅复用完整点播清单，排除滚动清单、主清单和带密钥标签的清单");
   if(GimyManifest(master,Encoding.UTF8.GetBytes(simple))!="https://example.org/video/main.m3u8"||

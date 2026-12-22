@@ -301,7 +301,7 @@ partial class TV {
   bool canSwitchSeries;
   bool CanRecover(){
    var ep=queue[current];
-   if(Replay(ep.Site))return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.ReplayDate!=null&&ep.ReplayProvider==null;
+   if(Replay(ep.Site))return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&CanRetryReplay(ep);
    if(ep.Cid!=null||ep.EP!=null)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&biliHost!=null;
    if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&(ep.Room==LiveGzLabel||ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1);
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
@@ -497,7 +497,7 @@ partial class TV {
      try{
       if(bili)await PlayBili(e,restored);
       else if(Gimy(e.Site))await PlayGimy(e,()=>closed||restored!=null&&restored(),test,async (url,playlist)=>{
-       try{await LoadTrack(e,url,gimyPlaylist:playlist);lastGimy=GimyPath(url);}
+       try{await LoadTrack(e,url,vodPlaylist:playlist);lastGimy=GimyPath(url);}
        catch{generation++;Stop();throw;}
       },previousGimy);
       else if(Pd(e.Site))await PlayPd(e);
@@ -703,7 +703,7 @@ partial class TV {
     throw;
    }
   }
-  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] gimyPlaylist=null){
+  async Task LoadTrack(Entry ep,string resolvedUrl=null,T4Option option=null,WarmRoute standby=null,bool officialRoom=false,Entry[] stations=null,byte[] vodPlaylist=null){
    bool test=testingDeck;int run=++generation;trackGeneration=run;
    var album=Listening(ep.Site)&&playingAlbum!=null&&playingAlbum==ep.PlayId&&playingChapter!=ep.ListenNumber?bookPlayer:null;
    Stop(album!=null);
@@ -817,7 +817,8 @@ partial class TV {
      try{
       bool directMp4=DirectMp4(ep,option,target,agent,referer);
       bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
-      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer)||
+      bool replayHls=ReplayHls(ep,target,agent,referer);
+      bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer)||replayHls||
        Gimy(ep.Site)&&resolvedUrl==target&&agent==desktop&&referer==GimyRoot+"/"&&AdaptiveHeaders(target,agent,referer);
       bool adaptive=customHls||RoomHls(ep,target,agent,referer)||webMedia!=null&&webMedia.Manifest&&webMedia.Url==target&&
        new Uri(target).IsDefaultPort&&new Uri(target).Fragment==""&&FramesReady(target);
@@ -827,7 +828,7 @@ partial class TV {
       bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);
       if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(mp4||adaptive||TryFrames(ep,target,agent,referer)))){
-       int nativeLimit=adaptive&&(live||Gimy(ep.Site))?8500:5500;
+       int nativeLimit=adaptive&&(live||Gimy(ep.Site)||replayHls)?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{
@@ -835,7 +836,16 @@ partial class TV {
         engine=frames;
         if(mp4||adaptive||mp3){
          if(adaptive){
-          await frames.PrepareHls(target,agent,referer,test,live,gimyPlaylist);
+          if(replayHls){
+           using(var limit=new System.Threading.CancellationTokenSource(2500)){
+            try{
+             var bytes=await ReadVodPlaylist(target,referer,limit.Token);
+             if(CompleteVodPlaylist(bytes))vodPlaylist=bytes;
+            }catch(System.Net.Http.HttpRequestException){}catch(OperationCanceledException){}
+           }
+           if(closed||generation!=run)return;
+          }
+          await frames.PrepareHls(target,agent,referer,test,live,vodPlaylist);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
          else await frames.PrepareStream(directMp4||mp3?new MediaRangeStream(target,agent,referer,mp3):new MediaRangeStream(target,false));
