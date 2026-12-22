@@ -202,6 +202,7 @@ partial class TV {
   Func<bool> stale=()=>ended||id!=version;
   status.Text=src.SearchSummary="正在检索 "+providers.Count+" 个来源…";
   string searchNotice=null;
+  var busy=new Dictionary<string,string>();
   var previewing=new Dictionary<string,long>();
   Action<Source,List<Entry>,bool> render=(provider,films,partial)=>{
    if(stale()||completed.Contains(provider.Name))return;
@@ -279,6 +280,12 @@ partial class TV {
      else if(incremental&&provider.Site!=null&&provider.Site.Key=="热播"&&provider.Site.Api==null)
       publish(provider,await ReboSearch(provider,p,batch.Token,rows=>render(provider,rows,true)));
      else publish(provider,await fetch(provider,p,batch.Token));
+    }catch(FeedBusy ex){
+     if(stale())return;
+     busy[provider.Name]=ex.Message;
+     if(ex.Local.Count>0)render(provider,ex.Local,true);
+     publish(provider,null);
+     scopeTiming[ScopeKey(provider)]=ex.Message+(ex.Local.Count>0?" · 本地 "+ex.Local.Count+" 项":"");
     }catch(SixWait ex){searchNotice=ex.Message;publish(provider,null);}
     catch(Exception){publish(provider,null);}
    };
@@ -292,16 +299,19 @@ partial class TV {
   if(!cloud)foreach(var item in providers.Where(x=>!completed.Contains(x.Name)&&!results.ContainsKey(x.Name)))scopeTiming[ScopeKey(item)]="超时";
   checkpoint.Exhausted=exhausted;
   if(includeSeed&&src.SeedCache!=null&&p>=src.SeedCache.Rows.Count&&src.SeedCache.Before==null)exhausted.Add(SeedPostsLabel);
-  bool more=found.Count>0&&providers.Any(provider=>!exhausted.Contains(provider.Name)&&
+  bool more=found.Count>0&&providers.Any(provider=>!busy.ContainsKey(provider.Name)&&!exhausted.Contains(provider.Name)&&
    (!results.ContainsKey(provider.Name)||results[provider.Name].Count>0));
   if(src.Section!=CzSection)Find<Button>("next").IsEnabled=more;
-  var failed=providers.Where(x=>!results.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
-  src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+results.Count+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
+  var failed=providers.Where(x=>!results.ContainsKey(x.Name)&&!busy.ContainsKey(x.Name)).Select(x=>x.Name).ToList();
+  int responses=results.Keys.Count(x=>!busy.ContainsKey(x));
+  src.SearchSummary=(found.Count==0?"未找到匹配的节目":"共 "+found.Count+" 条结果")+"    ·    已响应 "+responses+" / "+providers.Count+(failed.Count>0?"    ·    暂不可用  "+String.Join("、",failed):"");
   if(searchNotice!=null)src.SearchSummary=searchNotice+"    ·    已响应 "+results.Count+" / "+providers.Count+
    "    ·    "+(found.Count==0?"其他来源暂无结果":found.Count+" 条其他结果");
   else if(cloud&&found.Count>0)src.SearchSummary+="   ·   可复制链接或预览网盘，资源不参与换源";
-  if(previewing.Count>0)src.SearchSummary+="    ·    部分结果  "+String.Join("、",previewing.Keys);
-  if(previewing.Count==0&&found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
+  foreach(var item in busy)src.SearchSummary+="    ·    "+item.Key+item.Value+(results.ContainsKey(item.Key)?"（本地片单）":"");
+  var partialNames=previewing.Keys.Where(x=>!busy.ContainsKey(x)).ToList();
+  if(partialNames.Count>0)src.SearchSummary+="    ·    部分结果  "+String.Join("、",partialNames);
+  if(busy.Count==0&&previewing.Count==0&&found.Count>0&&completed.Count>=Math.Max(1,providers.Count-2)){
    RememberSearch(key,new SearchPage{Expires=checkpoint.Expires,
     Counts=cloud?null:providers.Where(x=>results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g=>g.Key,g=>results[g.First().Name].Count),
     Seed=includeSeed?src.SeedCache:null,Films=found,Exhausted=exhausted,More=more,Summary=src.SearchSummary,Partial=failed.Count==0?null:results});
@@ -334,7 +344,9 @@ partial class TV {
   }
  }
  async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken),string workType=null,Entry episode=null){
-  var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
+  List<Entry> results;
+  try{results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);}
+  catch(FeedBusy ex){results=ex.Local;}
   var hits=results.Where(f=>!f.ShortForm&&CompatibleType(workType,f.WorkType)&&SameWork(f.Title,f.Year,title,year)).ToArray();
   if(hits.Length==0&&episode!=null){
    var aliases=results.Where(f=>!f.ShortForm&&f.WorkType!="电影"&&GimyAlias(episode,f.Site,f.Title,f.Year)).Take(2).ToArray();

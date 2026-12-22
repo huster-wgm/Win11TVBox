@@ -9,6 +9,104 @@ using System.Windows.Controls;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
+ sealed class FeedBusy:IOException {
+  public readonly List<Entry> Local;
+  public FeedBusy(List<Entry> local,bool timeout):base(timeout?"搜索超时":"搜索繁忙"){Local=local;}
+ }
+ // Keep a bounded, in-process index of catalogue metadata. A local match
+ // must fetch fresh details before it can be played or used for failover.
+ static void IndexFeed(Catalog site,List<Entry> films){
+  var rows=films.Where(x=>x.Site==site&&!String.IsNullOrEmpty(x.FilmId)&&!String.IsNullOrWhiteSpace(x.Title))
+   .Take(60).Select(x=>new Entry{Site=site,FilmId=x.FilmId,Title=x.Title,Year=x.Year,Detail=x.Detail,Label=x.Label,
+    Image=x.Image,WorkType=x.WorkType,ShortForm=x.ShortForm,LastPage=1}).ToList();
+  if(rows.Count==0)return;
+  if(site.FeedHistory==null)site.FeedHistory=new Queue<Tuple<DateTime,List<Entry>>>();
+  while(site.FeedHistory.Count>=12)site.FeedHistory.Dequeue();
+  site.FeedHistory.Enqueue(Tuple.Create(DateTime.UtcNow.AddMinutes(30),rows));
+ }
+ static List<Entry> LocalFeedHits(Catalog site,string term,int page){
+  string title=Canon(term);
+  if(page!=1||title=="")return new List<Entry>();
+  var recent=site.FeedHistory==null?Enumerable.Empty<Entry>():
+   site.FeedHistory.Reverse().Where(x=>x.Item1>DateTime.UtcNow).SelectMany(x=>x.Item2);
+  var home=CachedHome(site)??new List<Entry>();
+  var ids=new HashSet<string>();
+  return recent.Concat(home).Where(x=>x.FilmId!=null&&ids.Add(x.FilmId)&&Canon(x.Title).Contains(title))
+   .OrderByDescending(x=>Canon(x.Title)==title).Take(40).Select(x=>{
+    var copy=x.CopyWebRow();copy.Detail="本地片单  ·  "+x.Detail;copy.LastPage=1;return copy;
+   }).ToList();
+ }
+ static async Task<D> SearchFeed(Source src,int page,Func<CancellationToken,Task<D>> fetch,CancellationToken stop){
+  stop.ThrowIfCancellationRequested();
+  var site=src.Site;
+  if(site.FeedRetry<=DateTime.UtcNow){
+   D data=null;
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop)){
+    // Leave room for a local match before the aggregate search deadline.
+    limit.CancelAfter(10000);
+    try{data=await fetch(limit.Token);}
+    catch(OperationCanceledException){stop.ThrowIfCancellationRequested();}
+   }
+   stop.ThrowIfCancellationRequested();
+   if(data!=null){
+    string message=Read(data,"msg")+" "+Read(data,"message");
+    if(Items(data,"list").Any()||!(message.Contains("服务器繁忙")||message.Contains("搜索过于频繁")||
+       message.Contains("请求过于频繁")||message.IndexOf("too many requests",StringComparison.OrdinalIgnoreCase)>=0)){
+     site.FeedRetry=DateTime.MinValue;
+     return data;
+    }
+   }
+   site.FeedTimedOut=data==null;
+   site.FeedRetry=DateTime.UtcNow.AddSeconds(site.FeedTimedOut?15:60);
+  }
+  throw new FeedBusy(LocalFeedHits(site,src.Url,page),site.FeedTimedOut);
+ }
+ async Task CheckBusyFeed(){
+  var old=sources;var saved=sub;var oldList=list;var prior=parent;var oldVersions=versions;
+  const string term="仙逆",key="1|"+term;
+  SearchPage previous;recent.TryGetValue(key,out previous);recent.Remove(key);
+  try{
+   var site=new Catalog{Name="虎牙资源",Key="busy-test",Format="1",Api="https://huyazy.net/api.php/provide/vod/"};
+   var src=new Source{Name=site.Name,Site=site,Category="catalogSearch",Url=term};
+   var data=await QueryFeed(site,"ac=detail&ids=44923");
+   var films=CatalogFilms(site,data);AttachFeedDetails(films,data);
+   if(films.Single().Title!=term||films[0].Year!="2023"||films[0].NativeRow==null)throw new IOException("虎牙资源原站样片不匹配");
+   IndexFeed(site,films);
+   int calls=0;
+   Func<CancellationToken,Task<D>> busy=t=>{calls++;return Task.FromResult(Json("{'code':1,'msg':'服务器繁忙，请稍后搜索'}"));};
+   try{await SearchFeed(src,1,busy,CancellationToken.None);throw new IOException("未识别繁忙");}
+   catch(FeedBusy ex){if(ex.Local.Count!=1||ex.Local[0].NativeRow!=null)throw new IOException("索引误存播放地址");}
+   try{await SearchFeed(src,2,busy,CancellationToken.None);throw new IOException("未暂停检索");}
+   catch(FeedBusy ex){if(ex.Local.Count!=0||calls!=1)throw new IOException("重复检索或翻页串片");}
+   sources=new List<Source>{new Source{Site=site,Category="catalog",Name=site.Name}};
+   parent=null;versions=null;list=new List<Entry>();loading=true;
+   sub=new Source{Category="all",Name=term,Url=term};
+   await SearchAll(sub,1,++version,(s,p,t)=>s.Site==site?FeedPage(s,p,t):Task.FromResult(new List<Entry>()));
+   if(!sub.SearchSummary.Contains("搜索繁忙（本地片单）")||!list.Single().Detail.Contains("本地片单")||
+      !scopeTiming[ScopeKey(src)].Contains("繁忙")||recent.ContainsKey(key)&&recent[key].Partial==null)
+    throw new IOException("繁忙来源计入完整在线结果");
+   var pick=list.Single();
+   var eps=await ReadFilm(pick);
+   if(eps.Count<2||eps[0].Year!="2023")throw new IOException("本地匹配未重新取分集");
+   Log("PASS 模拟虎牙资源搜索繁忙，跳过重复查询，统一搜索显示本地片单，原站重新取得 "+eps.Count+" 集");
+   site.FeedRetry=DateTime.UtcNow.AddSeconds(-1);
+   var empty=await SearchFeed(src,1,t=>{calls++;return Task.FromResult(Json("{'list':[]}"));},CancellationToken.None);
+   if(calls!=2||site.FeedRetry!=DateTime.MinValue||Items(empty,"list").Any())throw new IOException("恢复后误用本地片单");
+   Log("PASS 冷却到期恢复在线检索，正常空结果不替换");
+   using(var cancel=new CancellationTokenSource()){
+    try{await SearchFeed(src,1,t=>{cancel.Cancel();throw new TaskCanceledException();},cancel.Token);throw new IOException("忽略取消");}
+    catch(OperationCanceledException){if(site.FeedRetry!=DateTime.MinValue)throw new IOException("取消触发冷却");}
+   }
+   try{await SearchFeed(src,1,t=>{throw new TaskCanceledException();},CancellationToken.None);throw new IOException("未处理超时");}
+   catch(FeedBusy ex){if(ex.Message!="搜索超时"||ex.Local.Count!=1)throw new IOException("超时未使用本地片单");}
+   Log("PASS 网络超时返回本地匹配，用户取消不触发冷却");
+   list=eps;await Watch(eps.First(x=>EpisodeKey(x.Title)=="集2"),true);
+   Log("PASS 虎牙资源本地片目第 2 集主窗口实播");
+  }finally{
+   recent.Remove(key);if(previous!=null)recent[key]=previous;
+   sources=old;sub=saved;parent=prior;versions=oldVersions;list=oldList;loading=false;Filter();
+  }
+ }
  static void GroupFeedLines(Catalog[] endpoints,string name,HashSet<string> used){
   if(endpoints.Length<2)return;
   string label=name;

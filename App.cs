@@ -111,6 +111,9 @@ public class Entry : System.ComponentModel.INotifyPropertyChanged {
 }
 public class Catalog {
  internal string LineGroup,ShortType;
+ internal DateTime FeedRetry;
+ internal bool FeedTimedOut;
+ internal Queue<Tuple<DateTime,List<Entry>>> FeedHistory;
  internal readonly Dictionary<string,Tuple<DateTime,List<Entry>>> WebCache=new Dictionary<string,Tuple<DateTime,List<Entry>>>();
  public string Key, Name, Api, Format;
  internal string PlaybackUrl;

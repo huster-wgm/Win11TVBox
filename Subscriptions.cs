@@ -453,12 +453,15 @@ partial class TV {
   var site=src.Site;
   bool home=src.Category=="catalog";
   var query=FeedQuery(src,p);
-  var data=MacHome(src)?await LineHome(site,p,stop,preview):await QueryFeed(site,query,stop);
+  bool index=StandardFeed(site)&&!ShortDrama(site);
+  var data=MacHome(src)?await LineHome(site,p,stop,preview):
+   index&&src.Category=="catalogSearch"?await SearchFeed(src,p,t=>QueryFeed(site,query,t),stop):await QueryFeed(site,query,stop);
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
   if(ShortDrama(site))return ShortCards(site,data);
   var films=CatalogFilms(site,data);
   if(site.Format=="1"||site.Format=="0")AttachFeedDetails(films,data);
   if(home)films.AddRange(FeedCategories(site,data,false));
+  if(index)IndexFeed(site,films);
   return films;
  }
  // Some MacCMS list and search replies already contain the full episode list.

@@ -205,6 +205,7 @@ partial class TV {
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
     if(name=="片库海报"){await CheckFeedHome();continue;}
+    if(name=="片库繁忙"){await CheckBusyFeed();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}
     if(name=="直播刷新"){await CheckStationRefresh();continue;}
     if(name=="频道合并"){await CheckStationShelf();continue;}
