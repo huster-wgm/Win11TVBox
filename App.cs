@@ -151,10 +151,8 @@ partial class TV {
    string name=RoomRule(item);
    sources.Add(new Source{Name="直播   "+name,Room=name,RoomSearch=name!=BallLabel&&name!=AllLive&&Read(item,"searchable","1")!="0"});
   }
-#if LIVEGZ
-  if(ConfigName(configUrl)=="饭太硬"&&sites.Any(GzSite))
+  if(ConfigName(configUrl)=="饭太硬"&&sites.Any(GzSite)&&PluginPackage.Available)
    sources.Add(new Source{Name="直播   "+LiveGzLabel,Room=LiveGzLabel});
-#endif
   if(ConfigName(configUrl)=="饭太硬"&&sites.Any(BallAlternative)&&!sources.Any(x=>x.Room==BallLabel))
    sources.Add(new Source{Name="直播   "+BallLabel+" · 替代",Room=BallLabel});
   var rabbit=sites.FirstOrDefault(IsRabbit);
@@ -686,7 +684,7 @@ partial class TV {
     }
     if(args.Contains("--preview")){if(args.Contains("live"))await tv.PreviewLive();else await tv.Preview();app.Shutdown();}else if(args.Contains("--test")){try{await tv.VerifySources(args.Skip(1).ToArray());}catch(Exception ex){Log(ex.ToString());}Log("done");app.Shutdown();}else await tv.Refresh();};
    if (probeShelf||probeRoom||probeVod||probeAudio||args.Contains("--test")||args.Contains("--preview")){tv.w.ShowInTaskbar=false;tv.w.ShowActivated=false;tv.w.Opacity=0;}
-   app.MainWindow=tv.w;app.Run(tv.w);
+   app.MainWindow=tv.w;try{app.Run(tv.w);}finally{PluginPackage.Release();}
   }catch(Exception ex){Log(ex.ToString());}
  }
 }

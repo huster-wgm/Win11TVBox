@@ -212,9 +212,7 @@ partial class TV {
    }
    if(BallAlternative(site)&&ConfigName(address)=="饭太硬"){
     plan.Unsupported++;
-#if LIVEGZ
-    if(GzSite(site)){plan.Details.Add(name+"    /    原插件赛程 · 直播信号待验证");continue;}
-#endif
+    if(GzSite(site)&&PluginPackage.Available){plan.Details.Add(name+"    /    原插件赛程 · 直播信号待验证");continue;}
     plan.Details.Add(name+"    /    原站未验证 · 88 看球（直播页替代）");
     continue;
    }

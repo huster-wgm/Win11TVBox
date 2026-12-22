@@ -14,14 +14,18 @@ partial class TV {
   return Read(site,"type")=="3"&&Read(site,"key")=="吃瓜"&&Read(site,"api")=="csp_LiveGzGuard";
  }
  static async Task<D> GzRequest(string key,Func<bool> cancelled){
-#if LIVEGZ
   if(!Regex.IsMatch(key,@"\A(?:1-hot|[12]-(?:0|[1-9]\d{5,11}))\z"))throw new IOException("吃瓜赛事编号无效");
-  var folder=Path.Combine(root,"plugins");
+  var folder=PluginPackage.Folder;
   var info=new ProcessStartInfo(Path.Combine(folder,"node.exe"),"LiveGz.cjs "+key){
    WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
    StandardOutputEncoding=Encoding.UTF8,RedirectStandardError=true};
   info.EnvironmentVariables.Remove("NODE_OPTIONS");
   info.EnvironmentVariables.Remove("NODE_PATH");
+  await PluginPackage.Require();
+  if(cancelled())throw new OperationCanceledException();
+  return await RunGzWorker(info,cancelled);
+ }
+ static async Task<D> RunGzWorker(ProcessStartInfo info,Func<bool> cancelled){
   using(var worker=Process.Start(info)){
    try{
     worker.BeginErrorReadLine();
@@ -40,10 +44,7 @@ partial class TV {
     try{if(!worker.HasExited)worker.Kill();}catch(InvalidOperationException){}
    }
   }
-#else
-  await Task.Yield();
-  throw new IOException("当前版本未包含吃瓜适配器");
-#endif
+
  }
  async Task<List<Entry>> GzPage(int group){
   int request=version;
