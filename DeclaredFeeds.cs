@@ -38,11 +38,26 @@ partial class TV {
    return new D{{"ua",Headers.Agent},{"referer",Headers.Referer},{"searchable",Searchable?1:0},{"changeable",Changeable?1:0}};
   }
  }
- static IEnumerable<FeedEndpoint> EndpointFields(object field,FeedEndpoint options,int depth=0,bool line=false){
+ static readonly string[] endpointKeys={"api","url","host","site","urls","lines","sites","siteUrl","siteUrls"};
+ static readonly HashSet<string> endpointSettings=new HashSet<string>(StringComparer.OrdinalIgnoreCase){
+  "name","type","key","searchable","changeable","filterable","header","headers","ua","user-agent","referer","cookie","token","ext","script","jar"
+ };
+ static IEnumerable<FeedEndpoint> EndpointFields(object field,FeedEndpoint options,int depth=0,bool line=false,bool named=false){
   if(field==null||depth>3)yield break;
   var map=field as D;
   if(map!=null){
    var nested=new FeedEndpoint(map,options);
+   // A named collection is accepted only under an explicit collection field.
+   // A single endpoint record and its request settings keep their existing meaning.
+   if(named&&!endpointKeys.Any(map.ContainsKey)){
+    foreach(var pair in map.Take(24)){
+     string label=pair.Key.Trim();
+     if(label==""||label.Length>40||label.Any(Char.IsControl)||label.Contains("://")||endpointSettings.Contains(label))continue;
+     var route=new FeedEndpoint(new D{{"name",label}},nested);
+     foreach(var item in EndpointFields(pair.Value,route,depth+1,line))yield return item;
+    }
+    yield break;
+   }
    // Only a site/line record with an explicit api can opt into a nonstandard path.
    // A plugin's own numeric type often means something entirely different.
    var format=Read(map,"type");
@@ -51,9 +66,10 @@ partial class TV {
     if(api.Length>0&&api.Length<=2048)yield return nested.At(api,format);
     yield break;
    }
-   foreach(string key in new[]{"api","url","host","site","urls","lines","sites","siteUrl","siteUrls"}){
+   foreach(string key in endpointKeys){
     object value;
-    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,nested,depth+1,key=="sites"||key=="lines"))yield return item;
+    bool sites=key=="sites"||key=="lines";
+    if(map.TryGetValue(key,out value))foreach(var item in EndpointFields(value,nested,depth+1,sites,sites||key=="urls"||key=="siteUrls"))yield return item;
    }
    yield break;
   }
@@ -77,7 +93,7 @@ partial class TV {
    catch(ArgumentException){}catch(InvalidOperationException){}
    // A serialized container has the same nesting depth as its inline equivalent.
    if(parsed is D||parsed is System.Collections.IEnumerable&&!(parsed is string))
-    foreach(var value in EndpointFields(parsed,options,depth,line))yield return value;
+    foreach(var value in EndpointFields(parsed,options,depth,line,named))yield return value;
    yield break;
   }
   foreach(var part in Regex.Split(text,@"\s*[$,|;]\s*(?=https?://)|\s+(?=https?://)",RegexOptions.IgnoreCase).Take(24))
@@ -137,7 +153,7 @@ partial class TV {
   plan.Feeds.Add(item);
   return (type=="0"?"XML":type=="1"?"JSON":"T4")+" 接口 · "+(item.Searchable?(item.Changeable?"搜索和换源":"仅搜索"):"仅浏览");
  }
- async Task CheckDeclared(bool mixed=false){
+ async Task CheckDeclared(bool mixed=false,bool named=false){
   const string url="https://example.org/tv/config.json";
   const string first="https://bfzyapi.com/api.php/provide/vod/";
   const string next="https://api.dyttcj.com/api.php/provide/vod/";
@@ -221,6 +237,25 @@ partial class TV {
      FeedFormat(first+"at/xml/?at=json")!=null||FeedFormat(first+"?at=xml&at=json")!=null)
    throw new Exception("内嵌接口类型、相对地址、参数或分组错误");
   Log("PASS XML、JSON、T4 混合声明，配置分组与权限，过滤脚本和本地地址");
+  var routeMap=Json(@"{'name':'原站','type':3,'api':'csp_Demo','changeable':false,
+   'ext':{'ua':'Parent/1','lines':{'甲':'https://example.org/inc/api.php',
+    '乙':{'name':'自定义','api':'https://example.org/typed','type':4,'changeable':true,'searchable':false,'ua':'Child/2'},
+    'token':'https://example.org/inc/apijson.php','脚本':{'type':1,'api':'https://example.org/source.js'},
+    '本机':'http://127.0.0.1/inc/api.php','重复':'https://example.org/inc/api.php'},
+    'siteUrls':{'丙':'./inc/apijson.php'},'unrelated':{'外部':'https://example.org/inc/api.php?a=2'}}}");
+  var namedRows=new List<D>{routeMap};
+  var namedFeeds=Scan(url,namedRows).Feeds;
+  if(namedFeeds.Count!=3||namedFeeds.Any(x=>x.LineGroup!="原站"||x.Changeable)||
+     namedFeeds[0].Name!="原站 · 甲"||namedFeeds[0].Agent!="Parent/1"||namedFeeds[0].Format!="0"||
+     namedFeeds[1].Name!="原站 · 自定义"||namedFeeds[1].Searchable||namedFeeds[1].Agent!="Child/2"||namedFeeds[1].Format!="4"||
+     namedFeeds[2].Name!="原站 · 丙"||namedFeeds[2].Api!="https://example.org/tv/inc/apijson.php")
+   throw new Exception("命名线路映射、地址过滤或权限继承异常");
+  var namedExt=Field(routeMap,"ext");
+  namedExt["sites"]=serializer.Serialize(namedExt["lines"]);namedExt.Remove("lines");
+  var namedImport=ParseSupplements(SupplementJson(namedRows));
+  if(namedImport.Count!=2||Read(namedImport[0],"lineGroup")!="原站"||Read(namedImport[1],"name")!="原站 · 自定义"||
+    Read(namedImport[1],"searchable")!="0"||Read(namedImport[1],"changeable")!="0")throw new Exception("命名线路补充导入异常");
+  Log("PASS 按名称分组的多线对象、显式名称、子线路权限、请求头、序列化、去重及地址过滤");
   var plan=Scan(url,sample);
   if(plan.Feeds.Count!=5||plan.Unsupported!=3||plan.FeedRows!=4||plan.Feeds[2].Api!="https://example.org/inc/api.php?token=sample"||
     plan.Feeds[2].Searchable||plan.Feeds[3].Changeable||plan.Feeds[4].Format!="0")throw new Exception("扩展字段识别错误");
@@ -229,9 +264,11 @@ partial class TV {
    var endpoints=new[]{new D{{"url",first+"at/json/"},{"changeable",true}},
      new D{{"url",next+"?at=xml"},{"searchable",true}}};
    var ext=Convert.ToBase64String(Encoding.UTF8.GetBytes(serializer.Serialize(endpoints).Insert(1,"\n  ")));
+   if(named)ext=serializer.Serialize(new D{{"urls",new D{{"首选",endpoints[0]},{"备用",endpoints[1]}}}});
    plan=Scan(url,new List<D>{new D{{"type",3},{"name","双接口"},{"api","csp_Example"},
     {"ext",ext}}});
    if(plan.Feeds.Count!=2||plan.Feeds[0].Format!="1"||plan.Feeds[1].Format!="0")throw new Exception("MacCMS 格式错误");
+   if(named&&(plan.Feeds[0].Name!="双接口 · 首选"||plan.Feeds[1].Name!="双接口 · 备用"))throw new Exception("命名线路未保留");
   }
   var original=sources;var savedCloud=cloudSites;var savedManual=manualSites;var savedList=list;
   try{

@@ -137,6 +137,49 @@ partial class TV {
   string word=Read(row,"type_id").Trim();
   return word.Length>0&&word.Length<=100&&word!="peizhi"&&!word.Any(Char.IsControl)&&!String.IsNullOrWhiteSpace(Read(row,"type_name"));
  }
+ // Only persist the public topic names and the three controls understood by this client.
+ static D TopicDocument(string text){
+  var data=Json(text.TrimStart('\uFEFF'));
+  var classes=Items(data,"class").Where(ValidBiliTopic).Take(1000)
+   .Select(x=>new D{{"type_id",Read(x,"type_id")},{"type_name",Read(x,"type_name")}}).ToList();
+  if(classes.Count==0)throw new IOException("B 站专题没有可用分类");
+  var filters=new D();
+  var source=Field(data,"filters");
+  foreach(var topic in classes){
+   var key=Read(topic,"type_id");
+   var controls=Items(source,key).Where(f=>new[]{"tid","duration","order"}.Contains(Read(f,"key")))
+    .GroupBy(f=>Read(f,"key")).Select(g=>g.First()).Select(f=>new D{
+     {"key",Read(f,"key")},{"name",Read(f,"name")},
+     {"value",Items(f,"value").Where(o=>Read(o,"n")!=""&&Read(o,"v")!=""&&Read(o,"v").Length<=100).Take(500)
+      .Select(o=>new D{{"n",Read(o,"n")},{"v",Read(o,"v")}}).ToArray()}
+    }).ToArray();
+   if(controls.Length>0)filters[key]=controls;
+  }
+  return new D{{"class",classes},{"filters",filters}};
+ }
+ static async Task<List<Entry>> TopicPage(Source src,Func<Task<byte[]>> download){
+  if(src.TopicData!=null)return BiliTopics(src,src.TopicData);
+  string key="bili-topics-v1-"+FileKey(src.Url);
+  D cached=null;
+  var fresh=src.RefreshTopic?null:CachedText(key,360);
+  var text=fresh??CachedText(key,30*24*60);
+  if(text!=null)try{cached=TopicDocument(text);}catch(ArgumentException){}catch(InvalidOperationException){}catch(IOException){}
+  if(cached!=null&&fresh!=null)src.TopicData=cached;
+  else{
+   try{
+    var bytes=await download();
+    if(bytes.Length>2000000)throw new IOException("专题分类文件过大");
+    var data=TopicDocument(Encoding.UTF8.GetString(bytes));
+    SaveText(key,new JavaScriptSerializer{MaxJsonLength=8000000}.Serialize(data));
+    src.TopicData=data;
+   }catch(Exception){
+    if(cached==null)throw;
+    src.TopicData=cached;
+   }
+  }
+  src.RefreshTopic=false;
+  return BiliTopics(src,src.TopicData);
+ }
  static List<Entry> BiliTopics(Source src,D data){
   var filters=Field(data,"filters");
   var classes=Items(data,"class").Where(ValidBiliTopic).Take(1000)
@@ -305,6 +348,26 @@ partial class TV {
   if(line!=first.Label||rows.Items.Count!=shown.Length)throw new IOException("未保留合集");
   Back();if(list!=old)throw new IOException("未返回专题");
   Log("PASS B 站合集跨 BV 主窗连播、弹幕切换、原分集隔离与返回");
+ }
+ async Task CheckTopicCache(){
+  var topics=sources.Where(s=>s.Category=="bv"&&s.Url!=null).ToList();
+  if(topics.Count==0)throw new IOException("缺少远程专题");
+  Func<Source,Source> clone=s=>new Source{Name=s.Name,Section=s.Section,Category="bv",Url=s.Url};
+  Func<List<Entry>,string> signature=items=>new JavaScriptSerializer().Serialize(items.Select(x=>new{x.Title,x.Keyword,x.BiliFilters}));
+  var fresh=await Task.WhenAll(topics.Select(s=>{var copy=clone(s);copy.RefreshTopic=true;return Catalog(copy,1);}));
+  int calls=0;
+  Func<Task<byte[]>> offline=()=>{calls++;throw new TaskCanceledException();};
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  var restored=await Task.WhenAll(topics.Select(s=>TopicPage(clone(s),offline)));
+  long ms=timer.ElapsedMilliseconds;
+  if(calls!=0||!fresh.Select(signature).SequenceEqual(restored.Select(signature)))throw new IOException("专题缓存未复用或筛选项不符");
+  var test=clone(topics[0]);test.RefreshTopic=true;
+  var fallback=await TopicPage(test,offline);
+  var invalid=clone(topics[0]);invalid.RefreshTopic=true;
+  var prior=await TopicPage(invalid,()=>Task.FromResult(Encoding.UTF8.GetBytes("{'class':[]}")));
+  if(calls!=1||signature(fallback)!=signature(fresh[0])||signature(prior)!=signature(fresh[0])||
+     signature(await TopicPage(clone(test),offline))!=signature(fresh[0])||calls!=1)throw new IOException("无效响应覆盖专题缓存");
+  Log("PASS B 站专题重建 "+topics.Count+" 组 "+restored.Sum(x=>x.Count)+" 分类 "+ms+"ms，零网络请求，强制刷新、超时和空分类隔离");
  }
  async Task CheckBiliTopics(){
   var topics=sources.Where(s=>s.Category=="bv").ToList();

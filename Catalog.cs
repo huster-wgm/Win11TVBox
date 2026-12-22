@@ -124,6 +124,7 @@ partial class TV {
     if(name=="网页片库"){await CheckWebVod();continue;}
     if(name=="扩展接口"){await CheckDeclared();continue;}
     if(name=="混合接口"){await CheckDeclared(true);continue;}
+    if(name=="命名线路"){await CheckDeclared(true,true);continue;}
     if(name=="插件别名"){await CheckPluginNames();continue;}
     if(name=="批量"||name=="接口换源"){await CheckImport(name=="接口换源");continue;}
     if(name=="分享直搜"){await CheckSeedPosts(true);continue;}
@@ -215,6 +216,7 @@ partial class TV {
     if(name=="专题筛选"){await CheckBiliOptions();continue;}
     if(name=="兔小贝"){await CheckRabbit();continue;}
     if(name=="哔哩专题"){await CheckBiliTopics();continue;}
+    if(name=="专题缓存"){await CheckTopicCache();continue;}
     if(name=="哔哩合集"){await CheckBiliCollection();continue;}
     if(name=="哔哩备线"){await CheckBiliBackup();continue;}
     if(name=="官网停滞"||name=="官网失联"||name=="官网跳转"){await CheckWebStall(name=="官网失联",name=="官网跳转");continue;}

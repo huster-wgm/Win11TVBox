@@ -21,11 +21,14 @@ partial class TV {
   if(Read(obj,"code")!="0"||!obj.ContainsKey(field)||!(obj[field] is D))throw new Exception("哔哩哔哩："+Read(obj,"message","暂时无法读取"));
   return (D)obj[field];
  }
- void AddVod(List<D> sites){
+ void AddVod(List<D> sites,bool force){
   var s=new List<Source>();
   foreach(var k in new[]{"2电影","5电视剧","3纪录片","4国创","1番剧","7综艺"})
    s.Add(new Source{Name="B 站",Section=k.Substring(1),Category="pg",Url=k.Substring(0,1)});
-  s.AddRange(sites.Select(BiliSource).Where(x=>x!=null));
+  foreach(var topic in sites.Select(BiliSource).Where(x=>x!=null)){
+   topic.RefreshTopic=force&&topic.Url!=null;
+   s.Add(topic);
+  }
   s.AddRange(sources.OrderBy(x=>x.Category==null?1:0));sources=s;
  }
  static string Cover(string url){
@@ -37,12 +40,7 @@ partial class TV {
    var data=await Request("pgc/season/index/result?season_type="+src.Url+"&order=2&sort=0&page="+p+"&pagesize=20&type=1","data");
    return Items(data,"list").Select(x=>new Entry{Title=Read(x,"title"),Label="片单",Season=Read(x,"season_id"),Image=Cover(Read(x,"cover")),Detail=Read(x,"index_show")+"   "+Read(x,"badge")+"   "+Read(x,"subTitle")+"   "+Read(x,"order")}).ToList();
   }
-  if(src.Category=="bv"){
-   var data=src.TopicData??Json(Encoding.UTF8.GetString(await Get(src.Url,desktop)).TrimStart('\uFEFF'));
-   var topics=BiliTopics(src,data);
-   if(topics.Count>0)src.TopicData=data;
-   return topics;
-  }
+  if(src.Category=="bv")return await TopicPage(src,()=>Get(src.Url,desktop));
   return await BiliSearch(src,p,System.Threading.CancellationToken.None);
  }
  static async Task<List<Entry>> Episodes(Entry e,bool collection=false){

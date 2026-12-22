@@ -105,6 +105,7 @@ class Source {
  internal DateTime ChannelsUntil;
  internal List<Entry> Channels;
  internal D TopicData;
+ internal bool RefreshTopic;
  internal D[] BiliFilters;
  internal Entry SearchPick;
  internal string SearchSummary;
@@ -176,7 +177,7 @@ partial class TV {
   AddSupplements(plan,SavedSupplements(configUrl));
   indexAvailable=plan.Indexes>0;hasSeed=plan.Seed;hasWoggWeb=plan.WoggWeb;ReadScope(plan);
   if(rabbit!=null)suggestedScope[RabbitKey]=!AllowsSearch(rabbit)?0:1;
-  AddVod(sites);AddLib(sites);AddCatalogs(plan);Find<Button>("scope").IsEnabled=true;if(sources.Count==0)throw new Exception("没有找到已适配的来源");
+  AddVod(sites,force);AddLib(sites);AddCatalogs(plan);Find<Button>("scope").IsEnabled=true;if(sources.Count==0)throw new Exception("没有找到已适配的来源");
  }
  static string[] priority={"bp-resource-dfl.bestv.cn","live.gstv.com.cn","livessws.hnntv.cn","live.vtibet.cn","srs.iyb983.cn"};
  static int Rank(Entry e){
