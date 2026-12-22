@@ -125,7 +125,17 @@ partial class TV {
   var candidates=films.Where(x=>x.IndexId==null&&!IsMdd(x.Site)&&
    (x.FilmId!=null&&x.Site!=null&&!x.Site.Cloud||x.LibPath!=null)).ToLookup(x=>Canon(x.Title));
   foreach(var g in cards.GroupBy(x=>Canon(x.Title))){
-   if(g.Count()!=1||g.Key=="")continue;
+   if(g.Key=="")continue;
+   if(g.Count()!=1){
+    if(candidates.Contains(g.Key)||candidates.Any(h=>h.Any(x=>Canon(WithoutReleaseYear(x.Title,x.Year))==g.Key))){
+     foreach(var version in g.GroupBy(CzCount).Where(x=>x.Key>0&&x.Count()==1)){
+      var row=version.First();
+      row.IndexCount=version.Key;
+      row.Detail+="  ·  核对同名版本";
+     }
+    }
+    continue;
+   }
    var hits=candidates[g.Key].ToArray();
    if(hits.Length==0)continue;
    var card=g.First();
@@ -141,29 +151,91 @@ partial class TV {
   }
   return cards;
  }
+ static int CzCount(Entry row){
+  var m=Regex.Match(row.Detail??"",@"^全\s*([1-9][0-9]{0,2})\s*集$");
+  return m.Success?Int32.Parse(m.Groups[1].Value):0;
+ }
+ static List<Entry> CzEdition(Entry film,List<Entry> parts,int count){
+  var result=new List<Entry>();
+  foreach(var line in parts.GroupBy(e=>e.Label)){
+   var items=line.ToArray();
+   if(items.Length!=count||items.Any(e=>e.ShortForm||!SameWork(e.Series,e.Year,film.Title,film.Year)))continue;
+   if(count==1){
+    var part=items[0];
+    if(!part.Single||!(Canon(part.Title)==Canon(film.Title)||
+      Regex.IsMatch(Canon(part.Title),@"^(?:HD|BD|高清|蓝光|正片|1080P|4K|超清)(?:中字|国语版?|原声|完整版)?$")))continue;
+   }else{
+    var ids=new HashSet<string>(items.Select(e=>EpisodeKey(e.Title)));
+    if(!Enumerable.Range(1,count).All(n=>ids.Contains("集"+n)))continue;
+   }
+   result.AddRange(items);
+  }
+  return result;
+ }
+ async Task CheckIndexEditions(Entry card,int generation,int click){
+  var owner=sub;
+  Func<bool> current=()=>InIndex&&sub==owner&&version==generation&&playing==click&&list.Contains(card);
+  var matching=(owner.IndexVideos??new List<Entry>()).SelectMany(x=>x.Versions??new[]{x})
+   .Where(x=>Canon(x.Title)==Canon(card.Title)||Canon(WithoutReleaseYear(x.Title,x.Year))==Canon(card.Title)).ToArray();
+  // Gz can return the same title and release year for both a film and a series.
+  var candidates=matching.Where(x=>!Gz(x.Site)||!matching.Any(other=>other!=x&&other.Site==x.Site&&other.Year==x.Year))
+   .Where(x=>!x.ShortForm&&!IsMdd(x.Site)&&(x.FilmId!=null&&x.Site!=null&&!x.Site.Cloud||x.LibPath!=null))
+   .OrderByDescending(x=>Regex.IsMatch(x.FilmId??"",@"^(gy|nl|ff|lz):")).ThenByDescending(x=>x.NativeRow!=null).Take(8).ToArray();
+  int count=card.IndexCount;
+  var verified=new Dictionary<Entry,List<Entry>>();
+  status.Text="正在核对《"+card.Title+"》的 "+count+" 集版本…";
+  var timer=System.Diagnostics.Stopwatch.StartNew();
+  using(var stop=new CancellationTokenSource(5000)){
+   var jobs=candidates.Select(async film=>{
+    try{
+     var parts=CzEdition(film,await ReadFilm(film,stop.Token),count);
+     if(parts.Count>0&&!stop.IsCancellationRequested&&current()){
+      if(verified.Count==0&&timer.ElapsedMilliseconds<4500)stop.CancelAfter(500);
+      verified[film]=parts;
+     }
+    }catch(Exception){/* Unavailable lines do not establish an edition. */}
+   }).ToArray();
+   await Task.WhenAny(Task.WhenAll(jobs),Task.Delay(5000,stop.Token));
+   stop.Cancel();
+  }
+  if(!current()||sharePage!=null||activeDeck!=null)return;
+  if(Environment.GetCommandLineArgs().Contains("--test"))Log("厂长分集核对 "+timer.ElapsedMilliseconds+"ms");
+  if(verified.Count==0){FindPoster(card);return;}
+  status.Text="已核对分集，选择年份和来源";
+  ShowIndexMenu(card,verified);
+ }
  void RememberIndexSelection(Entry card){
   var scroll=ResultsScroll(rows);
   sub.IndexSelected=card;sub.IndexOffset=scroll==null?0:scroll.VerticalOffset;
   rows.SelectedItem=card;
  }
  ContextMenu openIndexMenu;
- void ShowIndexMenu(Entry card){
+ void ShowIndexMenu(Entry card,Dictionary<Entry,List<Entry>> verified=null){
   if(openIndexMenu!=null)openIndexMenu.IsOpen=false;
-  var menu=openIndexMenu=IndexMenu(card);
+  var menu=openIndexMenu=IndexMenu(card,verified);
   menu.Closed+=(s,e)=>{if(openIndexMenu==menu)openIndexMenu=null;};
   menu.IsOpen=true;
  }
- ContextMenu IndexMenu(Entry card){
+ ContextMenu IndexMenu(Entry card,Dictionary<Entry,List<Entry>> verified=null){
   var owner=sub;int generation=version;
   Func<bool> current=()=>InIndex&&sub==owner&&version==generation&&list.Contains(card);
   var menu=new ContextMenu{PlacementTarget=rows.ItemContainerGenerator.ContainerFromItem(card) as UIElement??rows,
    MaxHeight=440,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
-  foreach(var option in card.IndexOptions){
+  foreach(var option in verified==null?card.IndexOptions:verified.Keys.ToArray()){
    var label=(String.IsNullOrEmpty(option.Year)?"年份未知":option.Year+" 年")+
     (option.ShortForm?"  ·  短剧":"")+"  ·  "+Origin(option)+
     (option.Versions==null?"":" 等 "+option.Versions.Length+" 源");
+   if(verified!=null)label="全"+card.IndexCount+"集  ·  "+label;
    var item=new MenuItem{Header=label,Tag=option,ToolTip=option.Detail};
-   item.Click+=(s,e)=>{if(current()){RememberIndexSelection(card);Play(option);}};
+   item.Click+=(s,e)=>{
+    if(!current())return;
+    RememberIndexSelection(card);
+    if(verified==null){Play(option);return;}
+    ++playing;sub.SearchPick=null;loading=false;versions=null;parent=list;oldFilter=query.Text;
+    list=verified[option];query.Clear();Filter();Adjust();
+    Find<TextBlock>("heading").Text=card.Title;
+    status.Text=Origin(option)+"   ·   已核对 "+card.IndexCount+" 集，选择分集播放";
+   };
    menu.Items.Add(item);
   }
   menu.Items.Add(new Separator());
@@ -200,6 +272,7 @@ partial class TV {
    var card=cards[i];var updated=matched[i];
    if(card.IndexId!=updated.IndexId)continue;
    changed|=card.Detail!=updated.Detail||(card.IndexMatch==null)!=(updated.IndexMatch==null);
+   card.IndexCount=updated.IndexCount;
    card.IndexOptions=updated.IndexOptions;card.IndexMatch=updated.IndexMatch;card.Detail=updated.Detail;
   }
   if(parent==null){
@@ -286,6 +359,41 @@ partial class TV {
   });
   Log("同名结果 "+card.IndexOptions.Length+"，选择 "+chosen.Header);
   chosen.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
+ }
+ async Task CheckCzEditions(){
+  if(EpisodeKey("第10集.")!="集10"||EpisodeKey("第10集预告")=="集10"||
+     WithoutReleaseYear("样片2 2024","2024")!="样片2"||WithoutReleaseYear("样片22024","2024")!="样片22024")
+   throw new Exception("尾点或年份识别错误");
+  var movie=new Entry{Title="样片",Year="2020"};
+  var demo=new List<Entry>{new Entry{Series="样片",Title="第01集",Single=true,Label="样例"}};
+  if(CzEdition(movie,demo,1).Count>0)throw new Exception("误将剧集第一集作为电影");
+  demo[0].Title="HD";
+  if(CzEdition(movie,demo,1).Count!=1)throw new Exception("未识别单片");
+  demo[0].Title="第01集";demo.Add(new Entry{Series="样片",Title="第03集",Label="样例"});
+  if(CzEdition(movie,demo,2).Count>0)throw new Exception("未排除缺集版本");
+  ChangeTab(true);ResetIndex();query.Text="唐人街探案2";
+  Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  await WaitShelf();
+  for(int i=0;i<150&&sub.Searching;i++)await Task.Delay(100);
+  await SwitchIndexTab(CzSection);await WaitShelf();
+  var cards=list;
+  foreach(int count in new[]{16,1}){
+   var card=cards.Single(x=>x.IndexCount==count);
+   Play(card);
+   for(int i=0;i<70&&InIndex&&openIndexMenu==null;i++)await Task.Delay(100);
+   var menu=openIndexMenu;
+   if(menu==null||!menu.IsOpen)throw new Exception("未匹配 "+count+" 集版本 "+status.Text);
+   var options=menu.Items.OfType<MenuItem>().Where(x=>x.Tag is Entry).ToArray();
+   Log("厂长全"+count+"集匹配 "+String.Join(" / ",options.Select(x=>x.Header.ToString())));
+   var chosen=options.OrderByDescending(x=>Origin((Entry)x.Tag)=="光影").First();
+   if(((Entry)chosen.Tag).Year!=(count==16?"2024":"2018"))throw new Exception("年份不符");
+   chosen.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
+   if(parent!=cards||!EpisodeGrid||list.GroupBy(e=>e.Label).Any(g=>g.Count()!=count))throw new Exception("选集不符");
+   await Watch(count==1?list.First():list.First(e=>EpisodeKey(e.Title)=="集2"),true);
+   Back();
+   if(!InIndex||list!=cards||rows.SelectedItem!=card)throw new Exception("未返回原厂长片目");
+  }
+  Log("PASS 厂长同名电影、剧集核对和主窗口实播，返回原片目");
  }
  async Task CheckCzUnified(bool website=false){
   var demo=CzTitles("1|电影|||");

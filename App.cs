@@ -24,7 +24,8 @@ public class Entry {
  internal D[] FeedFilters;
  internal Entry IndexMatch;
  internal Entry[] IndexOptions;
- public string ShelfAction{get{return IndexMatch==null&&IndexOptions==null?"\uE721":"\uE8FD";}}
+ internal int IndexCount;
+ public string ShelfAction{get{return IndexMatch==null&&IndexOptions==null&&IndexCount==0?"\uE721":"\uE8FD";}}
  internal string RelayUrl,SharePath,Referer;
  internal int LastPage; // Zero means this provider did not report a page count.
  public bool RabbitVideo{get;internal set;}
@@ -346,6 +347,7 @@ partial class TV {
    return;
   }
   if(InDrive&&e.FolderPath!=null){driveFolder=e.FolderPath;ShowList(1);return;}
+  if(InIndex&&e.IndexCount>0){await CheckIndexEditions(e,v,id);return;}
   if(InIndex&&e.IndexOptions!=null){ShowIndexMenu(e);return;}
   if(InIndex&&e.IndexMatch!=null){RememberIndexSelection(e);e=e.IndexMatch;}
   if(e.IndexId!=null||IsDiscovery(e.Site)){FindPoster(e);return;}

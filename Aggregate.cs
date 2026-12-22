@@ -46,7 +46,7 @@ partial class TV {
   string title=(name??"").Trim();
   if(!Regex.IsMatch(year??"",@"^(19|20)\d{2}$")||!title.EndsWith(year,StringComparison.Ordinal))return title;
   string stem=title.Substring(0,title.Length-4).TrimEnd();
-  return stem.Length>=2&&!Char.IsDigit(stem[stem.Length-1])?stem:title;
+  return stem.Length>=2&&(!Char.IsDigit(stem[stem.Length-1])||stem.Length<title.Length-4)?stem:title;
  }
  static bool SameWork(string left,string a,string right,string b){
   if(!SameYear(a,b))return false;
@@ -55,6 +55,7 @@ partial class TV {
  }
  static string EpisodeKey(string name){
   string s=Canon(name);
+  s=Regex.Replace(s,@"(?<=\d[集话期])[.。]$","");
   var m=Regex.Match(s,@"^(?:第|EP)?0*(\d+)(集|话|期)?$");
   if(!m.Success)return s;
   return (m.Groups[2].Value=="期"?"期":"集")+m.Groups[1].Value;
