@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Controls;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 partial class TV {
@@ -46,10 +48,7 @@ partial class TV {
   }
 
  }
- async Task<List<Entry>> GzPage(int group){
-  int request=version;
-  var result=await GzRequest(new[]{"1-0","2-0","1-hot"}[group],()=>request!=version);
-  var now=DateTime.UtcNow;
+ static List<Entry> GzCards(D result,DateTime now){
   var rows=new List<Entry>();
   var seen=new HashSet<string>();
   foreach(var item in Items(result,"list")){
@@ -60,15 +59,60 @@ partial class TV {
    var start=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(seconds);
    if(start<now.AddMinutes(-150)||start>now.AddHours(48))continue;
    var sport=id[0]=='1'?"足球":"篮球";
-   var league=RoomText(Read(item,"league"));
+   var name=RoomText(Read(item,"name"));
+   var prefix=Regex.Match(name,@"^\[([^\[\]]{1,32})\]\s*");
+   var league=prefix.Groups[1].Value;
+   var teams=Regex.Match(name.Substring(prefix.Length),@"^(.{1,64}?) VS (.{1,64})$");
    var title=sport+" · "+(league==""?"赛事":league);
    var number="场次 "+id.Substring(2);
    var time=start.AddHours(8).ToString("MM-dd HH:mm");
-   rows.Add(new Entry{Room=LiveGzLabel,Id=id,Label="LIVE",MatchStart=start,Upcoming=start>now,Number=time,
-    Title=title+"   "+number,HomeTeam=title,AwayTeam=number,ChannelGroup="吃瓜",Detail=time+"   "+title+"   "+number});
+   var card=new Entry{Room=LiveGzLabel,Id=id,Label="LIVE",MatchStart=start,Upcoming=start>now,Number=time,
+    Title=title+"   "+number,HomeTeam=title,AwayTeam=number,ChannelGroup="吃瓜",Detail=time+"   "+title+"   "+number};
+   if(teams.Success){
+    card.GzTeams=true;card.ChannelGroup=title;
+    card.HomeTeam=teams.Groups[1].Value;card.AwayTeam=teams.Groups[2].Value;
+    card.Title=teams.Value;card.Detail+="   "+card.Title;
+   }
+   rows.Add(card);
   }
-  if(autoSwitch)foreach(var index in gzIndex)index.Decorate(rows);
   return rows.OrderBy(x=>x.Upcoming).ThenBy(x=>Math.Abs((x.MatchStart-now).TotalSeconds)).ToList();
+ }
+ async Task<List<Entry>> GzPage(int group){
+  int request=version;
+  var result=await GzRequest(new[]{"1-0","2-0","1-hot"}[group],()=>request!=version);
+  var cards=GzCards(result,DateTime.UtcNow);
+  if(autoSwitch)foreach(var index in gzIndex)index.Decorate(cards);
+  return cards;
+ }
+ CancellationTokenSource gzNames;
+ void GzNamesButton(StackPanel strip){
+  if(!autoSwitch||loading||!list.Any(x=>x.Room==LiveGzLabel&&!x.Upcoming&&!x.GzTeams))return;
+  var button=new Button{Content=gzNames==null?"核对队名":"核对中…",IsEnabled=gzNames==null,FontSize=13,
+   ToolTip="查询 88 看球已开赛场次，按项目、编号和开赛时间核对双方队名"};
+  button.Click+=async(s,e)=>await UpdateGzNames();
+  strip.Children.Add(button);
+ }
+ async Task UpdateGzNames(){
+  if(gzNames!=null||!autoSwitch||!InRooms||section.Room!=LiveGzLabel)return;
+  var cards=list;int request=version;
+  Func<bool> stale=()=>version!=request||list!=cards||!autoSwitch||activeDeck!=null||!InRooms||section.Room!=LiveGzLabel;
+  using(var limit=gzNames=new CancellationTokenSource(9000)){
+   try{
+    Shortcuts();
+    status.Text="正在核对 88 看球同场队名…";
+    var games=await BallPage(0,limit.Token);
+    foreach(var group in cards.Where(x=>!x.Upcoming&&!x.GzTeams).GroupBy(x=>x.Id[0])){
+     if(stale())return;
+     var candidates=games.Where(g=>group.Any(x=>SameGzTime(x,g)));
+     var index=new GzMatchIndex();
+     await FindLiveGzMatch(group.First().Id,candidates,e=>BallStreams(e,limit.Token),()=>stale()||limit.IsCancellationRequested,index);
+     if(stale())return;
+     if(index.Decorate(cards)>0){gzIndex[group.Key-'1']=index;Filter(true);}
+    }
+    if(!stale())status.Text="已开赛场次中 "+cards.Count(x=>x.GzTeams&&!x.Upcoming)+" 场可按队名搜索，其余保留场次编号";
+   }catch(Exception){if(!stale())status.Text="队名核对未完成，请稍后重试";}
+   finally{gzNames=null;if(InRooms&&section.Room==LiveGzLabel)Shortcuts();}
+  }
  }
  sealed class GzLine {public string Url,UA,Name;}
  static List<GzLine> GzLines(D result,string id,string previous=null){
@@ -85,6 +129,33 @@ partial class TV {
    lines.Add(new GzLine{Url=url,UA=headers.Agent,Name=path.Contains("hd-zh-")?"中文解说":path.Contains("hd-en-")?"英文解说":"赛场原声"});
   }
   return lines;
+ }
+ async Task CheckGzNames(){
+  var now=DateTime.UtcNow;
+  var sample=GzCards(new D{{"list",new object[]{
+   new D{{"name","[NBA] 甲 VS 乙"},{"id","2-123456"},{"time",(long)(now.AddMinutes(20)-new DateTime(1970,1,1)).TotalSeconds}}
+  }}},now).Single();
+  if(!sample.GzTeams||!sample.Upcoming||sample.AwayTeam!="乙"||sample.ChannelGroup!="篮球 · NBA")throw new IOException("原始标题识别失败");
+  ChangeTab(false);
+  nav.SelectedItem=sources.Single(x=>x.Room==LiveGzLabel);
+  section.RoomGroup=1;ShowList(1);await WaitShelf();
+  Func<Button> find=()=>Find<StackPanel>("shortcuts").Children.OfType<Button>().SingleOrDefault(b=>Equals(b.Content,"核对队名"));
+  bool saved=autoSwitch;
+  try{
+   autoSwitch=false;Shortcuts();
+   if(find()!=null)throw new IOException("关闭自动换源仍提供队名查询");
+   autoSwitch=true;Shortcuts();
+   var button=find();
+   if(button==null)throw new IOException("没有可核对场次 "+status.Text);
+   var timer=Stopwatch.StartNew();
+   button.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+   for(int i=0;gzNames!=null&&i<120;i++)await Task.Delay(100);
+   var game=list.FirstOrDefault(x=>x.GzTeams&&x.Detail.Contains("88 看球同场"));
+   if(gzNames!=null||game==null)throw new IOException("没有匹配的比赛 "+status.Text);
+   query.Text=game.HomeTeam;Filter();
+   if(!rows.Items.Contains(game)||!liveQueue.Contains(game)||activeDeck!=null||game.Url!=null)throw new IOException("队名过滤或播放状态错误");
+   Log("PASS 吃瓜队名核对 "+list.Count(x=>x.GzTeams)+" 场 "+timer.ElapsedMilliseconds+"ms，筛选 "+game.Title+"，未启动播放");
+  }finally{autoSwitch=saved;query.Clear();Shortcuts();}
  }
  async Task CheckGzSwitch(){
   ChangeTab(false);

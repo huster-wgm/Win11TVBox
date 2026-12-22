@@ -19,8 +19,8 @@ async function read(key){
    for(const row of result.list.slice(0,100)){
     const id=/^([12])###([1-9]\d{5,11})$/.exec(row.vod_id);
     if(!id||key!=='1-hot'&&id[1]!==key[0])continue;
-    const league=/^\[([^\[\]\x00-\x1f]{1,32})\]/.exec(String(row.vod_name));
-    list.push({id:id[1]+'-'+id[2],league:league?.[1]||'',time:Number(row.vod_remarks)});
+    const name=String(row.vod_name||'');
+    list.push({id:id[1]+'-'+id[2],name:name.length<=180&&!/[\x00-\x1f]/.test(name)?name:'',time:Number(row.vod_remarks)});
    }
    return {list};
   }

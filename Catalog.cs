@@ -152,6 +152,7 @@ partial class TV {
     if(name=="组件异常"){await CheckRejectedPackage();continue;}
     if(name=="兼容组件"||name=="精简组件"){await CheckPackage(name=="兼容组件");continue;}
     if(name=="吃瓜换场"){await CheckGzSwitch();continue;}
+    if(name=="吃瓜队名"){await CheckGzNames();continue;}
     if(name=="吃瓜播放"){await CheckGzPage(true);continue;}
     if(name=="吃瓜赛程"){await CheckGzPage();continue;}
     if(name=="吃瓜同场"){await CheckLiveGz();continue;}

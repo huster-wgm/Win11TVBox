@@ -29,7 +29,7 @@ partial class TV {
   return count==0?"此分类暂无直播，可查看未来 24 小时赛程":"88 看球   ·   公开替代线路   ·   可筛选球队或赛事，部分场次暂无信号";
  }
  static int MatchSport(string league){
-  if(Regex.IsMatch(league,@"^(?:NBA|WNBA|CBA|NCAA|NBL|WCBA|FIBA)|篮球|男篮|女篮",RegexOptions.IgnoreCase))return 3;
+  if(Regex.IsMatch(league,@"^(?:NBA|WNBA|CBA|WNCAA|NCAA|NBL|WCBA|FIBA)|篮球|男篮|女篮",RegexOptions.IgnoreCase))return 3;
   if(Regex.IsMatch(league,@"^(?:英超|英冠|西甲|意甲|德甲|法甲|欧冠|欧联|欧协联|中超|中甲|亚冠|美职联|足总杯|世预赛|荷甲|葡超|西乙|德乙|意乙|日职联|韩K联)|足球|男足|女足"))return 2;
   return 0;
  }
@@ -158,6 +158,9 @@ partial class TV {
   // The public feed wraps its base64 JSON in a six-character prefix and a two-character suffix.
   return BallLinks(Json(Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(6,payload.Length-8)))));
  }
+ static bool SameGzTime(Entry card,Entry match){
+  return Math.Abs((match.MatchStart-card.MatchStart.AddHours(8)).TotalMinutes)<=15;
+ }
  // Keep match metadata only. Signal URLs can expire or change between clicks.
  sealed class GzMatchIndex {
   public DateTime Until;
@@ -171,7 +174,7 @@ partial class TV {
    foreach(var row in rows.Where(x=>x.Room==LiveGzLabel&&!x.Upcoming&&!x.GzTeams&&x.MatchStart!=default(DateTime))){
     var match=Get(row.Id);
     if(match==null||String.IsNullOrWhiteSpace(match.HomeTeam)||String.IsNullOrWhiteSpace(match.AwayTeam)||
-       Math.Abs((match.MatchStart-row.MatchStart.AddHours(8)).TotalMinutes)>15)continue;
+       !SameGzTime(row,match))continue;
     row.ChannelGroup=row.HomeTeam;
     row.HomeTeam=match.HomeTeam;row.AwayTeam=match.AwayTeam;
     row.Title=match.HomeTeam+" VS "+match.AwayTeam;
@@ -182,7 +185,8 @@ partial class TV {
   }
  }
  readonly GzMatchIndex[] gzIndex={new GzMatchIndex(),new GzMatchIndex()};
- async Task<Tuple<Entry,List<string>>> ResolveLiveGz(string id,Func<bool> cancelled,CancellationToken stop){
+ async Task<Tuple<Entry,List<string>>> ResolveLiveGz(Entry room,Func<bool> cancelled,CancellationToken stop){
+  string id=room.Id;
   var index=gzIndex[id[0]-'1'];
   var prior=index.Until;
   var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -191,6 +195,7 @@ partial class TV {
   if(Environment.GetCommandLineArgs().Contains("--test"))
    Log("吃瓜同场"+(prior==index.Until?"复用赛程":"更新赛程")+" "+timer.ElapsedMilliseconds+"ms");
   if(InRooms&&section.Room==LiveGzLabel&&index.Decorate(list)>0)Filter(true);
+  if(result!=null&&room.MatchStart!=default(DateTime)&&!SameGzTime(room,result.Item1))return null;
   return result;
  }
  static async Task<Tuple<Entry,List<string>>> LookupGz(GzMatchIndex index,string id,Func<Task<List<Entry>>> schedule,

@@ -300,6 +300,7 @@ partial class TV {
   finally{Find<Button>("reload").IsEnabled=true;Find<Button>("settings").IsEnabled=true;}
  }
  async void ShowList(int p){
+  if(gzNames!=null)gzNames.Cancel();
   CloseTopicPanel();
   ClearChannelSearch();
   int id=++version;
@@ -632,7 +633,11 @@ partial class TV {
   Find<Button>("scope").Click+=(s,e)=>EditScope();
 
 
-  Find<Button>("auto").Click+=(s,e)=>{autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";};
+  Find<Button>("auto").Click+=(s,e)=>{
+   autoSwitch=!autoSwitch;Find<Button>("auto").Content=autoSwitch?"自动换源  开":"自动换源  关";
+   if(!autoSwitch&&gzNames!=null){gzNames.Cancel();status.Text="已取消队名核对";}
+   if(InRooms&&section.Room==LiveGzLabel)Shortcuts();
+  };
   Find<Button>("vod").ToolTip="点播片库";
   Find<Button>("search").Click+=async(s,e)=>{if(!Find<Button>("search").IsEnabled)return;string term=query.Text.Trim();if(InDrive||InDriveSearch){StartDriveSearch(term);return;}if(term.Contains("://")){query.Clear();OpenAddress(term);return;}if(term==""||term.Length>100){status.Text=IsLive?"请输入 1 到 100 字的直播关键词":"请在右上角输入 1 到 100 字的片名";return;}if(CanSearchReplay){StartReplaySearch(sub??section,term);return;}if(IsLive&&!InRooms){await SearchChannels(term);return;}if(InRooms){section.RoomQuery=term;ShowList(1);return;}if(loading&&sub!=null&&sub.Category=="all"&&sub.Url==term){query.Clear();return;}parent=null;sub=new Source{Name=term,Url=term,Category="all",Section=InSeedShelf?SeedPosts:CloudResults?(sub!=null&&(ManualMode(sub.Section)||sub.Section==SeedPosts)?sub.Section:"cloud"):InIndex?CzSection:null};ShowList(1);};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find<Button>("search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};

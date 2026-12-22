@@ -442,7 +442,7 @@ partial class TV {
     Tuple<Entry,List<string>> match;
     using(var stop=new System.Threading.CancellationTokenSource(6000)){
      try{
-      match=await tv.ResolveLiveGz(room.Id,()=>closed||!tv.autoSwitch,stop.Token);
+      match=await tv.ResolveLiveGz(room,()=>closed||!tv.autoSwitch,stop.Token);
      }catch(OperationCanceledException){
       if(closed)throw;
       throw new System.IO.IOException(tv.autoSwitch?"同场信号查询超时":"已关闭自动换源");

@@ -252,6 +252,7 @@ partial class TV {
    button.Click+=(s,e)=>{overflow.PlacementTarget=button;overflow.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;overflow.IsOpen=true;};
    strip.Children.Add(button);
   }
+  if(section.Room==LiveGzLabel)GzNamesButton(strip);
  }
  async Task WaitRoomList(){
   for(int n=0;n<220&&loading;n++)await Task.Delay(100);
