@@ -204,6 +204,7 @@ partial class TV {
     if(name=="瓜子网页"||name=="瓜子详情复用"){await CheckGz(name=="瓜子详情复用");continue;}
     if(name=="搜索范围"){await CheckScope();continue;}
     if(name=="片库分类"){await CheckFeedCategories();continue;}
+    if(name=="片库海报"){await CheckFeedHome();continue;}
     if(name=="直播搜索"){await CheckChannelSearch();continue;}
     if(name=="直播刷新"){await CheckStationRefresh();continue;}
     if(name=="频道合并"){await CheckStationShelf();continue;}

@@ -435,7 +435,6 @@ partial class TV {
  static string FeedQuery(Source src,int p){
   bool home=src.Category=="catalog",search=src.Category=="catalogSearch";
   var site=src.Site;
-  if(home&&site.LineGroup!=null&&site.Format=="1")return "ac=detail&pg="+p;
   if(ShortDrama(site))return "ac=detail&t="+site.ShortType+"&pg="+p+(search?"&wd="+Uri.EscapeDataString(src.Url):"");
   if(search&&site.Format=="1"&&FeedFormat(site.Api)=="1")
    return "ac=detail&pg="+p+"&wd="+Uri.EscapeDataString(src.Url);
@@ -445,12 +444,16 @@ partial class TV {
    "ac="+(site.Format=="0"?"videolist":"detail")+"&t="+Uri.EscapeDataString(src.Url)+(site.Format=="4"?"&ext="+FeedExt(src):"");
   return q+"&pg="+p;
  }
- static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken)){
+ static bool MacHome(Source src){
+  var site=src.Site;
+  return src.Category=="catalog"&&StandardFeed(site)&&!ShortDrama(site)&&
+   (site.Format=="1"&&site.LineGroup!=null||FeedFormat(site.Api)==site.Format);
+ }
+ static async Task<List<Entry>> FeedPage(Source src,int p,CancellationToken stop=default(CancellationToken),Action<D> preview=null){
   var site=src.Site;
   bool home=src.Category=="catalog";
   var query=FeedQuery(src,p);
-  var data=home&&site.LineGroup!=null&&site.Format=="1"&&p==1?
-   await LineHome(site,query,stop):await QueryFeed(site,query,stop);
+  var data=MacHome(src)?await LineHome(site,p,stop,preview):await QueryFeed(site,query,stop);
   if(!data.ContainsKey("list")&&!data.ContainsKey("class"))throw new IOException("未返回片库数据");
   if(ShortDrama(site))return ShortCards(site,data);
   var films=CatalogFilms(site,data);

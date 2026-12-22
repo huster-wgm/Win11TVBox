@@ -102,6 +102,7 @@ partial class TV {
     Image=Read(x,"image").StartsWith("https://")?Read(x,"image"):null,FilmId=Read(x,"film")==""?null:Read(x,"film"),
     CategoryParent=Read(x,"group"),FeedFilters=site.Format=="4"?ReadFilters(x,"filters"):null,
     TypeId=Read(x,"type")==""?null:Read(x,"type"),Year=Read(x,"year"),LastPage=Convert.ToInt32(Read(x,"last","0"))}).Where(x=>x.TypeId!=null||x.FilmId!=null).ToList();
+   if(category==null&&StandardFeed(site)&&items.Any(x=>x.FilmId!=null)&&items.All(x=>x.Image==null))fresh=false;
    return items.Count>0?items:null;
   }catch(Exception){return null;}
  }

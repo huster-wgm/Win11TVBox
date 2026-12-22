@@ -17,13 +17,74 @@ partial class TV {
   foreach(var site in endpoints)site.LineGroup=label;
  }
  // Some providers return posters only with ac=detail and categories only with ac=list.
- static Task<D> LineHome(Catalog site,string query,CancellationToken stop){
-  return LineHome(token=>QueryFeed(site,query,token),token=>QueryFeed(site,"ac=list&pg=1",token),stop);
+ static async Task<D> LineHome(Catalog site,int page,CancellationToken stop,Action<D> preview){
+  string query="ac="+(site.Format=="0"?"videolist":"detail")+"&pg="+page;
+  Func<CancellationToken,Task<D>> readList=token=>QueryFeed(site,"ac=list&pg="+page,token);
+  // Single JSON catalogues often include posters in the much smaller list response.
+  if(site.Format=="1"&&site.LineGroup==null){
+   var list=await readList(stop);
+   if(!NeedsPosters(list))return list;
+   readList=token=>Task.FromResult(list);
+  }
+  else if(page>1){
+   var full=await OptionalLine(token=>QueryFeed(site,query,token),stop);
+   stop.ThrowIfCancellationRequested();
+   if(full!=null&&Items(full,"list").Any())return full;
+   return await readList(stop);
+  }
+  return await LineHome(token=>QueryFeed(site,query,token),readList,stop,preview);
+ }
+ static bool NeedsPosters(D data){
+  var movies=Items(data,"list").Where(x=>Read(x,"vod_id")!="");
+  return movies.Any()&&!movies.Any(x=>Read(x,"vod_pic").StartsWith("https://",StringComparison.OrdinalIgnoreCase));
+ }
+ static void FillPosters(List<Entry> cards,List<Entry> full){
+  var details=full.Where(x=>x.FilmId!=null).ToLookup(x=>x.FilmId);
+  foreach(var group in cards.Where(x=>x.FilmId!=null).GroupBy(x=>x.FilmId)){
+   if(group.Count()!=1)continue;
+   var card=group.First();
+   var matches=details[card.FilmId];
+   if(matches.Count()!=1)continue;
+   var item=matches.First();
+   if(item.Site!=card.Site||Canon(card.Title)!=Canon(item.Title)||!SameYear(card.Year,item.Year)||
+      !CompatibleType(card.WorkType,item.WorkType))continue;
+   card.AddPoster(item);
+  }
+ }
+ async Task<List<Entry>> LoadFeedHome(Source src,int p,int id){
+  List<Entry> preview=null;
+  using(var batch=new CancellationTokenSource()){
+   subscriptionSearch=batch;
+   try{
+    var full=await FeedPage(src,p,batch.Token,data=>{
+     if(version!=id||parent!=null)return;
+     var cards=CatalogFilms(src.Site,data);
+     if(cards.Count==0)return;
+     cards.AddRange(FeedCategories(src.Site,data,false));
+     list=preview=cards;loading=false;
+     if(p==1)ReadSections(src);
+     Find<Button>("next").IsEnabled=HasNextPage(cards,p);
+     status.Text=src.Site.Name+"   ·   正在补充海报，可直接选片";
+     Filter();
+    });
+    if(preview==null)return full;
+    if(version!=id)return null;
+    FillPosters(preview,full);
+    if(p==1&&!preview.Any(x=>x.TypeId!=null)&&full.Any(x=>x.TypeId!=null)){
+     preview.AddRange(full.Where(x=>x.TypeId!=null));
+     ReadSections(src);
+     if(list==preview&&parent==null)Shortcuts();
+    }
+    if(p==1)RememberHome(src.Site,preview);
+    if(list==preview&&parent==null)status.Text=CatalogHint(src.Site);
+    return null; // The visible rows and their selection are already in place.
+   }finally{if(subscriptionSearch==batch)subscriptionSearch=null;}
+  }
  }
  static async Task<D> OptionalLine(Func<CancellationToken,Task<D>> read,CancellationToken stop){
   try{return await read(stop);}catch(Exception){return null;}
  }
- static async Task<D> LineHome(Func<CancellationToken,Task<D>> readDetail,Func<CancellationToken,Task<D>> readList,CancellationToken stop){
+ static async Task<D> LineHome(Func<CancellationToken,Task<D>> readDetail,Func<CancellationToken,Task<D>> readList,CancellationToken stop,Action<D> preview=null){
   using(var detailStop=CancellationTokenSource.CreateLinkedTokenSource(stop))
   using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop)){
    var detail=OptionalLine(readDetail,detailStop.Token);
@@ -36,15 +97,18 @@ partial class TV {
     }
    }
    var types=await categories;
-   if(types!=null&&Items(types,"class").Any()&&Items(types,"list").Any()&&!detail.IsCompleted){
-    // Some ac=list responses already include browsable titles. Don't wait 16s for posters.
-    if(await Task.WhenAny(detail,Task.Delay(1000,stop))!=detail){
+   stop.ThrowIfCancellationRequested();
+   if(types!=null&&Items(types,"list").Any()&&!detail.IsCompleted){
+    if(NeedsPosters(types)){
+     if(preview!=null)preview(types);
+    }else if(await Task.WhenAny(detail,Task.Delay(1000,stop))!=detail){
      detailStop.Cancel();stop.ThrowIfCancellationRequested();return types;
     }
    }
    var data=await detail;
    stop.ThrowIfCancellationRequested();
    if(data==null||!Items(data,"list").Any())return types??data??new D();
+   if(types!=null&&Items(types,"list").Any()&&!NeedsPosters(types)&&NeedsPosters(data))return types;
    if(!Items(data,"class").Any()&&types!=null&&types.ContainsKey("class"))data["class"]=types["class"];
    return data;
   }
@@ -102,8 +166,55 @@ partial class TV {
     Searchable=AllowsSearch(site),Changeable=AllowsSwitch(site)});
   }
  }
+ async Task CheckFeedHome(){
+  var bare=Json("{'class':[{'type_id':'1','type_name':'电影'}],'list':[{'vod_id':'1','vod_name':'样例'}]}");
+  var rich=Json("{'list':[{'vod_id':'1','vod_name':'样例','vod_pic':'https://example.org/poster.jpg'}]}");
+  if(!NeedsPosters(bare)||NeedsPosters(rich)||NeedsPosters(Json("{'list':[]}")))throw new IOException("片库封面判断错误");
+  var merged=await LineHome(t=>Task.FromResult(rich),t=>Task.FromResult(bare),CancellationToken.None);
+  if(merged!=rich||!Items(merged,"class").Any())throw new IOException("补图后丢失分类");
+  if(await LineHome(t=>{throw new IOException();},t=>Task.FromResult(bare),CancellationToken.None)!=bare)
+   throw new IOException("补图失败丢失列表");
+  Log("PASS 保留已有海报、补图保留分类、详情失败回退列表");
+  var gate=new TaskCompletionSource<D>();
+  D preview=null;
+  var pending=LineHome(t=>gate.Task,t=>Task.FromResult(bare),CancellationToken.None,d=>preview=d);
+  if(preview!=bare||pending.IsCompleted)throw new IOException("慢详情阻塞片单");
+  var demo=new Catalog{Name="测试"};
+  var original=CatalogFilms(demo,preview);
+  var chosen=original.Single();
+  var selector=new ListBox{ItemsSource=original,SelectedItem=chosen};
+  var bound=new TextBlock();
+  bound.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("SelectedItem.Image"){Source=selector});
+  gate.SetResult(rich);
+  var updates=CatalogFilms(demo,await pending);
+  var mismatch=updates[0].CopyWebRow();mismatch.Title="另一部";
+  FillPosters(original,new List<Entry>{mismatch});
+  FillPosters(original,new List<Entry>{updates[0],updates[0]});
+  if(chosen.Image!=null)throw new IOException("重名或重复编号误补图");
+  FillPosters(original,updates);
+  if(selector.SelectedItem!=chosen||bound.Text!=updates[0].Image||chosen!=original.Single())throw new IOException("补图未更新原卡片");
+  Log("PASS 先显示片单，迟到海报原位更新，片名冲突与重复编号隔离");
+  var plan=Scan(DefaultAddress,new List<D>{
+   new D{{"name","独立 XML"},{"type",0},{"api","https://api.dyttcj.com/api.php/provide/vod/?at=xml"}},
+   new D{{"name","独立 JSON"},{"type",1},{"api","https://bfzyapi.com/api.php/provide/vod/at/json/"}}});
+  foreach(var site in plan.Feeds){
+   var src=new Source{Category="catalog",Name=site.Name,Site=site};
+   var first=await NativePage(src,1);
+   var next=await NativePage(src,2);
+   var films=first.Where(f=>f.FilmId!=null).ToList();
+   int images=films.Count(f=>f.Image!=null),categories=first.Count(f=>f.TypeId!=null);
+   Log(site.Name+" 首页 "+films.Count+" 海报 "+images+" 分类 "+categories+" 第二页海报 "+next.Count(f=>f.Image!=null));
+   if(images==0||categories==0||!HasNextPage(first,1)||!next.Any(f=>f.Image!=null&&!films.Any(x=>x.FilmId==f.FilmId)))
+    throw new IOException(site.Name+" 分类、海报或翻页异常");
+   if(site.Format=="0"){
+    var pick=films.First(f=>f.NativeRow!=null);
+    if((await ReadFilm(pick)).Count==0)throw new IOException("未复用 XML 分集");
+    Log("PASS XML 首页复用分集 "+pick.Title);
+   }
+  }
+ }
  async Task CheckFyLines(){
-  var metadata=Json("{'class':[{'type_id':'1','type_name':'电影'}],'list':[{'vod_id':'1','vod_name':'样例'}]}");
+  var metadata=Json("{'class':[{'type_id':'1','type_name':'电影'}],'list':[{'vod_id':'1','vod_name':'样例','vod_pic':'https://example.org/poster.jpg'}]}");
   var cancelled=new TaskCompletionSource<bool>();
   var fallback=await LineHome(async token=>{
    try{await Task.Delay(10000,token);}finally{cancelled.TrySetResult(token.IsCancellationRequested);}
