@@ -68,7 +68,9 @@ partial class TV {
   if(a.FeedSound!=b.FeedSound||!CompatibleType(a.WorkType,b.WorkType))return false;
   // A one-item playlist labelled "01" can be a movie or an unfinished series.
   if(a.Single!=b.Single&&(a.WorkType!="剧集"||b.WorkType!="剧集"))return false;
-  if(Canon(a.Series)==""||!SameWork(a.Series,a.Year,b.Series,b.Year))return false;
+  if(Canon(a.Series)=="")return false;
+  if(!SameWork(a.Series,a.Year,b.Series,b.Year))
+   return GimyAlias(a,b.Site,b.Series,b.Year)&&!b.Single&&!b.ShortForm&&b.WorkType!="电影"&&EpisodeKey(a.Title)==EpisodeKey(b.Title);
   var x=EpisodeKey(a.Title);var y=EpisodeKey(b.Title);
   if(x!=""&&x==y)return true;
   const string movie="^(正片|(?:HD|BD)(?:中字|国语版?|高清)?|高清|全集|集1|1080P|蓝光)$";
@@ -272,9 +274,15 @@ partial class TV {
   }
   return data;
  }
- async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken),string workType=null){
+ async Task<List<Entry>> Equivalent(Source src,string title,string year,Func<bool> cancel,Entry known=null,CancellationToken stop=default(CancellationToken),string workType=null,Entry episode=null){
   var results=known!=null?new List<Entry>{known}:await SearchProvider(src,1,stop);
   var hits=results.Where(f=>!f.ShortForm&&CompatibleType(workType,f.WorkType)&&SameWork(f.Title,f.Year,title,year)).ToArray();
+  if(hits.Length==0&&episode!=null){
+   var aliases=results.Where(f=>!f.ShortForm&&f.WorkType!="电影"&&GimyAlias(episode,f.Site,f.Title,f.Year)).Take(2).ToArray();
+   if(aliases.Length!=1||cancel())return null;
+   var episodes=await ReadFilm(aliases[0],stop);
+   return episodes.Any(x=>MatchEpisode(episode,x))?episodes:null;
+  }
   if((Gz(src.Site)||Pd(src.Site))&&year!="")hits=hits.Where(f=>f.Year==year).ToArray();
   if(hits.Length>3||hits.Length>1&&year=="")return null;
   var matches=new List<List<Entry>>();
@@ -315,10 +323,12 @@ partial class TV {
  IEnumerable<Func<CancellationToken,Task<List<Entry>>>> AlternativeJobs(Entry original,string title,Entry[] grouped,Func<bool> cancel){
   // A Guazi short drama with a placeholder year can share its title with a series.
   if(original.ShortForm||ShortDrama(original.Site)||Gz(original.Site)&&String.IsNullOrEmpty(original.Year))yield break;
-  var plans=Providers(WithoutReleaseYear(title,original.Year),false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
+  var search=WithoutReleaseYear(title,original.Year);
+  if(original.PlayId!=null)search=GimyBase(original.Site,search);
+  var plans=Providers(search,false).Where(s=>s.Name!=Origin(original)).Select(s=>new{
    Provider=s,Known=(grouped??new Entry[0]).FirstOrDefault(f=>f.Site==s.Site&&Origin(f)==s.Name&&CompatibleType(original.WorkType,f.WorkType)&&SameWork(f.Title,f.Year,title,original.Year))
   }).OrderByDescending(x=>x.Known!=null).ThenByDescending(x=>x.Known!=null&&KnownNativeFilm(x.Known)).ToArray();
-  foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop,original.WorkType);
+  foreach(var x in plans)yield return stop=>Equivalent(x.Provider,title,original.Year,()=>stop.IsCancellationRequested||cancel(),x.Known,stop,original.WorkType,original.PlayId==null?null:original);
  }
  async Task<List<Entry>> OpenFilm(Entry film,Func<bool> cancel){
   try{return await ReadFilm(film);}

@@ -630,7 +630,7 @@ partial class TV {
       bool mp3=nativeAudio&&audioUri.AbsolutePath.EndsWith(".mp3",StringComparison.OrdinalIgnoreCase);
       if(!mp3&&(agent!=null||referer!=null))nativeAudio=false;
       if(stations==null&&target!=null&&(nativeAudio||!audioOnly&&(mp4||adaptive||TryFrames(ep,target,agent,referer)))){
-       int nativeLimit=adaptive&&live?8500:5500;
+       int nativeLimit=adaptive&&(live||Gimy(ep.Site))?8500:5500;
        var nativeTime=Stopwatch.StartNew();
        Get<WindowsFormsHost>("surface").Visibility=Visibility.Collapsed;
        try{

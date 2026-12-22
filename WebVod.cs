@@ -14,8 +14,10 @@ partial class TV {
  static string WebAttr(string html,string key){
   return WebUtility.HtmlDecode(Regex.Match(html,"(?:^|\\s)"+key+"=\"([^\"]{0,2048})\"").Groups[1].Value);
  }
- static async Task<string> WebText(bool bt,string path,CancellationToken stop=default(CancellationToken)){
-  string url=(bt?BtRoot:DmRoot)+path;
+ static Task<string> WebText(bool bt,string path,CancellationToken stop=default(CancellationToken)){
+  return FetchWebText((bt?BtRoot:DmRoot)+path,bt?"比特":"巴士动漫",stop);
+ }
+ static async Task<string> FetchWebText(string url,string name,CancellationToken stop){
   for(int attempt=0;;attempt++){
    using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop))
    using(var request=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get,url)){
@@ -24,7 +26,7 @@ partial class TV {
     if(attempt!=0)request.Headers.ConnectionClose=true;
     System.Net.Http.HttpResponseMessage response;
     try{response=await http.SendAsync(request,timeout.Token).ConfigureAwait(false);}
-    catch(TaskCanceledException){stop.ThrowIfCancellationRequested();if(attempt==0)continue;throw new IOException((bt?"比特":"巴士动漫")+" 片库连接超时");}
+    catch(TaskCanceledException){stop.ThrowIfCancellationRequested();if(attempt==0)continue;throw new IOException(name+" 片库连接超时");}
     catch(System.Net.Http.HttpRequestException){if(attempt==0)continue;throw;}
     using(response){
      response.EnsureSuccessStatusCode();

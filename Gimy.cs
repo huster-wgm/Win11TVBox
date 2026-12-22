@@ -24,8 +24,8 @@ partial class TV {
   int written=LCMapStringW(0x804,0x02000000,name,name.Length,output,output.Length);
   return written>0?new string(output,0,written):name;
  }
- static async Task<string> GimyText(string path,CancellationToken stop){
-  return Encoding.UTF8.GetString(await Get(GimyRoot+path,desktop,stop).ConfigureAwait(false));
+ static Task<string> GimyText(string path,CancellationToken stop){
+  return FetchWebText(GimyRoot+path,"橘猫",stop);
  }
  static async Task<List<Entry>> GimyPage(Source src,int page,CancellationToken stop){
   bool search=src.Category=="catalogSearch",home=src.Category=="catalog";
@@ -68,6 +68,20 @@ partial class TV {
    rows=rows.OrderBy(x=>Int32.Parse(Regex.Match(x.Title,@"\d+").Value)).ToList();
   return SaveWeb(film.Site,path,rows);
  }
+ // A simple one-variant master has already been fetched. Keep complex playlists intact.
+ static string GimyManifest(string url,byte[] bytes){
+  if(!HlsManifest(bytes))return null;
+  var lines=Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF').Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+   .Select(x=>x.Trim()).Where(x=>x!="").ToArray();
+  var streams=lines.Where(x=>x.StartsWith("#EXT-X-STREAM-INF:")).ToArray();
+  if(streams.Length!=1||lines.Any(x=>x.StartsWith("#EXT")&&x!="#EXTM3U"&&x!=streams[0]&&!x.StartsWith("#EXT-X-VERSION:")))return url;
+  var paths=lines.Where(x=>!x.StartsWith("#")).ToArray();
+  if(paths.Length!=1||lines.Last()!=paths[0]||paths[0].Contains("{$"))return url;
+  var origin=new Uri(url);Uri child;
+  if(!Uri.TryCreate(origin,paths[0],out child)||child.Scheme!="https"||child.IdnHost!=origin.IdnHost||
+     !child.IsDefaultPort||child.Fragment!=""||!Hls(child.AbsoluteUri))return url;
+  return child.AbsoluteUri;
+ }
  // Only follow the site's numeric player frames and publicly declared HTTPS playlists.
  static async Task<string> GimyLine(string frame,CancellationToken stop,bool test){
   string host="gimytw.cc";
@@ -81,7 +95,9 @@ partial class TV {
      host=new Uri(url).Host;
      if(!Regex.IsMatch(host,@"\.(?:qqqrst|suonizy-youku|gsuus|bfvvs|jisuzyv|rstu\d+|feifei-play|cdnlz\d+|lzcdn\d+)\.com$"))return null;
      var bytes=await Get(url,desktop,timer.Token,GimyRoot+"/");
-     return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF',' ','\r','\n').StartsWith("#EXTM3U")?url:null;
+     var resolved=GimyManifest(url,bytes);
+     if(test&&resolved!=null&&url!=resolved)Log("橘猫已定位同站单画质播放清单 "+host);
+     return resolved;
     }catch(IOException){return null;}
     catch(System.Net.Http.HttpRequestException ex){
      var status=Regex.Match(ex.Message,@"\b[45]\d\d\b").Value;
@@ -159,6 +175,48 @@ partial class TV {
     Log("PASS 光影中断 -> 橘猫，凡人修仙传 2025 第 2 集主窗口实播");
    }finally{deck.Close();}
   }finally{sources=original;list=saved;sub=prior;parent=oldParent;versions=oldVersions;}
+ }
+ static string GimyBase(Catalog site,string name){
+  return Gimy(site)?Regex.Replace(name??"",@"(?<=\S)\s+第(?:一|1)季$",""):name;
+ }
+ static bool GimyAlias(Entry first,Catalog other,string name,string year){
+  if(first.Single||first.ShortForm||first.FeedSound||first.WorkType=="电影"||
+     !Regex.IsMatch(first.Year??"",@"^(19|20)\d\d$")||year!=first.Year||
+     !Regex.IsMatch(EpisodeKey(first.Title),@"^集[1-9]\d*$")||Gimy(first.Site)==Gimy(other))return false;
+  string left=GimyBase(first.Site,first.Series),right=GimyBase(other,name);
+  return (left!=first.Series||right!=name)&&Canon(left).Length>=2&&Canon(left)==Canon(right);
+ }
+ async Task CheckGimySeason(){
+  const string master="https://example.org/master.m3u8";
+  string simple="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nvideo/main.m3u8\n";
+  if(GimyManifest(master,Encoding.UTF8.GetBytes(simple))!="https://example.org/video/main.m3u8"||
+     GimyManifest(master,Encoding.UTF8.GetBytes(simple+simple.Substring(8)))!=master||
+     GimyManifest(master,Encoding.UTF8.GetBytes(simple.Replace("video/","https://other.example/")))!=master||
+     GimyManifest(master,Encoding.UTF8.GetBytes("no playlist"))!=null)throw new IOException("单画质清单解析错误");
+  var saved=sources;var previous=list;var enabled=autoSwitch;
+  try{
+   autoSwitch=true;
+   var gy=Providers("仙逆",false).Single(x=>x.Name=="光影");
+   var gm=sources.Single(x=>Gimy(x.Site));
+   var parts=await Equivalent(gy,"仙逆","2023",()=>false);
+   var start=parts.First(x=>EpisodeKey(x.Title)=="集2");
+   var other=new Entry{Site=gm.Site,Series="仙逆 第一季",Title="第02集",Year="2023"};
+   if(!MatchEpisode(start,other)||!MatchEpisode(other,start))throw new IOException("第一季未命中");
+   foreach(var name in new[]{"仙逆 第二季","仙逆 年番1","仙逆剧场版"}){
+    var bad=other.CopyWebRow();bad.Series=name;if(MatchEpisode(start,bad))throw new IOException("跨季误配");
+   }
+   foreach(var year in new[]{"","2024"}){
+    var bad=other.CopyWebRow();bad.Year=year;if(MatchEpisode(start,bad))throw new IOException("错年误配");
+   }
+   Log("PASS 单画质清单、跨站与多画质保留、季名双向识别和年份隔离");
+   list=new List<Entry>{start};sources=new List<Source>{gm};
+   var deck=new Deck(this,start,true);
+   try{
+    await deck.Start(true,true,true);
+    if(deck.Actual!=gm.Name)throw new IOException("未切换到剧迷");
+    Log("PASS 光影中断 -> 剧迷 仙逆 第一季 第 2 集主窗口实播");
+   }finally{deck.Close();}
+  }finally{sources=saved;list=previous;autoSwitch=enabled;}
  }
  async Task CheckGimy(){
   var src=sources.Single(x=>Gimy(x.Site));

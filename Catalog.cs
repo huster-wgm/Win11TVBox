@@ -162,6 +162,7 @@ partial class TV {
     if(name=="片帝日历"||name=="片帝探测"||name=="片帝跨组"||name=="片帝分组"){await CheckPianDi();continue;}
     if(name=="文采换源"){await CheckWcRoute();continue;}
     if(name=="文采网页"){await CheckWencai();continue;}
+    if(name=="剧迷首季"){await CheckGimySeason();continue;}
     if(name=="橘猫多线"){await CheckGimy();continue;}
     if(name=="瓜子换源"){await CheckGzRoute();continue;}
     if(name=="热播双线"){await CheckRebo();continue;}
