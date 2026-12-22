@@ -100,10 +100,33 @@ partial class TV {
    }
   }
  }
+ async Task CheckMp4Inputs(){
+  var site=sources.First(x=>Lessons(x.Site)).Site;
+  var sample=(await GuidePage(new Source{Site=site})).First();
+  var url=await LessonVideo(sample);
+  var ep=AddressEntry(await PushFixture(url),false);
+  if(ep==null||!DirectMp4(ep,null,url,null,null)||DirectMp4(ep,null,url+"?extra",null,null)||
+     DirectMp4(ep,null,url,"other",null)||DirectMp4(AddressEntry(url,true),null,url,null,null))
+   throw new IOException("推送 MP4 地址范围错误");
+  foreach(string bad in new[]{"http://example.org/a.mp4","https://example.org:8000/a.mp4","https://example.org/a.mp4#b","https://example.org/a.webm"})
+   if(DirectMp4(new Entry{DirectInput=true,Url=bad},null,bad,null,null))throw new IOException("意外接收测试地址");
+  var deck=new Deck(this,ep,true);
+  try{
+   await deck.Start(true);
+   if(!HasMpv)deck.AssertMp4();
+   Log("PASS 手机推送回环 MP4 按需读取和主窗播放");
+  }finally{deck.Close();}
+  var video=new Entry{PlayId=url,Title=sample.Title};
+  await CheckFeedVideo(video,true);
+  await CheckT4Video(video);
+ }
  async Task CheckFeedHeaders(){
   var src=sources.Single(x=>ShortDrama(x.Site)&&x.Site.Key=="short-nl");
   var films=await NativePage(src,1);
   var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First(x=>Hls(x.PlayId));
+  await CheckFeedVideo(video,false);
+ }
+ async Task CheckFeedVideo(Entry video,bool mp4){
   var prior=list;
   try{
    foreach(bool xml in new[]{true,false}){
@@ -119,12 +142,14 @@ partial class TV {
     list=await FeedEpisodes(film);
     var ep=list.Single();
     string ua=xml?"WinTVBox/1.0":desktop;
-    if(!HeaderFeed(ep,null,video.PlayId,ua,null)||HeaderFeed(ep,null,video.PlayId,"other",null)||
-       HeaderFeed(ep,null,video.PlayId+"?extra",ua,null))throw new IOException(name+" 播放参数范围错误");
+    Func<Entry,T4Option,string,string,string,bool> accepts=HeaderFeed;
+    if(mp4)accepts=DirectMp4;
+    if(!accepts(ep,null,video.PlayId,ua,null)||accepts(ep,null,video.PlayId,"other",null)||
+       accepts(ep,null,video.PlayId+"?extra",ua,null))throw new IOException(name+" 播放参数范围错误");
     var deck=new Deck(this,ep,true);
     try{
      await deck.Start(true);
-     if(!HasMpv)deck.AssertFrames();
+     if(!HasMpv){if(mp4)deck.AssertMp4();else deck.AssertFrames();}
      Log("PASS "+name+" 片库"+(xml?"地址覆盖":"继承默认")+" UA 主窗口实播");
     }finally{deck.Close();}
    }
@@ -140,6 +165,9 @@ partial class TV {
   var src=sources.Single(x=>ShortDrama(x.Site)&&x.Site.Key=="short-nl");
   var films=await NativePage(src,1);
   var video=(await ReadFilm(films.First(x=>x.Detail.Contains("集可选")))).First();
+  await CheckT4Video(video);
+ }
+ async Task CheckT4Video(Entry video){
   var body=Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{
    url=new object[]{"主线",video.PlayId,new{name="备用",url=video.PlayId,header=new{ua="WinTVBox/1.0"}}}
   }));
@@ -148,7 +176,7 @@ partial class TV {
   try{
    var serving=ServeT4(server,body);
    var catalog=new Catalog{Format="4",Agent=desktop,Key="t4-test",Name="测试片库",Api="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/api"};
-   var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="短剧实播",Title=video.Title};
+   var ep=new Entry{Site=catalog,Label="test",PlayId="test&id",Series="片库实播",Title=video.Title};
    list=new List<Entry>{ep};autoSwitch=true;
    var deck=new Deck(this,ep,true);
    try{await deck.CheckT4Recovery();await serving;}finally{deck.Close();}

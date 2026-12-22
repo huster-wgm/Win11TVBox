@@ -54,10 +54,12 @@ partial class TV {
  partial class Deck {
   internal async Task VerifyRabbitNext(){
    if(queue.Length<2||!queue.SequenceEqual(tv.rows.Items.Cast<Entry>().Where(x=>x.RabbitVideo)))throw new IOException("兔小贝播放列表不一致");
+   if(!HasMpv)AssertFrames();
    await Switch(1);
    if(current!=1||engine==null||episodes.SelectedItem!=queue[1]||width<=0)throw new IOException("兔小贝下一条失败 "+clock.Text);
    double start=pos;
    await WaitFor(()=>pos>start+.8,8000,"兔小贝下一条出画");
+   if(!HasMpv)AssertFrames();
    AssertEmbedded();Log("PASS 兔小贝切到 "+queue[1].Title+" "+width+"x"+height);
   }
  }

@@ -309,7 +309,7 @@ partial class TV {
     {
      frames=new FramePlayer(Get<System.Windows.Controls.Grid>("mediaHost"),volume.Value,true,false);
      trial=pdTrial=frames;
-     await frames.PrepareMp4(url,true);
+     await frames.PrepareMp4(new Mp4Stream(url,true));
      if(closed||preview!=page||page.closed||trial!=pdTrial||drag||paused)return "取消";
     }
     if(rate!=0)trial.Send("set","speed",rates[rate]);

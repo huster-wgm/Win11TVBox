@@ -583,7 +583,8 @@ partial class TV {
     using(var stop=new System.Threading.CancellationTokenSource()){
      var warm=standby==null?null:tv.WarmDeadline(ep,pool,standby,stop.Token);
      try{
-      bool mp4=BiliMp4(ep,target,agent,referer);
+      bool directMp4=DirectMp4(ep,option,target,agent,referer);
+      bool mp4=directMp4||BiliMp4(ep,target,agent,referer);
       bool customHls=HeaderStation(ep,target,agent,referer)||HeaderFeed(ep,option,target,agent,referer);
       bool adaptive=customHls||RoomHls(ep,target,agent,referer);
       if(!audioOnly&&stations==null&&target!=null&&(mp4||adaptive||TryFrames(ep,target,agent,referer))){
@@ -598,7 +599,7 @@ partial class TV {
           await frames.PrepareHls(target,agent,referer,test,live);
           if(test)Log("Windows HLS 清单就绪 "+nativeTime.ElapsedMilliseconds+"ms");
          }
-         else await frames.PrepareMp4(target);
+         else await frames.PrepareMp4(directMp4?new Mp4Stream(target,agent,referer):new Mp4Stream(target,false));
          if(closed||generation!=run)return;
         }
         if(rate!=0)Send("set","speed",rates[rate]);
@@ -613,7 +614,7 @@ partial class TV {
         if(closed||generation!=run)return;
         if(test)Log("Windows 原生播放回退 "+ex.GetType().Name+" "+ex.HResult.ToString("X"));
         if(test&&adaptive)Log("Windows HLS 尝试 "+nativeTime.ElapsedMilliseconds+"ms 画面 "+width+"x"+height);
-        if(!customHls)DelayFrames(target);
+        if(!customHls&&!directMp4)DelayFrames(target);
         remaining-=Math.Min(nativeLimit,(int)nativeTime.ElapsedMilliseconds);
         run=++generation;Stop();
         opened=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

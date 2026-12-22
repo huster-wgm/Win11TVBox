@@ -147,12 +147,15 @@ partial class TV {
    AdaptiveHeaders(url,agent,referer);
  }
  static bool HeaderFeed(Entry ep,T4Option option,string url,string agent,string referer){
-  if(ep.Site==null||ep.Site.Api==null||ep.PlayId==null||ep.Room!=null||ep.Label=="LIVE"||
-     !AdaptiveHeaders(url,agent,referer))return false;
+  return AdaptiveHeaders(url,agent,referer)&&FeedRequest(ep,option,url,agent,referer);
+ }
+ static bool FeedRequest(Entry ep,T4Option option,string url,string agent,string referer){
+  if(ep.Site==null||ep.Site.Api==null||ep.PlayId==null||ep.Room!=null||ep.Label=="LIVE")return false;
   if(ep.Site.Format=="4")
    return option!=null&&option.Url==url&&option.Headers.Agent==agent&&option.Headers.Referer==referer;
-  var expected=new PlaybackHeaders();
-  return option==null&&FeedHls(ep,expected)==url&&expected.Agent==agent&&expected.Referer==referer;
+  var expected=new PlaybackHeaders{Agent=ep.UA,Referer=ep.Referer};
+  return option==null&&StandardFeed(ep.Site)&&FeedMedia(ep.PlayId)&&FeedStream(ep,expected)==url&&
+   expected.Agent==agent&&expected.Referer==referer;
  }
  // WinRT defaults apply to child playlists and segments too. Keep path-specific
  // referrers on the embedded route which scopes headers to the original URL.
@@ -226,8 +229,8 @@ partial class TV {
   Mp4Stream mp4;
   Windows.Storage.Streams.IRandomAccessStream input;
   public int HttpError{get{return mp4==null?0:mp4.HttpError;}}
-  public async Task PrepareMp4(string url,bool piandi=false){
-   mp4=new Mp4Stream(url,piandi);
+  public async Task PrepareMp4(Mp4Stream stream){
+   mp4=stream;
    await mp4.Prime();
    // Framework references the SDK's combined Windows.winmd, while we build against the OS metadata.
    if(!disposed)input=(Windows.Storage.Streams.IRandomAccessStream)typeof(WindowsRuntimeStreamExtensions)
