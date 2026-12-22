@@ -43,7 +43,7 @@ partial class TV {
  }
  static string YearOf(string s){return Regex.Match(s??"", @"\b(?:19|20)\d{2}\b").Value;}
  static string Canon(string s){return Regex.Replace((s??"").Normalize().Trim(),@"\s+","").ToUpperInvariant();}
- static string Origin(Entry ep){return ep.Room!=null?ep.Room:ep.Site!=null?ep.Site.Name:ep.LibPath!=null?"立播":ep.Label=="LIVE"?new Uri(ep.Url).Host:ep.BV!=null||ep.EP!=null?"B 站":ep.Label;}
+ static string Origin(Entry ep){return ep.ReplayProvider??(ep.Room!=null?ep.Room:ep.Site!=null?ep.Site.Name:ep.LibPath!=null?"立播":ep.Label=="LIVE"?new Uri(ep.Url).Host:ep.BV!=null||ep.EP!=null?"B 站":ep.Label);}
  static bool SameYear(string a,string b){return String.IsNullOrEmpty(a)||String.IsNullOrEmpty(b)||a==b;}
  // Some catalogues append the release year to distinguish two adaptations.
  static string WithoutReleaseYear(string name,string year){
@@ -584,6 +584,13 @@ partial class TV {
   if(await attempt(first))return first;
   if(cancel())throw new OperationCanceledException();
   if(!allow||first.Room!=null)throw last;
+  if(Replay(first.Site)){
+   Entry backup=null;
+   try{backup=await ReplayBackup(first,cancel);}
+   catch(OperationCanceledException){if(cancel())throw;}
+   if(backup!=null&&await attempt(backup))return backup;
+   throw last;
+  }
   // Pushed URLs must never enter the subscription or station search paths.
   if(first.DirectInput){
    if(first.DirectRoutes==null)throw last;

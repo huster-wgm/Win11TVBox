@@ -143,6 +143,7 @@ partial class TV {
     if(name=="玩偶网页"||name=="玩偶实测"){await CheckSeed(name=="玩偶实测",true);continue;}
     if(name=="聚剧"||name=="聚剧实测"){await CheckSeed(name=="聚剧实测");continue;}
     if(name=="回放检索"){await CheckReplaySearch();continue;}
+    if(name=="回放换源"){await CheckReplaySwitch();continue;}
     if(name=="赛事回放"||name=="赛事回放 · 暴风"){await CheckReplays();continue;}
     if(name=="橘猫换源"||name=="剧迷续播"){await CheckGimyRoute(name=="剧迷续播");continue;}
     if(name=="短剧分集"){await CheckShortSeries();continue;}

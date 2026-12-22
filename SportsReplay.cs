@@ -13,10 +13,44 @@ partial class TV {
  const string ReplayKey="sports-replay";
  static bool Replay(Catalog site){return site!=null&&site.Key==ReplayKey;}
  static readonly ReplaySport[] ReplaySports={
-  new ReplaySport{Id=54,Key="football",Name="足球"},new ReplaySport{Id=55,Key="basketball",Name="篮球"},
-  new ReplaySport{Id=56,Key="tennis",Name="网球"},new ReplaySport{Id=57,Key="snooker",Name="斯诺克"}
+  new ReplaySport{Id=54,Backup=37,Key="football",Name="足球"},new ReplaySport{Id=55,Backup=38,Key="basketball",Name="篮球"},
+  new ReplaySport{Id=56,Backup=39,Key="tennis",Name="网球"},new ReplaySport{Id=57,Key="snooker",Name="斯诺克"}
  };
- sealed class ReplaySport{public int Id;public string Key,Name;}
+ sealed class ReplaySport{public int Id,Backup;public string Key,Name;}
+ const string ReplayLine="热播 · 量子回放";
+ static Match ReplayTeams(string title){
+  return Regex.Match(title,@"^(?<league>[^\s:：]+)[\s:：]+(?<teams>[^\s:：]+?\s*VS\s*[^\s:：]+)$",RegexOptions.IgnoreCase);
+ }
+ static bool SameReplay(Entry first,string title){
+  if(first.ReplayDate==null||!title.EndsWith(first.ReplayDate,StringComparison.Ordinal))return false;
+  var a=ReplayTeams(first.Title);
+  var b=ReplayTeams(title.Substring(0,title.Length-first.ReplayDate.Length).Trim());
+  if(!a.Success||!b.Success)return false;
+  string league=a.Groups["league"].Value,other=b.Groups["league"].Value;
+  if(league!=other&&!(first.Label=="篮球回放"&&league=="NBA常规赛"&&other=="NBA"))return false;
+  return String.Equals(Regex.Replace(a.Groups["teams"].Value,@"\s",""),Regex.Replace(b.Groups["teams"].Value,@"\s",""),StringComparison.OrdinalIgnoreCase);
+ }
+ async Task<Entry> ReplayBackup(Entry first,Func<bool> cancel){
+  if(first.ReplayDate==null||first.ReplayProvider!=null||!Providers(first.Title,false).Any(x=>x.Site!=null&&x.Site.Key=="热播"))return null;
+  var sport=ReplaySports.SingleOrDefault(x=>x.Name+"回放"==first.Label);
+  if(sport==null||sport.Backup==0)return null;
+  string teams=Regex.Replace(ReplayTeams(first.Title).Groups["teams"].Value,@"\s","");
+  if(teams.Length==0||teams.Length>100)return null;
+  using(var limit=new CancellationTokenSource(6000)){
+   var doc=await OptionalFeed("lz","ac=detail&t="+sport.Backup+"&pg=1&wd="+Uri.EscapeDataString(teams),limit.Token);
+   if(cancel())throw new OperationCanceledException();
+   if(doc==null)return null;
+   var matches=Items(doc,"list").Where(x=>Read(x,"type_id")==sport.Backup.ToString()&&SameReplay(first,Read(x,"vod_name").Trim())).Take(2).ToArray();
+   if(matches.Length!=1)return null;
+   var parts=ParseEpisodes(first,matches[0]).Where(x=>x.Label=="lzm3u8").ToArray();
+   if(parts.Length!=1||!Hls(parts[0].PlayId)||!ExtraEndpoint(parts[0].PlayId)||parts[0].PlayId==first.PlayId)return null;
+   if(parts[0].Title!=first.ReplayDate&&!Regex.IsMatch(parts[0].Title,@"^(正片|HD|第0?1集|全场回放)$"))return null;
+   var backup=first.CopyWebRow();
+   backup.PlayId=parts[0].PlayId;backup.ReplayProvider=ReplayLine;
+   backup.Detail=first.Detail.Replace("暴风回放",ReplayLine);
+   return backup;
+  }
+ }
  bool CanSearchReplay{get{
   var current=sub??section;
   return current!=null&&Replay(current.Site)&&current.Site.PlaybackUrl==null&&parent==null;
@@ -114,12 +148,48 @@ partial class TV {
    }
    foreach(var ep in parts){
     var part=parts.Length>1?"   ·   "+ep.Title:"";
+    DateTime day;
+    bool full=sport.Backup!=0&&parts.Length==1&&Regex.IsMatch(ep.Title,@"^(正片|HD|全场回放)$")&&
+     DateTime.TryParseExact(date.Value,"yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out day)&&
+     ReplayTeams(title).Success&&Regex.Matches(title,"VS",RegexOptions.IgnoreCase).Count==1&&!Regex.IsMatch(title,"集锦|半场|片段|精彩|节选");
     result.Add(new Entry{Site=src.Site,Label=src.Section,Title=title,Detail=(stamp==""?"":stamp+"   ·   ")+"暴风回放"+part,
-     LastPage=last,PlayId=ep.PlayId});
+     LastPage=last,PlayId=ep.PlayId,ReplayDate=full?date.Value:null});
    }
   }
   if(matched>0&&result.Count==0)throw new IOException("当前页没有可播放的赛事回放");
   return result;
+ }
+ async Task CheckReplaySwitch(){
+  ChangeTab(true);
+  nav.SelectedItem=nav.Items.Cast<Source>().Single(x=>Replay(x.Site)&&x.Site.PlaybackUrl==null);
+  await WaitShelf();
+  var sport=sections.Single(x=>x.Url=="basketball");
+  SelectSection(sport);await WaitShelf();
+  StartReplaySearch(sport,"勇士VS步行者");await WaitShelf();
+  var ep=list.Single(x=>x.ReplayDate=="20240209");
+  if(!SameReplay(ep,"NBA 勇士vs步行者20240209")||SameReplay(ep,"NBA 步行者vs勇士20240209")||
+    SameReplay(ep,"NBA 勇士vs步行者20250209")||SameReplay(ep,"NBA杯 勇士vs步行者20240209")||
+    SameReplay(ep,"NBA 勇士vs步行者集锦20240209"))throw new IOException("回放场次匹配错误");
+  int tries=0;
+  try{await TryRoutes(ep,list.ToArray(),e=>{tries++;throw new IOException("模拟中断");},()=>false,false,_=>{});}
+  catch(IOException){}
+  if(tries!=1)throw new IOException("已关闭自动换源");
+  var saved=scopeLevels;
+  try{
+   scopeLevels=new Dictionary<string,int>(saved);
+   scopeLevels["site-热播"]=1;
+   if(await ReplayBackup(ep,()=>false)!=null)throw new IOException("热播仅搜索时不能换源");
+  }finally{scopeLevels=saved;}
+  Log("PASS 排除不同日期、对阵顺序、比赛和集锦，关闭换源只尝试一次，热播仅搜索时跳过");
+  var previous=autoSwitch;autoSwitch=true;
+  rows.SelectedItem=ep;
+  var deck=new Deck(this,ep,true);
+  try{
+   await deck.Start(true,true,true);
+   if(deck.Actual!=ReplayLine)throw new IOException("回放备用线路不符");
+  }finally{autoSwitch=previous;deck.Close();}
+  if(rows.SelectedItem!=ep||sub==null||sub.ReplayTerm!="勇士VS步行者")throw new IOException("回放换源后丢失选择");
+  Log("PASS 模拟暴风中断，量子同场实播、队列和搜索返回 "+ep.Title+" "+ep.ReplayDate);
  }
  async Task CheckReplaySearch(){
   ChangeTab(true);

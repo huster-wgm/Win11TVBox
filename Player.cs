@@ -276,6 +276,7 @@ partial class TV {
   bool canSwitchSeries;
   bool CanRecover(){
    var ep=queue[current];
+   if(Replay(ep.Site))return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.ReplayDate!=null&&ep.ReplayProvider==null;
    if(ep.Cid!=null||ep.EP!=null)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&biliHost!=null;
    if(ep.DirectInput)return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&(ep.Room==LiveGzLabel||ep.DirectRoutes!=null&&ep.DirectRoutes.Length>1);
    return !changing&&!closed&&tv.autoSwitch&&recoveries<2&&ep.LocalFile==null&&
@@ -423,13 +424,13 @@ partial class TV {
       if(test)Log("线路失败 "+Origin(e)+" "+err.Message);
       generation++;Stop();clock.Text="正在换源…";throw;
      }
-    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Replay(initial.Site)&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
+    },()=>closed||restored!=null&&restored(),tv.autoSwitch&&!initial.RabbitVideo&&!Clips(initial.Site)&&canSwitchSeries&&!IsMdd(initial.Site)&&initial.LocalFile==null&&(!initial.DirectInput||initial.DirectRoutes!=null)&&!Listening(initial.Site)&&!Music(initial.Site)&&(!test||verifySwitch),data=>pool=data,standby,live&&!HasMpv?(Func<Entry[],Task<Entry>>)RaceStations:null);
     if(closed)return;
     Actual=active.Room==LiveGzLabel&&lastRoomStream!=active.Url?BallLabel+" · 吃瓜同场":Origin(active);
     if(active!=initial){
      if(test)Log("从首次尝试到换源就绪（含查找） "+switching.ElapsedMilliseconds+"ms");
      if(active.DirectRoutes!=null)queue=active.DirectParts;
-     else if(live&&!queue.Contains(active)){
+     else if((live||Replay(active.Site))&&!queue.Contains(active)){
       queue=(Entry[])queue.Clone();
       queue[current]=active;
      }
