@@ -1,10 +1,71 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 
 partial class TV
 {
+    sealed class MediaResult
+    {
+        public string Url, Referer, Agent;
+    }
+
     partial class Deck
     {
+        // A source may try several URLs or qualities. Count one end-to-end attempt.
+        async Task OpenSource(Entry e, Entry initial, WarmRoute standby, bool recovering,
+            Func<bool> restored, bool test, StartupHistory history)
+        {
+            bool t4 = e.PlayId != null && e.Site != null && e.Site.Format == "4" && e.Site.Api != null;
+            var previousGimy = recovering && e == initial && Gimy(e.Site) ? lastGimy : null;
+            bool bili = e.Cid != null || e.EP != null;
+            if (recovering && e == initial && e.Room == null && !t4 && previousGimy == null && !bili)
+                throw new Exception("当前线路已中断");
+            var timing = Stopwatch.StartNew();
+            if (test)
+                Log("尝试 " + Origin(e) + " " + e.Title + " " + e.Label);
+            try
+            {
+                if (bili)
+                    await PlayBili(e, restored);
+                else if (Gimy(e.Site))
+                    await PlayGimy(e, () => closed || restored != null && restored(), test, async (url, playlist) =>
+                    {
+                        try
+                        {
+                            await LoadTrack(e, url);
+                            lastGimy = GimyPath(url);
+                        }
+                        catch
+                        {
+                            generation++;
+                            Stop();
+                            throw;
+                        }
+                    }, previousGimy);
+                else if (t4)
+                    await PlayT4(e, recovering && e == initial, restored, e == initial && !recovering ? (bool? )null : initial.FeedSound);
+                else if (e.Room == null)
+                    await LoadTrack(e, null, null, e == initial ? standby : null);
+                else
+                    await PlayRoom(e, recovering);
+                if (!closed && history != null && opened != null && opened.Task.Status == TaskStatus.RanToCompletion)
+                    history.Record(StartupKey(e), timing.ElapsedMilliseconds);
+            }
+            catch (Exception err)
+            {
+                if (restored != null && restored())
+                    throw new OperationCanceledException();
+                if (!closed && history != null && (!(err is OperationCanceledException) || err is TaskCanceledException))
+                    history.Record(StartupKey(e), -1);
+                if (test)
+                    Log("线路失败 " + Origin(e) + " " + err.Message);
+                generation++;
+                Stop();
+                clock.Text = "正在换源…";
+                throw;
+            }
+        }
+
         // Only this boundary translates provider-specific data into libmpv input.
         async Task<MediaResult> ResolveMedia(Entry ep, string supplied, T4Option option, int run, Action<string> trace)
         {

@@ -63,6 +63,11 @@ partial class TV
             page.Close();
             return;
         }
+        StoreVideoPage(page, site, path);
+    }
+
+    void StoreVideoPage(SiteParser page, Catalog site, string path)
+    {
         ClearVideoPage();
         videoPage = page;
         videoSite = site;
@@ -74,7 +79,7 @@ partial class TV
     SiteParser TakeVideoPage(Entry ep)
     {
         if (videoPage == null || videoPage.closed || videoSite != ep.Site ||
-            videoPath != ep.PlayId.Split('#', '?')[0])
+            videoPath != (Wencai(ep.Site) ? null : ep.PlayId.Split('#', '?')[0]))
             return null;
         var page = videoPage;
         videoPage = null;

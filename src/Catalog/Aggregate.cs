@@ -153,12 +153,12 @@ partial class TV
 
     IEnumerable<Source> Providers(string term, bool bili)
     {
-        return AvailableProviders(term, bili).Where(x => ScopeLevel(ScopeKey(x), ScopeLimit(x)) >= (bili ? 1 : 2));
+        return AvailableProviders(term, bili).Where(x => ScopeLevel(ScopeKey(x), ScopeLimit(x)) >= (bili ? 1 : 2)).OrderBy(StartupCost);
     }
 
     IEnumerable<Source> AvailableProviders(string term, bool bili)
     {
-        foreach (var s in sources.Where(x => x.Site != null && !x.Site.Cloud && x.Site.Searchable && (bili || x.Site.Changeable)).OrderBy(x => x.Site.Key == "热播" ? 0 : 1).ToArray())
+        foreach (var s in sources.Where(x => x.Site != null && !x.Site.Cloud && x.Site.Searchable && (bili || x.Site.Changeable)).ToArray())
             yield return new Source
             {
                 Category = "catalogSearch",
@@ -208,6 +208,7 @@ partial class TV
     {
         public DateTime Expires;
         public List<Entry> Films;
+        public Dictionary<string, List<Entry>> ByProvider;
         public Dictionary<string, int> Counts;
         public string Summary;
         public SeedPages Seed;
@@ -315,6 +316,9 @@ partial class TV
                         scopeTiming[pair.Key] = "缓存 · " + pair.Value + " 项";
             }
 
+            if (!cloud && cached.ByProvider != null)
+                cached.Films = GroupFilms(Providers(src.Url, true).Where(x => cached.ByProvider.ContainsKey(x.Name))
+                    .SelectMany(x => cached.ByProvider[x.Name]).ToList(), src.Url);
             src.SearchSummary = cached.Summary + "    ·    本地缓存";
             if (src.Section == CzSection)
             {
@@ -544,7 +548,7 @@ partial class TV
             src.SearchSummary += "    ·    部分结果  " + String.Join("、", partialNames);
         if (busy.Count == 0 && previewing.Count == 0 && found.Count > 0 && completed.Count >= Math.Max(1, providers.Count - 2))
         {
-            RememberSearch(key, new SearchPage { Expires = checkpoint.Expires, Counts = cloud ? null : providers.Where(x => results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g => g.Key, g => results[g.First().Name].Count), Seed = includeSeed ? src.SeedCache : null, Films = found, Exhausted = exhausted, More = more, Summary = src.SearchSummary, Partial = failed.Count == 0 ? null : results });
+            RememberSearch(key, new SearchPage { Expires = checkpoint.Expires, Counts = cloud ? null : providers.Where(x => results.ContainsKey(x.Name)).GroupBy(ScopeKey).ToDictionary(g => g.Key, g => results[g.First().Name].Count), Seed = includeSeed ? src.SeedCache : null, Films = found, ByProvider = cloud ? null : results, Exhausted = exhausted, More = more, Summary = src.SearchSummary, Partial = failed.Count == 0 ? null : results });
         }
 
         if (parent == null && src.Section != CzSection)

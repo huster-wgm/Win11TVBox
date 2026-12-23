@@ -1,4 +1,6 @@
 using System;
+using Microsoft.Web.WebView2.Core;
+using System.Text;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -41,8 +43,11 @@ partial class TV
         return Regex.IsMatch(url ?? "", @"\Ahttps://obs\.3688baihuo\.com/upload/(?:movie|vod)/[a-zA-Z0-9_./-]+\.(?:webp|jpg|jpeg|png)\z") ? url : null;
     }
 
-    static List<Entry> WcCards(Catalog site, string html, int page)
+    List<Entry> WcCards(Catalog site, string html, int page)
     {
+        // Only immutable shared chunks from the site's public catalogue. No episode preselection.
+        wcChunks = Regex.Matches(html, @"<script src=""(/_next/static/chunks/[a-z0-9-]{1,90}\.js)""")
+            .Cast<Match>().Select(m => m.Groups[1].Value).Distinct().Take(36).ToArray();
         // Card links define membership. The initial HTML shows a placeholder until hydration.
         // Read only the corresponding public poster metadata, never evaluate page scripts.
         var posters = new Dictionary<string, string>();
@@ -148,10 +153,41 @@ partial class TV
         return SaveWeb(src.Site, key, rows);
     }
 
-    static async Task<List<Entry>> WcEpisodes(Entry film, CancellationToken stop)
+    string[] wcChunks;
+    async void WarmWc(Catalog site)
+    {
+        var chunks = wcChunks;
+        if (chunks == null || chunks.Length == 0 || videoPage != null || !w.Dispatcher.CheckAccess()) return;
+        SiteParser view = null;
+        try
+        {
+            view = new SiteParser(this);
+            await view.Start(WcRoot);
+            if (view.closed || videoPage != null) return;
+            var core = view.web.CoreWebView2;
+            const string warm = WcRoot + "/wintvbox-preload";
+            var html = Encoding.UTF8.GetBytes("<!doctype html>" + String.Concat(chunks.Select(path =>
+                "<link rel=preload as=script href='" + path + "'>")));
+            core.AddWebResourceRequestedFilter(warm, CoreWebView2WebResourceContext.Document);
+            core.WebResourceRequested += (s, e) =>
+            {
+                if (e.Request.Uri == warm)
+                    e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(html), 200, "OK",
+                        "Content-Type: text/html\r\nCache-Control: no-store");
+            };
+            core.Navigate(warm);
+            StoreVideoPage(view, site, null);
+        }
+        catch (Exception) { /* Optional warm-up must not interrupt the catalogue. */ }
+        finally { if (view != null && videoPage != view) view.Close(); }
+    }
+
+    async Task<List<Entry>> WcEpisodes(Entry film, CancellationToken stop)
     {
         if (!Regex.IsMatch(film.FilmId ?? "", @"\A[0-9]{1,11}\z"))
             throw new IOException("文采编号无效");
+        // Do not start a browser for speculative automatic source probes.
+        if (!stop.CanBeCanceled) WarmWc(film.Site);
         string path = "/detail/" + film.FilmId;
         var cached = RecallWeb(film.Site, path);
         if (cached != null)

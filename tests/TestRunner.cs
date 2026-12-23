@@ -18,6 +18,8 @@ partial class TV
             string name = fields[0];
             try
             {
+                if (name == "动态排序") { await CheckStartupOrder(); continue; }
+                if (name == "排序实播") { await AuditStartupOrder(); continue; }
                 if (name == "实测" && fields.Length == 2)
                 {
                     await AuditSource(fields[1]);

@@ -159,7 +159,7 @@ partial class TV
     }
 
     // Probe metadata concurrently on the UI context. Only one candidate may own the player.
-    static async Task<bool> ProbeRoutes<T>(IEnumerable<Func<CancellationToken, Task<T>>> requests, Func<T, Task<bool>> accept, Func<bool> cancel)
+    static async Task<bool> ProbeRoutes<T>(IEnumerable<Func<CancellationToken, Task<T>>> requests, Func<T, Task<bool>> accept, Func<bool> cancel, Func<T, double> cost = null)
         where T : class
     {
         using (var batch = new CancellationTokenSource())
@@ -195,6 +195,17 @@ partial class TV
                     }
 
                     var done = await ready;
+                    // Give already-running faster sources a bounded chance, never wait for a whole batch.
+                    if (cost != null && done.Result != null && pending.Count > 1)
+                    {
+                        if (cost(done.Result) > StartupHistory.Neutral || pending.IndexOf(done) > 0)
+                        {
+                            var remaining = pending.Where(t => !t.IsCompleted).ToArray();
+                            if (remaining.Length > 0) await Task.WhenAny(Task.WhenAny(remaining), Task.Delay(180, token));
+                        }
+                        if (cancel()) throw new OperationCanceledException();
+                        done = pending.Where(t => t.IsCompleted && t.Result != null).OrderBy(t => cost(t.Result)).First();
+                    }
                     pending.Remove(done);
                     var rows = await done;
                     if (rows != null && await accept(rows))
@@ -210,7 +221,7 @@ partial class TV
         }
     }
 
-    IEnumerable<Func<CancellationToken, Task<List<Entry>>>> AlternativeJobs(Entry original, string title, Entry[] grouped, Func<bool> cancel)
+    IEnumerable<Func<CancellationToken, Task<List<Entry>>>> AlternativeJobs(Entry original, string title, Entry[] grouped, Func<bool> cancel, Func<Source, bool> include = null)
     {
         // A Guazi short drama with a placeholder year can share its title with a series.
         if (original.ShortForm || ShortDrama(original.Site) || Gz(original.Site) && String.IsNullOrEmpty(original.Year))
@@ -218,7 +229,7 @@ partial class TV
         var search = WithoutReleaseYear(title, original.Year);
         if (original.PlayId != null)
             search = GimyBase(original.Site, search);
-        var plans = Providers(search, false).Where(s => s.Name != Origin(original)).Select(s => new { Provider = s, Known = (grouped ?? new Entry[0]).FirstOrDefault(f => f.Site == s.Site && Origin(f) == s.Name && CompatibleType(original.WorkType, f.WorkType) && (SameWork(f.Title, f.Year, title, original.Year) || original.PlayId != null && GimyAlias(original, f.Site, f.Title, f.Year))) }).OrderByDescending(x => x.Known != null).ThenByDescending(x => x.Known != null && KnownNativeFilm(x.Known)).ToArray();
+        var plans = Providers(search, false).Where(s => s.Name != Origin(original) && (include == null || include(s))).Select(s => new { Provider = s, Known = (grouped ?? new Entry[0]).FirstOrDefault(f => f.Site == s.Site && Origin(f) == s.Name && CompatibleType(original.WorkType, f.WorkType) && (SameWork(f.Title, f.Year, title, original.Year) || original.PlayId != null && GimyAlias(original, f.Site, f.Title, f.Year))) }).OrderBy(x => StartupCost(x.Provider)).ThenByDescending(x => x.Known != null).ThenByDescending(x => x.Known != null && KnownNativeFilm(x.Known)).ToArray();
         foreach (var x in plans)
             yield return stop => Equivalent(x.Provider, title, original.Year, () => stop.IsCancellationRequested || cancel(), x.Known, stop, original.WorkType, original.PlayId == null ? null : original);
     }
@@ -403,7 +414,7 @@ partial class TV
             jobs.Add(stop => RefreshStation(first, stop));
         if (StationId(first.Title) != "")
         {
-            foreach (var other in ChannelFeeds(source).Where(s => s != source))
+            foreach (var other in ChannelFeeds(source).Where(s => s != source).OrderBy(x => startup.Cost(LiveKey(x))))
                 jobs.Add(async stop => (await ReadChannels(other, null, stop)).Where(e => SameStation(first, e)).ToList());
         }
 
@@ -415,7 +426,7 @@ partial class TV
         {
             selected = await choose(channels.ToArray());
             return selected != null;
-        }, cancel);
+        }, cancel, channels => StartupCost(channels.FirstOrDefault()));
         return selected;
     }
 
@@ -639,7 +650,7 @@ partial class TV
     }
 
     // Race metadata and manifests, but serialize decoder access. Keep unverified routes for a final retry.
-    static async Task<WarmRoute> ProbeEpisodes(Entry first, IEnumerable<Func<CancellationToken, Task<List<Entry>>>> jobs, Func<Entry, CancellationToken, Task<byte[]>> fetch, Func<Entry, Task<bool>> attempt, Func<bool> cancel, HashSet<string> attempted = null)
+    async Task<WarmRoute> ProbeEpisodes(Entry first, IEnumerable<Func<CancellationToken, Task<List<Entry>>>> jobs, Func<Entry, CancellationToken, Task<byte[]>> fetch, Func<Entry, Task<bool>> attempt, Func<bool> cancel, HashSet<string> attempted = null)
     {
         var deferred = new List<WarmRoute>();
         var checkedUrls = attempted == null ? new HashSet<string>() : new HashSet<string>(attempted);
@@ -658,7 +669,7 @@ partial class TV
                 return null;
             bool hls = ProbeHls(candidate);
             // A cached web episode can arrive synchronously. Give direct manifests a short head start.
-            if (!hls && plans.Length > 1 && (Pd(candidate.Site) || Gz(candidate.Site) || Wencai(candidate.Site) || IsWebVod(candidate.Site) || candidate.LibPath != null))
+            if (!hls && plans.Length > 1 && StartupCost(candidate) >= StartupHistory.Neutral && (Pd(candidate.Site) || Gz(candidate.Site) || Wencai(candidate.Site) || IsWebVod(candidate.Site) || candidate.LibPath != null))
             {
                 var delay = 500 - (int)elapsed.ElapsedMilliseconds;
                 if (delay > 0)
@@ -686,10 +697,10 @@ partial class TV
                 if (ep != route.Selected)
                     deferred.Add(new WarmRoute { Selected = ep, Pool = route.Pool });
             return false;
-        }, cancel);
+        }, cancel, route => StartupCost(route.Selected));
         if (winner != null)
             return winner;
-        foreach (var route in deferred)
+        foreach (var route in deferred.OrderBy(x => StartupCost(x.Selected)))
         {
             if (cancel())
                 throw new OperationCanceledException();
@@ -745,7 +756,7 @@ partial class TV
             ready.Selected = rows.Selected;
             ready.Pool = rows.Pool;
             return Task.FromResult(true);
-        }, () => stop.IsCancellationRequested);
+        }, () => stop.IsCancellationRequested, route => StartupCost(route.Selected));
     }
 
     static async Task<Task> WaitForDecoder(Task playback, Task reading, int timeout, Task warm)
@@ -912,7 +923,7 @@ partial class TV
         {
             Func<Entry[], Task<Entry>> choose = async rows =>
             {
-                var candidates = rows.Where(e => !tried.Contains(key(e))).GroupBy(key).Select(g => g.First()).Take(4).ToList();
+                var candidates = rows.Where(e => !tried.Contains(key(e))).GroupBy(key).Select(g => g.First()).OrderBy(StartupCost).Take(4).ToList();
                 while (candidates.Count > 0)
                 {
                     if (cancel())
@@ -975,7 +986,25 @@ partial class TV
         else
         {
             var batch = ready ?? new WarmRoute();
-            var nearby = local.Where(e => e != first && MatchEpisode(first, e)).ToArray();
+            var nearby = local.Where(e => e != first && MatchEpisode(first, e)).OrderBy(StartupCost).ToArray();
+            // Try quick, already identified editions before retrying a poorly performing provider.
+            var grouped = parent == null ? null : versions;
+            var early = new HashSet<string>();
+            if (nearby.Length != 0 && grouped != null && StartupCost(nearby[0]) > StartupHistory.Neutral)
+            {
+                foreach (var film in grouped.Where(x => KnownNativeFilm(x) && StartupCost(x) < StartupHistory.Neutral))
+                    early.Add(Origin(film));
+                if (early.Count > 0)
+                {
+                    var quick = AlternativeJobs(first, first.Series, grouped, cancel, s => early.Contains(s.Name));
+                    var backup = await ProbeEpisodes(first, quick, batch.Probe, attempt, cancel, tried);
+                    if (backup != null)
+                    {
+                        changeQueue(backup.Pool);
+                        return backup.Selected;
+                    }
+                }
+            }
             if (nearby.Length > 4 && nearby.All(ProbeHls))
             {
                 var pick = await FindManifest(first, nearby, new HashSet<string>(tried), batch.Probe, CancellationToken.None, cancel);
@@ -996,7 +1025,7 @@ partial class TV
             }
 
             status.Text = "正在并行查找同名分集…";
-            var jobs = AlternativeJobs(first, first.Series, parent != null ? versions : null, cancel);
+            var jobs = AlternativeJobs(first, first.Series, grouped, cancel, s => !early.Contains(s.Name));
             var winner = await ProbeEpisodes(first, jobs, batch.Probe, attempt, cancel, tried);
             if (winner != null)
             {

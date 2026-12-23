@@ -133,7 +133,7 @@ partial class TV
         if (source == null || count < 2)
             yield break;
         var allowed = Providers(first.Series, false).Where(x => x.Site != null).Select(x => x.Site.Key).ToArray();
-        foreach (var target in ShortLines())
+        foreach (var target in ShortLines().OrderBy(StartupCost))
         {
             string line = target.Site.Key.Substring(6);
             if (line == source || !allowed.Contains(line == "ff" ? "热播" : line == "nl" ? "奶酪" : "光影"))
@@ -170,7 +170,7 @@ partial class TV
             changeQueue(rows);
             selected = same;
             return true;
-        }, cancel);
+        }, cancel, rows => StartupCost(rows.FirstOrDefault()));
         return selected;
     }
 

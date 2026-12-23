@@ -97,9 +97,11 @@ BD5 的 `v.libvio.tw` 和 `v.libvio.org` 直链由内置 libmpv 在主窗口播�
 
 ### 文采
 
-饭太硬的 csp_Jpys 和 csp_JpysGuard 条目使用[追剧影视](https://www.hellorlgzf7sn.com/)的公开网页。C# 读取电影、电视剧、综艺、动漫和短剧分类、第一页搜索结果以及已开放的选集链接。站点标注的计划总集数可能高于可播放集数。片库和选集在内存中缓存 3 分钟。
+2026-12-23 核对本机饭太硬订阅，文采指向 `csp_JpysGuard`，无自定义站点。订阅插件包 MD5 为 `59126ce800be5972d1d4864b024aaabb`。MarcoMovie 的 `jpys-v1` 适配器从该包读出的默认站点为 `www.ghw9zwp5.com`。[适配器源码](https://github.com/Pilipala9919/MarcoMovie/blob/36217989b80e7b3398a03cfcc95b1c288cd3604e/shared/catpaw/drpy-fty-vod-adapter.cjs#L117-L229) 的搜索、详情、分集地址分别为 `/api/mw-movie/anonymous/` 下的 `video/searchByWord`、`video/detail` 和 `v2/video/episode/url`。这是兼容适配器的实现，未抓取 Android 运行时请求。原站首页、热搜和《仙逆》搜索在本机直连均返回 HTTP 403，未验证分集及播放。
 
-文采搜索翻页和 HLS 清单解析使用 WebView2 独立隐私会话。运行 `--test 文采网页` 验证主窗口选集和播放。
+Win11TVBox 将 csp_Jpys 和 csp_JpysGuard 映射到[追剧影视](https://www.hellorlgzf7sn.com/)的公开网页。C# 读取电影、电视剧、综艺、动漫和短剧分类、第一页搜索结果以及已开放的选集链接。站点标注的计划总集数可能高于可播放集数。片库和选集在内存中缓存 3 分钟。
+
+文采分集接口要求应用签名，普通 HTTP 请求无法直接取得播放地址。搜索翻页和播放解析使用 WebView2 独立隐私会话。手动查看分集时，后台可并行预加载片库页面引用的公共脚本，最多保留 20 秒，不预选集数。选集后仅打开指定播放页，官网接口响应后，C# 可在该页请求受信任的 HLS 清单时提前取得地址，交给主窗口 libmpv。测试日志记录页面加载、分集接口和清单请求的累计耗时。
 
 运行 `--test 文采网页 文采换源` 检查《仙逆》搜索、分集、主窗口实播和画面边界、分类与检索翻页、模拟光影中断后切到文采。运行 `--test 批量` 检查文采、橘猫和瓜子的插件名匹配、去重、订阅隔离及开关。`PluginCheck.cjs 文采` 分别列出原插件及网站适配的结果。
 

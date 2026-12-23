@@ -3,9 +3,11 @@
     [string]$Group = 'all',
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
     [string[]]$Only,
+    [switch]$CompareStartup,
     [switch]$UseBuild
 )
 $ErrorActionPreference = 'Stop'
+if ($CompareStartup -and $Group -ne 'films') { throw 'Use -Group films with -CompareStartup' }
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 # The fixture is keyed by subscription ID, not by the display name of an alternative.
@@ -138,6 +140,21 @@ try {
     $failures = 0
     foreach ($case in $queue) {
         if (!(Invoke-AuditCase $case)) { $failures++ }
+    }
+    if ($CompareStartup) {
+        # Replay only actual playback outcomes. Missing titles and catalogue timeouts are not playback failures.
+        $samples = foreach ($row in Import-Csv "$dir/results.csv") {
+            if ($row.Case -notmatch '^实测=([^/]+)/') { continue }
+            $name = $Matches[1]
+            if ($row.Result -eq 'pass' -and $row.FirstEngine -eq 'libmpv' -and $row.ReadyMs) {
+                "$name`t$($row.ReadyMs)"
+            } elseif (Select-String -LiteralPath "$dir/$($row.Key)-$($row.Case.Replace('/','_')).log" -Pattern '^线路失败 ' -Quiet -ErrorAction SilentlyContinue) {
+                "$name`t-1"
+            }
+        }
+        if (!$samples) { throw 'No startup samples' }
+        Set-Content "$bin/startup.tsv" -Value $samples -Encoding UTF8
+        if (!(Invoke-AuditCase '动态排序|排序实播')) { $failures++ }
     }
     Write-Host "Report: $dir/results.csv"
     if ($failures) { throw "$failures checks did not pass. See individual logs." }

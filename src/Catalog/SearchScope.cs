@@ -70,6 +70,7 @@ partial class TV
 
     void ReadScope(ImportPlan plan)
     {
+        startup = Environment.GetCommandLineArgs().Contains("--test") ? new StartupHistory() : new StartupHistory(configUrl);
         suggestedScope = plan.NativeScope.ToDictionary(x => "site-" + x.Key, x => x.Value);
         scopeLevels = ParseScope(CachedText(ScopeFile(configUrl), 5256000));
         scopeTiming.Clear();
@@ -230,7 +231,7 @@ partial class TV
         var rowsPanel = new StackPanel();
         body.Children.Add(new ScrollViewer { Content = rowsPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var options = new Dictionary<string, ScopeSelector>();
-        var available = AvailableProviders("", true).ToList();
+        var available = AvailableProviders("", true).OrderBy(StartupCost).ToList();
         if (indexAvailable)
             available.Add(new Source { Name = "厂长片目", Category = "index" });
         foreach (var provider in available)
@@ -259,6 +260,8 @@ partial class TV
                 VerticalAlignment = VerticalAlignment.Center,
                 FontSize = 12
             };
+            string history = startup.Summary(StartupKey(provider));
+            if (history != "") time.Text += "\n" + history;
             DockPanel.SetDock(time, Dock.Right);
             line.Children.Add(time);
             int rule;

@@ -1,4 +1,5 @@
 ﻿using System;
+using Microsoft.Web.WebView2.Core;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -6,11 +7,6 @@ using System.Web.Script.Serialization;
 
 partial class TV
 {
-    sealed class MediaResult
-    {
-        public string Url, Referer, Agent;
-    }
-
     static bool ParseInBackground(Catalog site)
     {
         return Pd(site) || Wencai(site) || Gz(site);
@@ -53,10 +49,9 @@ partial class TV
  }
  const v=document.querySelector(path.startsWith('/player/')?'.art-video-player video':'.xgplayer video');
  if(!v||v.mediaKeys||v.srcObject||(window.tvPrior&&v.currentSrc===window.tvPrior)||document.body.innerText.includes('试看中'))return null;
- if(!v.dataset.attached)v.dataset.attached=Date.now();
- if(path.startsWith('/vod/play/')&&v.paused&&!v.dataset.requested&&Date.now()-Number(v.dataset.attached)>1100){
+ if(path.startsWith('/vod/play/')&&v.paused&&!v.currentSrc&&!v.dataset.requested){
    const start=v.closest('.xgplayer')?.querySelector('xg-start,.xgplayer-start');
-   if(start){v.dataset.requested='1';start.click();}
+   if(start&&start.getClientRects().length){v.dataset.requested='1';start.click();}
  }
  if(!v.currentSrc&&v.paused&&!v.dataset.requested&&!path.startsWith('/vod/play/')){
    v.dataset.requested='1';v.play().catch(()=>{});
@@ -70,11 +65,40 @@ partial class TV
         {
             if (reused == null)
                 await page.Start(origin);
-            if (test) Log("解析路径 " + (reused == null ? "新建页面" : "复用分集页"));
+            if (test) Log("解析路径 " + (reused == null ? "新建页面" : origin == WcRoot ? "复用预热页" : "复用分集页"));
             var core = page.web.CoreWebView2;
+            bool wc = origin == WcRoot;
+            if (wc)
+            {
+                if (test) Log("文采初始化 " + timer.ElapsedMilliseconds);
+                bool episodeReady = false;
+                core.NavigationStarting += (s, e) => { if (!e.Cancel) episodeReady = false; };
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Image);
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Font);
+                core.AddWebResourceRequestedFilter("https://*.zyxsuntech.com/*", CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested += (s, e) =>
+                {
+                    if (e.ResourceContext == CoreWebView2WebResourceContext.Image ||
+                        e.ResourceContext == CoreWebView2WebResourceContext.Font)
+                        e.Response = core.Environment.CreateWebResourceResponse(null, 204, "No Content", "");
+                    else if (episodeReady && core.Source == origin + id && e.Request.Method == "GET" && AllowedVideo(ep, e.Request.Uri))
+                    {
+                        page.Playlist = e.Request.Uri;
+                        if (test) Log("文采清单请求 " + timer.ElapsedMilliseconds);
+                    }
+                };
+                core.WebResourceResponseReceived += (s, e) =>
+                {
+                    if (e.Response.StatusCode == 200 && e.Request.Uri.StartsWith(WcRoot + "/api/mw-movie/anonymous/v2/video/episode/url?", StringComparison.Ordinal))
+                    {
+                        episodeReady = true;
+                        if (test) Log("文采分集接口 " + timer.ElapsedMilliseconds);
+                    }
+                };
+            }
             // A navigation invalidates scripts and manifests from the preceding document.
             ulong navigation = 0;
-            bool ready = reused != null;
+            bool ready = reused != null && !wc;
             core.NavigationStarting += (s, e) =>
             {
                 if (e.Cancel) return;
@@ -84,17 +108,10 @@ partial class TV
             core.DOMContentLoaded += (s, e) =>
             {
                 if (navigation == e.NavigationId) ready = true;
+                if (test && wc) Log("文采 DOM " + timer.ElapsedMilliseconds);
             };
-            if (reused == null)
-            {
-                if (origin == WcRoot)
-                {
-                    core.AddWebResourceRequestedFilter("*", Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Image);
-                    core.AddWebResourceRequestedFilter("*", Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.Font);
-                    core.WebResourceRequested += (s, e) => e.Response = core.Environment.CreateWebResourceResponse(null, 204, "No Content", "");
-                }
+            if (reused == null || wc)
                 core.Navigate(origin + (pd ? "/" : id));
-            }
             string previous = null;
             bool openedTarget = reused == null;
             while (!cancelled() && !page.closed && timer.ElapsedMilliseconds < 18000)

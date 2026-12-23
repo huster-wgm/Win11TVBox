@@ -1053,52 +1053,10 @@ partial class TV
                 canSwitchSeries = SwitchableSeries(initial, pool);
                 var standby = recovering ? prepared : tv.autoSwitch && (!test || verifySwitch) && ProbeHls(initial) ? new WarmRoute() : null;
                 var batch = standby ?? prepared ?? new WarmRoute();
+                var history = !testingDeck || tv.measureStartup ? tv.startup : null;
                 var active = await tv.TryRoutes(initial, pool, async e =>
                 {
-                    bool t4 = e.PlayId != null && e.Site != null && e.Site.Format == "4" && e.Site.Api != null;
-                    var previousGimy = recovering && e == initial && Gimy(e.Site) ? lastGimy : null;
-                    bool bili = e.Cid != null || e.EP != null;
-                    if (recovering && e == initial && e.Room == null && !t4 && previousGimy == null && !bili)
-                        throw new Exception("当前线路已中断");
-                    if (test)
-                        Log("尝试 " + Origin(e) + " " + e.Title + " " + e.Label);
-                    try
-                    {
-                        if (bili)
-                            await PlayBili(e, restored);
-                        else if (Gimy(e.Site))
-                            await PlayGimy(e, () => closed || restored != null && restored(), test, async (url, playlist) =>
-                            {
-                                try
-                                {
-                                    await LoadTrack(e, url);
-                                    lastGimy = GimyPath(url);
-                                }
-                                catch
-                                {
-                                    generation++;
-                                    Stop();
-                                    throw;
-                                }
-                            }, previousGimy);
-                        else if (t4)
-                            await PlayT4(e, recovering && e == initial, restored, e == initial && !recovering ? (bool? )null : initial.FeedSound);
-                        else if (e.Room == null)
-                            await LoadTrack(e, null, null, e == initial ? standby : null);
-                        else
-                            await PlayRoom(e, recovering);
-                    }
-                    catch (Exception err)
-                    {
-                        if (restored != null && restored())
-                            throw new OperationCanceledException();
-                        if (test)
-                            Log("线路失败 " + Origin(e) + " " + err.Message);
-                        generation++;
-                        Stop();
-                        clock.Text = "正在换源…";
-                        throw;
-                    }
+                    await OpenSource(e, initial, standby, recovering, restored, test, history);
                 }, () => closed || restored != null && restored(), tv.autoSwitch && !initial.RabbitVideo && !Clips(initial.Site) && canSwitchSeries && !IsMdd(initial.Site) && initial.LocalFile == null && (!initial.DirectInput || initial.DirectRoutes != null) && !Listening(initial.Site) && !Music(initial.Site) && (!test || verifySwitch), data => pool = data, batch, null);
                 if (closed)
                     return;
